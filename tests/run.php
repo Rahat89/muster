@@ -240,6 +240,102 @@ check('version prints the version', $code === 0 && str_contains($out, '9.9.9'), 
 [$code, $out] = muster($core, $tmp, 'nonsense');
 check('an unknown command exits 2 and lists the commands', $code === 2 && str_contains($out, 'init') && str_contains($out, 'update'), $out);
 
+echo "role\n";
+[$code, $out] = muster($core, $ws, 'role', 'add', 'qa', '--repo', 'acme-booking', '--alias', 'Scout');
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+check('role add exits 0 and names the role role-first', $code === 0 && isset($cfg['roles']['qa-acme-booking']), $out);
+check('the role is saved with its role, repo and alias', ($cfg['roles']['qa-acme-booking'] ?? null) === ['role' => 'qa', 'repo' => 'acme-booking', 'alias' => 'Scout']);
+$agent = (string) @file_get_contents("$ws/.claude/agents/qa-acme-booking.md");
+check('an agent file is written for Claude Code with the plain name', (bool) preg_match('/^name: qa-acme-booking$/m', $agent), $agent);
+check('the agent file carries the alias, the repo path and the card path', str_contains($agent, 'Scout') && str_contains($agent, 'repos/acme-booking') && str_contains($agent, 'project/cards/acme-booking.md'));
+check('the agent file is tracked in muster.lock', isset(json_decode((string) file_get_contents("$ws/muster.lock"), true)['generated']['.claude/agents/qa-acme-booking.md']));
+[$code, $out] = muster($core, $ws, 'role', 'add', 'review');
+check('a role without a repo is named by the role alone and points at the overview', $code === 0 && str_contains((string) @file_get_contents("$ws/.claude/agents/review.md"), 'project/cards/_project.md'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'add', 'build', '--repo', 'acme-booking', '--model', 'big-model', '--effort', 'high');
+$agent = (string) @file_get_contents("$ws/.claude/agents/build-acme-booking.md");
+check('a model and an effort given for a role are written into its agent file', $code === 0 && (bool) preg_match('/^model: big-model$/m', $agent) && (bool) preg_match('/^effort: high$/m', $agent), $out . $agent);
+check('no model line is written when none was given', !preg_match('/^model:/m', (string) file_get_contents("$ws/.claude/agents/review.md")));
+[$code, $out] = muster($core, $ws, 'role', 'add', 'qa', '--repo', 'nope');
+check('a role for a repo that is not in the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'add', 'wizard');
+check('an unknown role is refused with the known roles', $code === 2 && str_contains($out, 'build') && str_contains($out, 'review') && str_contains($out, 'qa'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'list');
+check('role list shows each role with its alias', $code === 0 && (bool) preg_match('/qa-acme-booking.*Scout/', $out) && str_contains($out, 'review'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'remove', 'review');
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+check('role remove takes the role out of the config and removes its agent file', $code === 0 && !isset($cfg['roles']['review']) && !file_exists("$ws/.claude/agents/review.md"), $out);
+[$code, $out] = muster($core, $ws2, 'role', 'add', 'build', '--repo', 'acme-booking');
+check('a project without Claude Code saves the role and writes no Claude Code files', $code === 0 && !file_exists("$ws2/.claude") && isset(json_decode((string) file_get_contents("$ws2/project/muster.json"), true)['roles']['build-acme-booking']), $out);
+
+echo "check\n";
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+$cfg['checks'] = ['acme-booking' => [
+    ['name' => 'ok', 'run' => 'echo fine'],
+    ['name' => 'where', 'run' => 'pwd'],
+    ['name' => 'bad', 'run' => 'echo boom; exit 3'],
+    ['name' => 'slow', 'run' => 'echo slowfull', 'slow' => true, 'quick' => 'echo slowquick'],
+    ['name' => 'slowonly', 'run' => 'echo never', 'slow' => true],
+]];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking');
+check('check exits 1 when a check fails', $code === 1, $out);
+check('check prints one line per check with PASS or FAIL', (bool) preg_match('/^PASS\s+ok\b/m', $out) && (bool) preg_match('/^FAIL\s+bad\b/m', $out), $out);
+check('each check\'s output goes to a log file', trim((string) @file_get_contents("$ws/runs/checks/acme-booking/ok.log")) === 'fine' && str_contains((string) @file_get_contents("$ws/runs/checks/acme-booking/bad.log"), 'boom'));
+check('the end of a failing check\'s log is shown', str_contains($out, 'boom'), $out);
+check('a passing check\'s output is not printed', !str_contains($out, 'fine'), $out);
+check('checks run inside the repo', str_ends_with(trim((string) @file_get_contents("$ws/runs/checks/acme-booking/where.log")), 'repos/acme-booking'));
+check('without --quick a slow check runs in full', trim((string) @file_get_contents("$ws/runs/checks/acme-booking/slow.log")) === 'slowfull' && trim((string) @file_get_contents("$ws/runs/checks/acme-booking/slowonly.log")) === 'never');
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking', '--quick');
+check('--quick runs a slow check\'s quick command and skips a slow check that has none', trim((string) @file_get_contents("$ws/runs/checks/acme-booking/slow.log")) === 'slowquick' && (bool) preg_match('/^SKIP\s+slowonly\b/m', $out), $out);
+mkdir("$tmp/elsewhere");
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+check('--dir-repo runs the checks in another folder, such as a worktree', str_ends_with(trim((string) @file_get_contents("$ws/runs/checks/acme-booking/where.log")), '/elsewhere'), $out);
+[$code, $out] = muster($core, $ws, 'check', 'nope');
+check('check for a repo that is not in the project exits 2', $code === 2 && str_contains($out, 'nope'), $out);
+[$code, $out] = muster($core, $ws3, 'check');
+check('check with nothing configured says so and exits 0', $code === 0 && str_contains($out, 'no checks'), $out);
+
+echo "run and report\n";
+[$code, $out] = muster($core, $ws, 'run', 'my-task');
+$runDir = "$ws/runs/" . gmdate('Y-m-d') . '-my-task';
+check('run creates a dated run folder with a brief, run.json and reports/', $code === 0 && is_file("$runDir/brief.md") && is_file("$runDir/run.json") && is_dir("$runDir/reports") && str_contains($out, 'my-task'), $out);
+file_put_contents("$runDir/brief.md", "my brief\n");
+[$code, $out] = muster($core, $ws, 'run', 'my-task');
+check('run again keeps the folder and its brief', $code === 0 && trim((string) file_get_contents("$runDir/brief.md")) === 'my brief', $out);
+[$code, $out] = muster($core, $ws, 'run', 'Bad Slug');
+check('a slug that is not lower-case words and dashes is refused', $code === 2, $out);
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking', '--quick', '--run', 'my-task');
+check('check --run puts the logs in the run folder', is_file("$runDir/logs/acme-booking-ok.log"), $out);
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('with no reports the decision is "No verdict yet"', $code === 0 && str_contains($out, 'No verdict yet') && str_contains((string) @file_get_contents("$runDir/report.html"), 'No verdict yet'), $out);
+$review = ['role' => 'review', 'tool' => 'claude', 'model' => 'm', 'verdict' => 'pass', 'summary' => 'Looks right.', 'checked' => ['the diff'], 'not_checked' => ['the browser'], 'findings' => []];
+put("$runDir/reports/review.json", json_encode($review));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a passing report with no findings gives "Ship"', $code === 0 && (bool) preg_match('/\bShip\b(?! with)/', $out), $out);
+$review['findings'][] = ['severity' => 'minor', 'title' => 'A small thing', 'file' => 'a.php', 'line' => 3, 'evidence' => 'see line'];
+put("$runDir/reports/review.json", json_encode($review));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('an open minor finding gives "Ship with notes"', $code === 0 && str_contains($out, 'Ship with notes'), $out);
+put("$runDir/reports/qa.json", json_encode(['role' => 'qa-acme-booking', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'blocker', 'title' => 'Breaks <script>alert(1)</script>', 'file' => 'b.php', 'line' => 9, 'evidence' => 'steps']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+$html = (string) file_get_contents("$runDir/report.html");
+check('an open blocker gives "Fix first"', $code === 0 && str_contains($out, 'Fix first') && str_contains($html, 'Fix first'), $out);
+check('the page lists the open findings with file and line', str_contains($html, 'b.php:9') && str_contains($html, 'A small thing'));
+check('text from a report is escaped in the page', str_contains($html, '&lt;script&gt;alert(1)') && !str_contains($html, '<script>alert(1)'));
+check('the page shows what was and was not checked', str_contains($html, 'the diff') && str_contains($html, 'the browser'));
+check('the decision is saved in run.json', (json_decode((string) file_get_contents("$runDir/run.json"), true)['decision'] ?? null) === 'Fix first');
+put("$runDir/reports/qa.json", json_encode(['role' => 'qa-acme-booking', 'verdict' => 'pass', 'summary' => 's', 'findings' => [['severity' => 'blocker', 'title' => 'Was broken', 'status' => 'fixed']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a fixed blocker no longer blocks; the open minor still gives "Ship with notes"', $code === 0 && str_contains($out, 'Ship with notes'), $out);
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'maybe', 'findings' => []]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a report with a verdict outside pass, notes, fail is refused, naming the file', $code === 1 && str_contains($out, 'odd.json') && str_contains($out, 'verdict'), $out);
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'pass', 'findings' => [['severity' => 'huge', 'title' => 't']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a finding with an unknown severity is refused', $code === 1 && str_contains($out, 'severity'), $out);
+[$code, $out] = muster($core, $ws, 'report', 'no-such-run');
+check('report for a run that does not exist exits 2', $code === 2, $out);
+
 echo "blog-post skill: the post checker\n";
 $checker = "$root/skills/blog-post/scripts/check-post.php";
 $goodPost = <<<'MD'
