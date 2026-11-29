@@ -255,9 +255,9 @@ faq:
 
 Two people ring about the same slot. To stop double bookings you have to know which of three causes you have.
 
-## Why do double bookings happen?
+## How do you stop double bookings?
 
-Double bookings happen when two requests read the same free slot before either one is saved.
+Double bookings stop when the slot is checked again at the moment the booking is saved.
 
 ![The booking form with one slot taken](/img/form.png)
 
