@@ -45,6 +45,10 @@ section, a scan fact). Propose only what the evidence supports:
 - **Checks per repo**: the lint, type, test and build commands from each card's "Commands" table, exactly
   as the repo defines them.
 - **The loop** for a task: plan, build, review, and which checks run at each size of task.
+- **Content work.** If the project has a blog or documentation, say whether the repo that builds it has
+  its own writing skill (the card's "Blog and documentation" section). If it has, that skill stays in
+  charge inside the repo. If it has none, propose a blog profile (`project/blog.md`, from the `blog-post`
+  skill's template) built from the card.
 - **What already exists.** A repo that has its own instruction files, agents or skills keeps them. Say
   what is there and propose only what is missing.
 - **Open questions**: everything in the cards' "Not found" lists that the proposal depends on.

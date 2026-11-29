@@ -240,6 +240,79 @@ check('version prints the version', $code === 0 && str_contains($out, '9.9.9'), 
 [$code, $out] = muster($core, $tmp, 'nonsense');
 check('an unknown command exits 2 and lists the commands', $code === 2 && str_contains($out, 'init') && str_contains($out, 'update'), $out);
 
+echo "blog-post skill: the post checker\n";
+$checker = "$root/skills/blog-post/scripts/check-post.php";
+$goodPost = <<<'MD'
+---
+title: "How to Stop Double Bookings on a Small Site"
+description: "A plain guide to stop double bookings on a small site: why two people get the same slot, what to check first, and the setting that fixes it."
+faq:
+  - question: "Can a small site stop double bookings?"
+    answer: "Yes. The slot has to be checked again at the moment the booking is saved."
+  - question: "Does a calendar sync fix it?"
+    answer: "Not by itself. A sync runs on a timer, so two bookings can land between runs."
+---
+
+Two people ring about the same slot. To stop double bookings you have to know which of three causes you have.
+
+## How do you stop double bookings?
+
+Double bookings stop when the slot is checked again at the moment the booking is saved.
+
+![The booking form with one slot taken](/img/form.png)
+
+## What to check first
+
+The booking log shows whether both requests arrived within the same second.
+
+![The log with two rows](/img/log.png)
+MD;
+put("$tmp/posts/good.md", $goodPost);
+[$code, $out] = run(['php', $checker, "$tmp/posts/good.md", '--keyword', 'stop double bookings', '--faq-min', '2', '--min-images', '2']);
+check('a post that follows the rules passes with no errors and no warnings', $code === 0 && !str_contains($out, 'ERROR') && !str_contains($out, 'WARN'), $out);
+check('the checker prints the word count', (bool) preg_match('/\b\d+ words\b/', $out), $out);
+
+$badPost = <<<'MD'
+---
+title: how to stop double bookings
+description: Too short.
+note: this value has: a colon
+---
+
+# A second title
+
+In today's world, bookings matter — a lot.
+
+## How it works
+
+It checks the slot. We leverage a robust engine and the colour of the button matters.
+
+## Conclusion
+
+Done.
+MD;
+put("$tmp/posts/bad.md", $badPost);
+[$code, $out] = run(['php', $checker, "$tmp/posts/bad.md", '--keyword', 'appointment reminders', '--faq-min', '4', '--min-images', '2', '--spelling', 'us']);
+check('a post with errors exits 1', $code === 1, $out);
+check('an em dash is an error, with its line', (bool) preg_match('/ERROR.*line \d+.*em dash/i', $out), $out);
+check('an H1 in the body is an error', (bool) preg_match('/ERROR.*H1/', $out), $out);
+check('a title not in title case is a warning', (bool) preg_match('/WARN.*title case/i', $out), $out);
+check('a description outside the length range is a warning with its length', (bool) preg_match('/WARN.*description.*\b10\b/i', $out), $out);
+check('an unquoted value with a colon is a warning', (bool) preg_match('/WARN.*note.*colon/i', $out), $out);
+check('a missing keyword is reported for each place it should be', substr_count($out, 'appointment reminders') >= 4, $out);
+check('too few FAQ entries and too few images are warnings', (bool) preg_match('/WARN.*FAQ/i', $out) && (bool) preg_match('/WARN.*image/i', $out), $out);
+check('a section that opens with a pronoun is a warning', (bool) preg_match('/WARN.*line \d+.*opens with "It"/', $out), $out);
+check('stock phrases are warnings', str_contains($out, 'leverage') && str_contains($out, 'robust') && (bool) preg_match('/in today\'s/i', $out), $out);
+check('a British spelling is a warning when the project writes American English', (bool) preg_match('/WARN.*colour.*color/', $out), $out);
+check('a "Conclusion" heading is a warning', (bool) preg_match('/WARN.*Conclusion/', $out), $out);
+[$code, $out] = run(['php', $checker, "$tmp/posts/bad.md", '--allow-em-dash', '--spelling', 'none']);
+check('--allow-em-dash and --spelling none switch those checks off', !str_contains($out, 'em dash') && !str_contains($out, 'colour'), $out);
+put("$tmp/posts/nofm.md", "Just text.\n");
+[$code, $out] = run(['php', $checker, "$tmp/posts/nofm.md"]);
+check('a file with no front matter is an error', $code === 1 && str_contains($out, 'front matter'), $out);
+[$code, $out] = run(['php', $checker]);
+check('the checker with no file exits 2 and prints its usage', $code === 2 && str_contains($out, 'Usage'), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
