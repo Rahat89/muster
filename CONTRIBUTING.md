@@ -1,6 +1,6 @@
 # Working on Muster
 
-These rules are for changing Muster itself (`core/`, `bin/`, `docs/`). The plan is in `docs/PLAN.md`: read
+These rules are for changing Muster itself. The plan is in `docs/PLAN.md`: read
 it before changing anything.
 
 ## Rules

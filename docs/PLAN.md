@@ -9,9 +9,10 @@ plugin with a SaaS backend and a website, a free plugin with its Pro plugin, or 
 project. JavaScript and TypeScript are supported in full, because every one of those projects has a JS side.
 Node services come next.
 
-It gathers a project's context in one place (what each repo is, how they talk to each other, how the product
-is tested and released) and gives the developer a set of reusable skills to plan, build, review and check
-work across those repos.
+It is for someone who manages many parts of a product at once: the code in its repos, the website, the
+blog and the documentation. Muster gathers all of it in one workspace (what each repo is, how they talk to
+each other, how the product is tested and released, what the public pages say) and gives the developer a
+set of reusable skills to plan, build, review and check work across them.
 
 ## Who it is for
 
@@ -40,57 +41,63 @@ These are the rules the harness is built to hold. Each gets its own page in `doc
    surviving, and a second model can read the same files.
 7. **Every repo stands alone.** Nothing committed to a project repo depends on Muster being installed.
 
-## How it is used: clone it, then configure your repos
+## How it is used: install once, init per project
 
-Muster is not a plugin for one coding tool. A developer clones this repo, and the clone becomes the
-workspace of their project. They run setup in it, and it configures their repos. Any coding agent that
-reads `AGENTS.md` and skill folders can work in it; nothing in the core depends on one vendor.
+Muster is not a plugin for one coding tool, and the developer does not work inside a copy of this repo.
+It follows the installer model used by the spec and method tools: an installed tool, an `init` that writes
+the files each coding tool needs into the project, and an update command that leaves the developer's own
+folder alone.
 
-1. Clone Muster into a folder named for the project.
-2. Point `origin` at the developer's own private repo and keep Muster as `upstream`.
-3. Run setup. It asks for the repo links, then the website, blog and documentation links.
-4. Work from that folder. The project's repos are cloned under `repos/`.
+1. **Install the core once per machine**, outside any project: this repo is cloned into a home folder and
+   the `muster` command is put on the path. The developer never edits it, so `muster self-update` is a
+   plain pull with nothing to conflict.
+2. **Run `muster init` in a new folder for the project.** That folder is the project's workspace. Init asks
+   for the repo links, then the website, blog and documentation links, and which coding tools the project
+   uses.
+3. **Work from the workspace.** The project's repos are cloned under `repos/`.
+4. **Run `muster update` in the workspace after a core update.** It rewrites only what Muster generated.
 
-This is a clone pushed to a new private repo, not a fork on the host: a fork of a public repo is public,
-and a workspace holds private things.
-
-### One repo, two owners
-
-The folder is split by who owns each part, so an update from Muster never touches what the developer wrote.
+### This repo: the core
 
 ```
-AGENTS.md           the shared instruction file; it reads the core rules, then the project's
-CLAUDE.md           points to AGENTS.md
-core/               owned by Muster. The developer does not edit it.
-  skills/           core skills (setup, read-project, plan, build, review, security audit, ...)
-  templates/agents/ role templates; nothing is prebuilt
-  templates/stacks/ per-stack skills, rules and checks (wordpress, laravel, php, js; node later)
-  hooks/            the commit guard and the adapters for each coding tool
-  security/         scanner settings, rule sets, the fixture project with planted vulnerabilities
-bin/muster          the command; owned by Muster
-docs/               principles and this plan; owned by Muster
-project/            owned by the developer. Muster ships it empty and never changes it.
-                    The repo manifest, one card per repo, the project's rules and skills,
-                    the check commands, the roles and aliases, the pattern log.
+bin/muster          the command: init, update, self-update, checks, links
+skills/             core skills (read-project, plan, build, review, security audit, ...)
+templates/workspace the files init writes into a new workspace
+templates/agents/   role templates; nothing is prebuilt
+templates/stacks/   per-stack skills, rules and checks (wordpress, laravel, php, js; node later)
+hooks/              the commit guard and the adapters for each coding tool
+security/           scanner settings, rule sets, the fixture project with planted vulnerabilities
+docs/               principles and this plan
+```
+
+### A workspace: what init creates
+
+```
+AGENTS.md           the shared instruction file. A marked block is Muster's; the rest is the developer's.
+CLAUDE.md           points to AGENTS.md (written only when the project uses Claude Code)
+project/            owned by the developer. Init fills it in; update never touches it.
+                    The repo manifest, one card per repo, the links to the website, blog and docs,
+                    the project's rules and skills, the check commands, roles and aliases, the pattern log.
+.claude/ .agents/   generated per coding tool: the core skills at the installed version, plus the
+                    project's own. Marked as generated; update rewrites them.
+muster.lock         the Muster version this workspace was generated from
 repos/              clones of the project's repos (not committed)
 runs/               reports and run folders (not committed)
 ```
+
+Generated files are real files committed in the workspace, not links into the home folder. A teammate or a
+second machine can open the workspace and work before installing Muster; they need Muster only to run
+`init` or `update`.
 
 The exact file names inside `project/` are decided in milestone 1.
 
 A solo project is the same shape with one repo under `repos/`.
 
-### Tool adapters
+## Setup (`muster init`)
 
-Each coding tool looks for skills and settings in its own folder. Setup creates those folders as links to
-`core/skills` and `project/skills`, so there is one copy of every skill. A tool-specific feature (a session
-hook, a status panel) is a thin adapter in `core/hooks/` that calls `bin/muster`. The harness works without
-it.
-
-## Setup
-
-1. Clone Muster and set the remotes (above).
-2. Run setup in the clone. It asks for the repo links, then the website, blog and documentation links.
+1. Install Muster (above).
+2. Run `muster init` in a new folder. It asks for the repo links, then the website, blog and documentation
+   links.
 3. `read-project` reads the repos and the links and writes one card per repo: what it is, its stack, its
    commands, where things live, what it exchanges with the other repos.
 4. Setup proposes what the project needs: the stack skills to install, the roles to create, the check
@@ -108,7 +115,7 @@ Skills are the main unit. They sit at four levels: core, stack, project and repo
 - **Stack skills** are installed by what `read-project` finds: WordPress, Laravel, plain PHP, JS and
   TypeScript. Third-party skills are referenced at a pinned version, never copied in.
 - **Customising a core skill.** A skill in `project/skills` with the same name as a core skill replaces
-  it: the link for that name points to the project's copy. Project values (branch names, tracker, check
+  it: `muster update` generates the project's copy under that name, not the core's. Project values (branch names, tracker, check
   commands) come from project config, not from the core's text, so most projects never need to replace a
   skill.
 - **The pattern log.** A session cannot remember what it did last week, so repeated work is written to a
@@ -173,14 +180,16 @@ fixture and that each change passed the four layers.
 
 ## Distribution and updates
 
-- Muster is distributed as this git repo. There is nothing to install besides cloning it.
-- An update is `muster update`: it fetches `upstream` and brings in only the paths Muster owns (`core/`,
-  `bin/`, `docs/`, the root instruction files). `project/` is never part of an update, so the developer's
-  work cannot conflict with it.
-- Releases are tags. A workspace records the Muster version it is on, and `muster update` shows what
-  changed between that version and the new one before applying it.
-- A developer who edits a file under `core/` has taken that file over: the update reports it and leaves
-  the choice to them. The supported way to change core behaviour is `project/`.
+- Muster is distributed as this git repo. The first version installs by cloning it into a home folder.
+  A package installer can come later; the package name `muster` on npm is taken, so it would need another
+  name.
+- `muster self-update` updates the core. `muster update`, run in a workspace, regenerates the generated
+  files from the new core and shows what changed before applying it. `project/` is never part of an update.
+- Releases are tags. `muster.lock` in a workspace records the version it was generated from.
+- A generated file that the developer edited by hand is reported by the update and not overwritten without
+  their word. The supported way to change behaviour is `project/`.
+- Plugin manifests for Claude Code and Codex can be added to this repo later as a second way to get the
+  core skills. They do not replace init: a plugin cannot create a workspace.
 
 ## Facts checked
 
@@ -197,10 +206,9 @@ Checked on 2026-11-29 against the official documentation. Claude Code pages are 
 
 ## Not verified yet
 
-- Whether Claude Code follows a linked skill folder under `.claude/skills`. If it does not, setup copies
-  the skills there and `muster update` refreshes the copies.
-- Whether an update that takes only some paths from `upstream` stays clean over many releases. To be
-  tried on the first test project before it is promised.
+- How other public harnesses install and update was read from their READMEs on 2026-11-29. None of the
+  seven checked uses a clone as the workspace; three use an installer with an update command and a user
+  folder that updates leave alone. The details of two of them are on external sites and were not read.
 - The Codex flag names came from a summarised page. Check them against the installed tool before the
   runner is written.
 - Which official or widely used skills exist for WordPress and Laravel, and at which versions.
@@ -221,12 +229,12 @@ Each one ends with something run on a real project, not with files written.
 
 | # | What | Done when |
 |---|---|---|
-| 0 | This plan and the structure | The repo exists with the core and project split |
-| 1 | `setup` and `read-project`, the project config, the repo cards | The first test project is set up from its repo links and its cards are correct on a developer's read |
+| 0 | This plan and the structure | The repo exists |
+| 1 | The `muster` command with `init`, the `read-project` skill, the project config, the repo cards | The first test project is set up from its repo links and its cards are correct on a developer's read |
 | 2 | The loop: plan, build and review skills, role templates with aliases, the checks runner, the report format | One real task on the first test project goes from brief to reviewed pull request |
 | 3 | Security: the commit guard, the secrets watcher, PHP and JS rules, audit skills, the fixture | A planted secret is refused at commit, and the audit has a measured score on the fixture |
 | 4 | The pattern log, skill suggestion, usage counts | A repeated pattern on the test project produces one approved skill |
 | 5 | The Codex runner for review and audit | One real diff is reviewed by Codex into the report format and the fixes are made from that file |
-| 6 | The Node template, a second project shape, `muster update` | A second project is set up, and a core update reaches the first without touching `project/` |
+| 6 | The Node template, a second project shape, `muster update` and `self-update` | A second project is set up, and a core update reaches the first without touching `project/` |
 
 The repo goes public after the first version has been read through by its owner.
