@@ -1,12 +1,14 @@
 # Working on Muster
 
-Muster is a development harness shipped as a Claude Code plugin. The plan is in `docs/PLAN.md`: read it
-before changing anything.
+These rules are for changing Muster itself (`core/`, `bin/`, `docs/`). The plan is in `docs/PLAN.md`: read
+it before changing anything.
 
 ## Rules
 
 - **Proof, not guesses.** A statement about what a tool does is backed by its documentation (link) or by a
   command that was run. Mark anything else as not verified. Never fill a gap with a plausible value.
+- **Nothing tied to one coding tool in the core.** Tool-specific pieces are thin adapters, and the harness
+  works without them.
 - **Nothing project-specific in the core.** No product names, company names, internal addresses, people's
   names or quotes. A value that differs per project belongs in project config, which setup writes.
 - **No secrets, ever.** No keys, tokens, passwords or sign-in details in any file or commit, including
