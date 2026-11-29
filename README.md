@@ -4,17 +4,22 @@ A top-level development harness for PHP projects that live in one repo or in sev
 with a SaaS backend and a website, a free plugin with its Pro plugin, or a solo PHP or Laravel project.
 JavaScript and TypeScript are supported in full. Node services come next.
 
-Muster gathers a project's context in one place and gives the developer reusable skills to plan, build,
-review and check work across the project's repos.
+It is for someone who manages many parts of a product at once: the code, the website, the blog and the
+documentation. Muster gathers all of it in one workspace and gives the developer reusable skills to plan,
+build, review and check work across them.
 
 **Status: planning.** This repo holds the plan and an empty structure. Nothing is usable yet.
 
 ## The idea
 
-- You install Muster as a Claude Code plugin and run setup in an empty folder.
-- Setup asks for your repo links, then your website, blog and documentation links.
+- You install Muster once on your machine.
+- You run `muster init` in a new folder for your project. It asks for your repo links, then your website,
+  blog and documentation links, and which coding tools you use.
 - It reads the project, writes a card per repo, and proposes the skills, roles and checks the project needs.
-- You correct and approve. The resulting workspace is yours: a private repo with your project's rules.
+- You correct and approve. Everything of yours goes in `project/`. What Muster generates is marked, and
+  `muster update` rewrites only that, so updates never touch your work.
+- It is not tied to one coding tool: instructions are in `AGENTS.md` and skills are plain skill folders,
+  written out for each tool you chose.
 
 Muster is for developers who know their project and want to shape how the work is done. It proposes, you
 decide.

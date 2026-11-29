@@ -9,9 +9,10 @@ plugin with a SaaS backend and a website, a free plugin with its Pro plugin, or 
 project. JavaScript and TypeScript are supported in full, because every one of those projects has a JS side.
 Node services come next.
 
-It gathers a project's context in one place (what each repo is, how they talk to each other, how the product
-is tested and released) and gives the developer a set of reusable skills to plan, build, review and check
-work across those repos.
+It is for someone who manages many parts of a product at once: the code in its repos, the website, the
+blog and the documentation. Muster gathers all of it in one workspace (what each repo is, how they talk to
+each other, how the product is tested and released, what the public pages say) and gives the developer a
+set of reusable skills to plan, build, review and check work across them.
 
 ## Who it is for
 
@@ -40,43 +41,63 @@ These are the rules the harness is built to hold. Each gets its own page in `doc
    surviving, and a second model can read the same files.
 7. **Every repo stands alone.** Nothing committed to a project repo depends on Muster being installed.
 
-## The three layers
+## How it is used: install once, init per project
 
-| Layer | Where it lives | Who edits it |
-|---|---|---|
-| **Core** | This repo, installed as a Claude Code plugin | The Muster maintainers. Users never edit it. |
-| **Project workspace** | The user's own private repo, created by setup | The project's developers |
-| **Repos** | Each project repo, with its own instruction files | The project's developers |
+Muster is not a plugin for one coding tool, and the developer does not work inside a copy of this repo.
+It follows the installer model used by the spec and method tools: an installed tool, an `init` that writes
+the files each coding tool needs into the project, and an update command that leaves the developer's own
+folder alone.
 
-A user does not fork Muster to use it. They install the plugin, run setup in an empty folder, and own only
-the project workspace. A fork is for someone who wants to change the principles themselves.
+1. **Install the core once per machine**, outside any project: this repo is cloned into a home folder and
+   the `muster` command is put on the path. The developer never edits it, so `muster self-update` is a
+   plain pull with nothing to conflict.
+2. **Run `muster init` in a new folder for the project.** That folder is the project's workspace. Init asks
+   for the repo links, then the website, blog and documentation links, and which coding tools the project
+   uses.
+3. **Work from the workspace.** The project's repos are cloned under `repos/`.
+4. **Run `muster update` in the workspace after a core update.** It rewrites only what Muster generated.
 
-### Core (this repo)
+### This repo: the core
 
 ```
-.claude-plugin/     plugin manifest and marketplace file
-skills/             core skills (setup, read-project, plan, build, review, security audit, ...)
+bin/muster          the command: init, update, self-update, checks, links
+skills/             core skills (read-project, plan, build, review, security audit, ...)
+templates/workspace the files init writes into a new workspace
 templates/agents/   role templates; nothing is prebuilt
 templates/stacks/   per-stack skills, rules and checks (wordpress, laravel, php, js; node later)
-hooks/              session hooks and the commit guard
-bin/                the `muster` command
+hooks/              the commit guard and the adapters for each coding tool
 security/           scanner settings, rule sets, the fixture project with planted vulnerabilities
 docs/               principles and this plan
 ```
 
-### Project workspace (created by setup)
+### A workspace: what init creates
 
-Holds the repo manifest, one card per repo, the project's instruction file, the project's own skills and
-rules, the check commands per repo, the pattern log, and run folders for reports. The exact file names are
-decided in milestone 1.
+```
+AGENTS.md           the shared instruction file. A marked block is Muster's; the rest is the developer's.
+CLAUDE.md           points to AGENTS.md (written only when the project uses Claude Code)
+project/            owned by the developer. Init fills it in; update never touches it.
+                    The repo manifest, one card per repo, the links to the website, blog and docs,
+                    the project's rules and skills, the check commands, roles and aliases, the pattern log.
+.claude/ .agents/   generated per coding tool: the core skills at the installed version, plus the
+                    project's own. Marked as generated; update rewrites them.
+muster.lock         the Muster version this workspace was generated from
+repos/              clones of the project's repos (not committed)
+runs/               reports and run folders (not committed)
+```
 
-A solo project has one repo. Whether its workspace is a separate folder or a folder inside that repo is an
-open decision (see "Open decisions").
+Generated files are real files committed in the workspace, not links into the home folder. A teammate or a
+second machine can open the workspace and work before installing Muster; they need Muster only to run
+`init` or `update`.
 
-## Setup
+The exact file names inside `project/` are decided in milestone 1.
 
-1. Install the plugin.
-2. Run setup in an empty folder. It asks for the repo links, then the website, blog and documentation links.
+A solo project is the same shape with one repo under `repos/`.
+
+## Setup (`muster init`)
+
+1. Install Muster (above).
+2. Run `muster init` in a new folder. It asks for the repo links, then the website, blog and documentation
+   links.
 3. `read-project` reads the repos and the links and writes one card per repo: what it is, its stack, its
    commands, where things live, what it exchanges with the other repos.
 4. Setup proposes what the project needs: the stack skills to install, the roles to create, the check
@@ -84,8 +105,8 @@ open decision (see "Open decisions").
    guessed.
 5. The developer corrects and approves. Only then are files written.
 
-Setup copies as little as possible into the workspace and records which template version each file came
-from, so a later upgrade can show what changed in the core.
+Setup writes only into `project/`. A file made from a template records which template version it came
+from, so a later update can show what changed in the template.
 
 ## Skills
 
@@ -93,10 +114,10 @@ Skills are the main unit. They sit at four levels: core, stack, project and repo
 
 - **Stack skills** are installed by what `read-project` finds: WordPress, Laravel, plain PHP, JS and
   TypeScript. Third-party skills are referenced at a pinned version, never copied in.
-- **Customising a core skill.** A project skill with the same name does not replace a plugin skill: both
-  load, because plugin skills are namespaced. So each core skill reads a project rules file for its own
-  job when one exists, and project values (branch names, tracker, check commands) come from project
-  config, not from the core's text.
+- **Customising a core skill.** A skill in `project/skills` with the same name as a core skill replaces
+  it: `muster update` generates the project's copy under that name, not the core's. Project values (branch names, tracker, check
+  commands) come from project config, not from the core's text, so most projects never need to replace a
+  skill.
 - **The pattern log.** A session cannot remember what it did last week, so repeated work is written to a
   log on disk. When the same pattern has been logged a set number of times, Muster suggests turning it into
   a skill. The developer approves each one.
@@ -113,7 +134,8 @@ Skills are the main unit. They sit at four levels: core, stack, project and repo
   briefs.
 - Each agent may have an alias. Setup offers the plain names as the default and, optionally, a themed set
   or the developer's own names. The alias is a display name kept in project config next to the plain name.
-  Agent files have no alias field of their own.
+- A role template is tool-neutral text. Setup writes it out in the format of each coding tool the project
+  uses.
 
 ## More than one model
 
@@ -123,8 +145,9 @@ each role, for example build on Claude Code and review on Codex.
 - Models communicate through files in the run folder: a brief goes in, a report in a fixed format comes
   out. Every exchange can be read and checked afterwards. There is no live chat between agents.
 - The number of review rounds between two models is capped.
-- Shared instructions live in `AGENTS.md`; the Claude Code instruction file points to it.
-- Claude Code is the orchestrator in the first version. Codex is a worker that is called.
+- Shared instructions live in `AGENTS.md`; a tool with its own instruction file points to it.
+- The first version is built and tested with Claude Code as the orchestrator and Codex as a worker that
+  is called. Nothing in the core may make that the only possible arrangement.
 - The model log records the vendor, model, effort, tokens and outcome of each run, so the choice of model
   per kind of work is made from numbers.
 
@@ -132,9 +155,10 @@ each role, for example build on Claude Code and review on Codex.
 
 Four layers, on every change:
 
-1. **Secrets never reach git.** A pinned existing scanner runs as a pre-commit hook inside each repo (it
-   must work without Muster), as a Muster hook that refuses an agent's commit or push, and as a watcher
-   over every repo's new commits and full history. The host's push protection is the backstop.
+1. **Secrets never reach git.** A pinned existing scanner runs as a git pre-commit hook inside each repo
+   and in the workspace (a git hook stops any coding tool and any person, and it must work without
+   Muster), and as a watcher over every repo's new commits and full history. The host's push protection
+   is the backstop.
 2. **Deterministic rules for PHP and JS.** Coding standard security rules, taint analysis, pattern rules
    and dependency audits, run with the fast checks.
 3. **Audit skills per stack.** Checklists a model follows for WordPress, Laravel and JS.
@@ -156,11 +180,16 @@ fixture and that each change passed the four layers.
 
 ## Distribution and updates
 
-- This repo is its own plugin marketplace. A user adds it and installs the plugin from it.
-- Updates of a third-party plugin are manual unless the user turns auto-update on.
-- The plugin manifest carries no fixed version during development, so each commit is a new version.
-  A fixed version string keeps every user on their cached copy until the string changes.
-- The plugin ships a `bin/` folder, so it installs in Claude Code only.
+- Muster is distributed as this git repo. The first version installs by cloning it into a home folder.
+  A package installer can come later; the package name `muster` on npm is taken, so it would need another
+  name.
+- `muster self-update` updates the core. `muster update`, run in a workspace, regenerates the generated
+  files from the new core and shows what changed before applying it. `project/` is never part of an update.
+- Releases are tags. `muster.lock` in a workspace records the version it was generated from.
+- A generated file that the developer edited by hand is reported by the update and not overwritten without
+  their word. The supported way to change behaviour is `project/`.
+- Plugin manifests for Claude Code and Codex can be added to this repo later as a second way to get the
+  core skills. They do not replace init: a plugin cannot create a workspace.
 
 ## Facts checked
 
@@ -169,19 +198,17 @@ Checked on 2026-11-29 against the official documentation. Claude Code pages are 
 
 | Fact | Source |
 |---|---|
-| A plugin can contain skills, agents, hooks, MCP settings and a `bin/` folder; the manifest is `.claude-plugin/plugin.json` | `plugins/manifest-reference.md` |
-| Files in a plugin's `bin/` are on the path for the Bash tool while the plugin is enabled | `plugins/manifest-reference.md` |
-| A plugin with a top-level `bin/` is not installed on claude.ai or Cowork | `plugins/host-marketplace.md` |
-| Plugin skills and agents are namespaced as `plugin:name`; a project skill of the same name loads beside it | `skills.md`, `plugins/manifest-reference.md` |
-| Agent files have `name` and `description` and no alias or display-name field | `sub-agents.md` (first 100,000 characters read) |
-| A plugin hook can run at session start and before a tool call, and can refuse a Bash call | `hooks.md` (first 100,000 characters read) |
-| The marketplace file is `.claude-plugin/marketplace.json`; auto-update is off by default for third-party marketplaces | `plugins/create-marketplace.md`, `plugins/host-marketplace.md` |
+| Claude Code agent files have `name` and `description` and no alias or display-name field | `sub-agents.md` (first 100,000 characters read) |
+| Claude Code loads project skills from `.claude/skills/<name>/SKILL.md` | `skills.md` |
 | Codex reads `AGENTS.md` from the project root down to the current folder | `agent-configuration/agents-md` |
-| Codex loads skills in the `SKILL.md` format from `.agents/skills` | `build-skills` |
+| Codex loads skills in the `SKILL.md` format from `.agents/skills`, and follows linked skill folders | `build-skills` |
 | Codex has a non-interactive mode that can write its final message to a file and hold it to a JSON schema | `non-interactive-mode` |
 
 ## Not verified yet
 
+- How other public harnesses install and update was read from their READMEs on 2026-11-29. None of the
+  seven checked uses a clone as the workspace; three use an installer with an update command and a user
+  folder that updates leave alone. The details of two of them are on external sites and were not read.
 - The Codex flag names came from a summarised page. Check them against the installed tool before the
   runner is written.
 - Which official or widely used skills exist for WordPress and Laravel, and at which versions.
@@ -191,11 +218,10 @@ Checked on 2026-11-29 against the official documentation. Claude Code pages are 
 
 ## Open decisions
 
-1. Solo project: is the workspace a separate folder, or a folder inside the one repo?
-2. The file names and format of the project config and the pattern log.
-3. How many logged repeats trigger a skill suggestion.
-4. How the workspace reaches Codex with the same skills (a link to one skills folder, or two copies).
-5. When this repo becomes public.
+1. The file names and format of the project config and the pattern log.
+2. How many logged repeats trigger a skill suggestion.
+3. Which coding tools get an adapter in the first version besides Claude Code and Codex.
+4. When this repo becomes public.
 
 ## Milestones
 
@@ -203,12 +229,12 @@ Each one ends with something run on a real project, not with files written.
 
 | # | What | Done when |
 |---|---|---|
-| 0 | This plan, the structure, the plugin manifest | The manifest passes the plugin validator and the repo exists |
-| 1 | `setup` and `read-project`, the project config, the repo cards | The first test project is set up from its repo links and its cards are correct on a developer's read |
+| 0 | This plan and the structure | The repo exists |
+| 1 | The `muster` command with `init`, the `read-project` skill, the project config, the repo cards | The first test project is set up from its repo links and its cards are correct on a developer's read |
 | 2 | The loop: plan, build and review skills, role templates with aliases, the checks runner, the report format | One real task on the first test project goes from brief to reviewed pull request |
 | 3 | Security: the commit guard, the secrets watcher, PHP and JS rules, audit skills, the fixture | A planted secret is refused at commit, and the audit has a measured score on the fixture |
 | 4 | The pattern log, skill suggestion, usage counts | A repeated pattern on the test project produces one approved skill |
 | 5 | The Codex runner for review and audit | One real diff is reviewed by Codex into the report format and the fixes are made from that file |
-| 6 | The Node template, a second project shape, the upgrade command | A second project is set up, and a core update reaches the first without losing its changes |
+| 6 | The Node template, a second project shape, `muster update` and `self-update` | A second project is set up, and a core update reaches the first without touching `project/` |
 
 The repo goes public after the first version has been read through by its owner.
