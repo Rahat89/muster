@@ -11,10 +11,12 @@ review and check work across the project's repos.
 
 ## The idea
 
-- You install Muster as a Claude Code plugin and run setup in an empty folder.
-- Setup asks for your repo links, then your website, blog and documentation links.
+- You clone Muster into a folder named for your project. The clone is your project's workspace.
+- You run setup in it. It asks for your repo links, then your website, blog and documentation links.
 - It reads the project, writes a card per repo, and proposes the skills, roles and checks the project needs.
-- You correct and approve. The resulting workspace is yours: a private repo with your project's rules.
+- You correct and approve. Everything of yours goes in `project/`; `core/` stays Muster's, so you can pull
+  updates without conflicts.
+- It is not tied to one coding tool: instructions are in `AGENTS.md` and skills are plain skill folders.
 
 Muster is for developers who know their project and want to shape how the work is done. It proposes, you
 decide.
