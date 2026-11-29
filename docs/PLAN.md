@@ -1,7 +1,7 @@
 # Muster: the plan
 
 Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`, `self-update`, and the
-`setup` and `read-project` skills). Nothing else below is built yet.
+`setup` and `read-project` skills) and so is the `blog-post` skill. Nothing else below is built yet.
 
 ## What Muster is
 
@@ -125,8 +125,9 @@ Skills are the main unit. They sit at four levels: core, stack, project and repo
 - **Content skills, not only code.** The website, the blog and the documentation are part of the project.
   Blog writing follows search rules (SEO) and the rules for being quoted by AI answer engines (GEO), so
   the content stack carries skills for both, and `read-project` records where a blog entry lives and what
-  one looks like. Existing blog skills are reused at a pinned version where they are good; which ones
-  exist has not been checked yet.
+  one looks like. The core has a `blog-post` skill with a post checker; what differs per project (paths,
+  front matter, voice, where claims are checked) lives in `project/blog.md`. A repo that has its own blog
+  skill keeps it, and that one wins inside the repo. Third-party blog skills have not been looked at.
 - **Usage and retirement.** Every skill's description is loaded in every session, so each skill has a usage
   count and unused ones are proposed for removal.
 - **Promotion.** A project skill that proves itself in a second project is offered to this repo as a pull

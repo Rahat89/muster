@@ -63,8 +63,10 @@ Give the file and line on both sides. If you see only one side, say which side i
 For each link in `project/muster.json` that is not empty, read the page and its main navigation and record,
 in the overview: what the page is, its top-level sections, and which repo builds it if that can be shown
 (a site address in a config file, a content folder). For a blog and for documentation, record where the
-source files live and the format of one existing entry (front matter fields, folder layout). Do not crawl
-the whole site.
+source files live, the format of one existing entry (front matter fields, folder layout), how many entries
+there are (give the command you counted with), and any rules, skills or commands the repo already has for
+writing them, including rules for search and for AI answer engines, with file and line. Put this in the
+card of the repo that builds the pages, in a section "Blog and documentation". Do not crawl the whole site.
 
 ## The overview
 
