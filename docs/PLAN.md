@@ -1,7 +1,10 @@
 # Muster: the plan
 
 Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`, `self-update`, and the
-`setup` and `read-project` skills) and so is the `blog-post` skill. Nothing else below is built yet.
+`setup` and `read-project` skills), and so are the `blog-post` skill and milestone 2 (the `role`, `check`,
+`run` and `report` commands, the role templates, and the `plan-task`, `build-task`, `review-task`,
+`qa-task` and `run-task` skills). Milestone 2 has run on fixtures only, not yet on a real task.
+Nothing else below is built yet.
 
 ## What Muster is
 

@@ -9,7 +9,9 @@ documentation. Muster gathers all of it in one workspace and gives the developer
 build, review and check work across them.
 
 **Status: early.** The `muster` command can create a workspace, scan its repos and keep it updated, and
-the `setup` and `read-project` skills exist. The plan, build, review and security parts are not built yet.
+the skills for setup, reading a project, planning, building, reviewing, testing and blog posts exist, with
+roles, a checks runner and a report page. Security, the pattern log and the second-model runner are not
+built yet.
 
 ## Install
 
