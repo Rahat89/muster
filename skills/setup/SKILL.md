@@ -1,0 +1,66 @@
+---
+name: setup
+description: Set up or extend a Muster workspace with the developer: create it, read the project, and propose the skills, roles and checks it needs. Use when the developer says "set up this project", "muster setup", "add a repo", "add a coding tool", or opens a folder that has no `project/muster.json` yet.
+---
+
+# Set up a workspace
+
+Muster proposes and the developer decides. Nothing in this skill is written into `project/` without the
+developer's word, and nothing is guessed: a value you cannot find is asked for or left empty and listed.
+
+## 1. Create the workspace, if there is none
+
+If `project/muster.json` does not exist, collect what `muster init` needs, one question at a time, each
+with what you already found:
+
+1. The repo links, every repo that belongs to the project.
+2. The website, blog and documentation links. Look in the repos' own files first (a site address in a
+   config file, links in a readme) and offer what you found with its source.
+3. The coding tools the project uses (`claude`, `codex`).
+
+Then run it, for example:
+
+```
+muster init --name <project> --repo <link> --repo <link> --website <url> --blog <url> --docs <url> --tool claude
+```
+
+Report what it printed, including anything it marked FAILED.
+
+## 2. Read the project
+
+Run the `read-project` skill. It writes the repo cards and the overview under `project/cards/`.
+
+Show the developer the overview and the "Not found" list, and ask them to correct the cards. They know the
+project; a card they corrected is worth more than one you wrote. Put their corrections in the cards.
+
+## 3. Propose, from the cards
+
+Write the proposal to `project/proposal.md` and show it. Each line names the evidence it rests on (a card
+section, a scan fact). Propose only what the evidence supports:
+
+- **Stack skills** for each stack the scan found. Name the source and the version to pin for any skill
+  that is not Muster's own, and say when you have not verified that it exists.
+- **Roles**, role first: `build-<repo>`, `qa-<repo>`, `review`. Only the roles this project needs. Offer
+  the plain names as the default and ask once whether the developer wants aliases.
+- **Checks per repo**: the lint, type, test and build commands from each card's "Commands" table, exactly
+  as the repo defines them.
+- **The loop** for a task: plan, build, review, and which checks run at each size of task.
+- **What already exists.** A repo that has its own instruction files, agents or skills keeps them. Say
+  what is there and propose only what is missing.
+- **Open questions**: everything in the cards' "Not found" lists that the proposal depends on.
+
+## 4. Apply what was approved
+
+Only after the developer approves, and only the lines they approved:
+
+- Roles, aliases and checks go into `project/muster.json`.
+- Project rules go into `project/rules.md`.
+- A new project skill goes into `project/skills/<name>/SKILL.md`.
+
+Then run `muster update` so every coding tool gets the new skills, and report what it changed.
+
+## Adding to a workspace later
+
+- **A new repo**: add it to `repos` in `project/muster.json`, clone it under `repos/`, run `read-project`
+  for that repo, and propose what it needs.
+- **A new coding tool**: add it to `tools` in `project/muster.json` and run `muster update`.

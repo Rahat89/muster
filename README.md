@@ -8,7 +8,26 @@ It is for someone who manages many parts of a product at once: the code, the web
 documentation. Muster gathers all of it in one workspace and gives the developer reusable skills to plan,
 build, review and check work across them.
 
-**Status: planning.** This repo holds the plan and an empty structure. Nothing is usable yet.
+**Status: early.** The `muster` command can create a workspace, scan its repos and keep it updated, and
+the `setup` and `read-project` skills exist. The plan, build, review and security parts are not built yet.
+
+## Install
+
+Muster needs PHP 8.1 or newer and git.
+
+```
+git clone <this repo's link> ~/.muster
+ln -s ~/.muster/bin/muster /usr/local/bin/muster
+```
+
+Then, in a new folder for your project:
+
+```
+muster init --repo <git link> --repo <git link> --website <url> --blog <url> --docs <url> --tool claude --tool codex
+```
+
+Open your coding tool in that folder and run the `setup` skill. To update: `muster self-update`, then
+`muster update` in each workspace.
 
 ## The idea
 

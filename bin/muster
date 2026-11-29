@@ -1,0 +1,10 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+if (PHP_VERSION_ID < 80100) {
+    fwrite(STDERR, "muster needs PHP 8.1 or newer; this is PHP " . PHP_VERSION . "\n");
+    exit(1);
+}
+require dirname(__DIR__) . '/lib/muster.php';
+exit(\Muster\main($argv));
