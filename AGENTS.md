@@ -1,20 +1,11 @@
-# Working on Muster
+# Muster
 
-Muster is a development harness shipped as a Claude Code plugin. The plan is in `docs/PLAN.md`: read it
-before changing anything.
+This repo is the Muster core: the `muster` command, the core skills, and the templates it writes into a
+project workspace. It is not itself a workspace.
 
-## Rules
+**Status: planning.** Nothing is built yet. The plan is in `docs/PLAN.md`.
 
-- **Proof, not guesses.** A statement about what a tool does is backed by its documentation (link) or by a
-  command that was run. Mark anything else as not verified. Never fill a gap with a plausible value.
-- **Nothing project-specific in the core.** No product names, company names, internal addresses, people's
-  names or quotes. A value that differs per project belongs in project config, which setup writes.
-- **No secrets, ever.** No keys, tokens, passwords or sign-in details in any file or commit, including
-  examples. Use obvious placeholders.
-- **Skills first.** New knowledge goes in a skill. Add an agent template only for a new role.
-- **Third-party skills and tools are pinned and referenced,** not copied into this repo.
-- **A milestone is done when it ran on a real project,** not when its files exist.
-- Branch from `dev` and open pull requests into `dev`. `main` is the released branch.
-- Commits: one coherent change each, conventional prefix (`feat:`, `fix:`, `docs:`, `chore:`), imperative,
-  under 72 characters.
-- Writing style: plain and direct, no em dashes.
+Read `CONTRIBUTING.md` before changing anything here: it holds the rules for this repo.
+
+`templates/workspace/AGENTS.md` is a template for the file a project workspace gets. It is not an
+instruction file for this repo.

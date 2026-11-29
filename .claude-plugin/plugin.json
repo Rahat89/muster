@@ -1,8 +1,0 @@
-{
-  "name": "muster",
-  "description": "A top-level development harness for PHP, WordPress and Laravel projects in one repo or several, with full JS support.",
-  "author": {
-    "name": "Rahat Hossain"
-  },
-  "license": "MIT"
-}
