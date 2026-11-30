@@ -23,11 +23,14 @@ const COMMANDS = [
     'check' => 'run the checks configured for a repo, output to log files: check [<repo>] [--quick] [--run <slug>] [--dir-repo <folder>]',
     'run' => 'create the run folder for a task, with its brief: run <slug>',
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
+    'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>]: install the guard; secrets scan [<repo>]: scan full git history',
+    'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture',
     'self-update' => 'update the installed Muster core',
     'version' => 'print the installed version',
 ];
 
 require_once __DIR__ . '/work.php';
+require_once __DIR__ . '/security.php';
 
 class Stop extends \Exception
 {
@@ -452,7 +455,7 @@ function main(array $argv): int
     $command = $argv[1] ?? 'help';
     try {
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         switch ($command) {
@@ -473,6 +476,10 @@ function main(array $argv): int
                 return cmd_run($opts);
             case 'report':
                 return cmd_report($opts);
+            case 'secrets':
+                return cmd_secrets($opts);
+            case 'audit':
+                return cmd_audit($opts);
             case 'self-update':
                 return cmd_self_update();
             case 'version':
