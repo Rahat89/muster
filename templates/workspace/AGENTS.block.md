@@ -22,6 +22,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
 - `muster check <repo>` runs a repo's checks into log files. `muster report <slug>` builds a task's report
   page and prints the decision.
 - Pull requests are opened and left open. Only the developer says "merge".
+- Security: `muster secrets guard` puts a commit guard in every repo, `muster secrets scan` scans every
+  repo's full history, and the `security-audit` skill audits a diff or a repo with proof for each finding.
+  A finding stays in its report file until it is fixed: never in a public pull request or issue.
 
 ## Who owns what
 

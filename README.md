@@ -10,8 +10,8 @@ build, review and check work across them.
 
 **Status: early.** The `muster` command can create a workspace, scan its repos and keep it updated, and
 the skills for setup, reading a project, planning, building, reviewing, testing and blog posts exist, with
-roles, a checks runner and a report page. Security, the pattern log and the second-model runner are not
-built yet.
+roles, a checks runner, a report page, a secrets guard and scan, and a security audit. The pattern log and
+the second-model runner are not built yet.
 
 ## Install
 

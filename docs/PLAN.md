@@ -4,7 +4,9 @@ Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`
 `setup` and `read-project` skills), and so are the `blog-post` skill and milestone 2 (the `role`, `check`,
 `run` and `report` commands, the role templates, and the `plan-task`, `build-task`, `review-task`,
 `qa-task` and `run-task` skills). Milestone 2 has run on fixtures only, not yet on a real task.
-Nothing else below is built yet.
+Milestone 3 is built too (the `secrets` and `audit` commands, the rule set, the fixture and the
+`security-audit` skill); what was measured is under "Security: what was measured". Milestones 4 to 6 are
+not built yet.
 
 ## What Muster is
 
@@ -187,6 +189,31 @@ Rules that go with them:
 
 No tool can promise a product with no security risk. What Muster can show is the detection rate on the
 fixture and that each change passed the four layers.
+
+## Security: what was measured
+
+Measured on 2026-11-30. The fixture is `security/fixture/acme-notes`: a small WordPress plugin with 15
+planted vulnerabilities and two files of safe look-alike code. The answers are in
+`security/fixture/expected.json`.
+
+| What | Result | How |
+|---|---|---|
+| Commit guard | A commit that adds a secret is refused, the file is named, the value is not printed | `tests/run.php`, with a token-shaped string built at run time |
+| History scan | A secret committed and then deleted is still found | `tests/run.php` |
+| Pattern rules | 13 of the 13 planted items they are meant to find; 0 leads on the safe files; 1 lead on a line that is not planted | `muster audit score` |
+| Audit skill, one blind run | 15 of 15 planted items found, 0 findings on the safe files, 0 findings that were not planted | One model run (Claude Opus) given only the skill and a copy of the fixture without the answer file; scored by hand against `expected.json` |
+
+What these numbers do not show:
+
+- The rules were written with the fixture in view. 13 of 13 shows that they work, not how many real
+  problems they would find in other code.
+- The audit score is one run of one model on a small, textbook fixture. It is not a rate. The fixture's
+  planted functions are mostly not called from anywhere, which the audit noticed and graded as notes; a
+  harder fixture, with reachable code paths and problems spread over several files, is still to be built.
+- On the first real project the rules gave 96 leads in product code across three repos, and the history
+  scan gave 16 matches in test files, docs and an example file. None of those has been judged yet.
+- The dependency audit has been run only on a folder with no lock file.
+- The second opinion from a different model family waits for milestone 5.
 
 ## Distribution and updates
 
