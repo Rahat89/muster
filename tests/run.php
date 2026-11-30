@@ -391,6 +391,137 @@ put("$ws/repos/acme-booking/.gitignore", "package-lock.json\nyarn.lock\n");
 $scan = json_decode((string) file_get_contents("$ws/project/scan/acme-booking.json"), true);
 check('scan says which lock files are committed and which are ignored', in_array('pnpm-lock.yaml', $scan['locks']['committed'] ?? [], true) && in_array('package-lock.json', $scan['locks']['ignored'] ?? [], true) && !in_array('pnpm-lock.yaml', $scan['locks']['ignored'] ?? [], true), json_encode($scan['locks'] ?? null));
 
+echo "env: the built-in test environment, without Docker\n";
+$ews = "$tmp/ws-env";
+mkdir($ews);
+muster($core, $ews, 'init', '--name', 'envproj', '--repo', $repoA);
+$setEnv = function (array $env, array $more = []) use ($ews) {
+    $cfg = json_decode((string) file_get_contents("$ews/project/muster.json"), true);
+    $cfg['env'] = $env;
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    if (empty($cfg['roles'])) {
+        $cfg['roles'] = new stdClass();
+    }
+    file_put_contents("$ews/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$envBase = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.1', '8.3'], 'database' => 'mariadb:11.4', 'multisite' => false,
+    'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'after_install' => ['plugin activate acme-booking'], 'ports' => '18300-18309', 'max_sites' => 3];
+$setEnv($envBase);
+muster($core, $ews, 'run', 'env-task');
+$envRun = "$ews/runs/" . gmdate('Y-m-d') . '-env-task';
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.1/compose.yml");
+check('env up --dry-run writes a Compose file for the first PHP version and starts nothing', $code === 0 && $compose !== '' && str_contains($out, 'dry run'), $out);
+check('the site uses the official image at the versions written in the config', str_contains($compose, 'image: wordpress:6.8.3-php8.1-apache'), $compose);
+check('the site is bound to this machine only, on the first port of the range', str_contains($compose, '"127.0.0.1:18300:80"'), $compose);
+check('the repo is mounted as a plugin', (bool) preg_match('#repos/acme-booking:/var/www/html/wp-content/plugins/acme-booking#', $compose), $compose);
+check('containers and volumes carry Muster\'s labels', str_contains($compose, 'muster.workspace') && str_contains($compose, 'muster.run'), $compose);
+$secret = json_decode((string) @file_get_contents("$ews/runs/env/secret.json"), true);
+check('a database password is generated for the workspace and kept under runs/', strlen((string) ($secret['db_password'] ?? '')) >= 24 && str_contains($compose, $secret['db_password']));
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--all-php', '--dry-run');
+$compose83 = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('--all-php plans one site per PHP version, each on its own port', $code === 0 && str_contains($compose83, 'wordpress:6.8.3-php8.3-apache') && str_contains($compose83, '"127.0.0.1:18301:80"'), $out . $compose83);
+$busy = stream_socket_server('tcp://127.0.0.1:18300');
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a port that is in use is skipped', $code === 0 && str_contains((string) file_get_contents("$envRun/env/php8.1/compose.yml"), '"127.0.0.1:18301:80"'), $out);
+fclose($busy);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--php', '8.4', '--dry-run');
+check('a PHP version that is not in the config is refused with the ones that are', $code === 2 && str_contains($out, '8.1') && str_contains($out, '8.3'), $out);
+$setEnv(['wordpress' => 'latest'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('"latest" is refused: the version must be written out', $code === 2 && (bool) preg_match('/written out|exact version/i', $out), $out);
+$setEnv(['php' => ['8.0', '8.1']] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a PHP version below 8.1 is refused', $code === 2 && str_contains($out, '8.1'), $out);
+$setEnv(['mount' => [['repo' => 'nope', 'as' => 'plugin']]] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a mount that names a repo outside the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
+$setEnv(['stack' => 'rails'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('an unknown stack is refused with the known ones', $code === 2 && str_contains($out, 'wordpress'), $out);
+$setEnv(['multisite' => 'subdomain'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a subdomain multisite is reached on a .localhost name', $code === 0 && (bool) preg_match('#http://[a-z0-9-]+\.localhost:\d+#', $out), $out);
+$setEnv($envBase, ['checks' => ['acme-booking' => [['name' => 'syntax', 'run' => 'php -l acme-booking.php', 'php' => true], ['name' => 'js', 'run' => 'echo js']]]]);
+[$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.3', '--dry-run');
+check('check --php plans a PHP-only check inside the official PHP image', $code === 0 && str_contains($out, 'php:8.3-cli') && str_contains($out, 'php -l acme-booking.php'), $out);
+check('check --php skips a check that is not marked as PHP-only', (bool) preg_match('/^SKIP\s+js\b/m', $out), $out);
+[$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.0', '--dry-run');
+check('check --php below 8.1 is refused', $code === 2, $out);
+[$code, $out] = muster($core, $ews, 'env', 'doctor');
+check('env doctor reports on Docker, the port range and .localhost names', (bool) preg_match('/Docker/i', $out) && str_contains($out, '18300') && str_contains($out, '.localhost'), $out);
+
+echo "env: with Docker\n";
+[$dockerOk] = run(['docker', 'info']);
+if ($dockerOk !== 0) {
+    echo "  SKIP  these tests need Docker running\n";
+} else {
+    $get = function (string $url): int {
+        $ctx = stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0]]);
+        @file_get_contents($url, false, $ctx);
+        return isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) ? (int) $m[1] : 0;
+    };
+    $wsid = json_decode((string) file_get_contents("$ews/runs/env/secret.json"), true)['workspace_id'];
+    $labelled = function (string $what, string $extra = '') use ($wsid): string {
+        $args = $what === 'container' ? ['docker', 'ps', '-a', '-q'] : ['docker', $what, 'ls', '-q'];
+        [, $out] = run(array_merge($args, ['--filter', "label=muster.workspace=$wsid"], $extra !== '' ? ['--filter', "label=$extra"] : []));
+        return trim($out);
+    };
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $addr = $m[0] ?? '';
+    check('env up starts a site and prints its address', $code === 0 && $addr !== '', $out);
+    check('the site answers', $get("$addr/wp-login.php") === 200, "GET $addr/wp-login.php");
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'plugin', 'list', '--status=active', '--field=name');
+    check('env wp runs WP-CLI in the site, and the mounted plugin is active', $code === 0 && str_contains($out, 'acme-booking'), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'get', 'siteurl');
+    check('the site knows its own address', $code === 0 && trim($out) === $addr, $out);
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'eval', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('the site runs the first PHP version of the config', $code === 0 && trim($out) === '8.1', $out);
+    [$code, $out] = muster($core, $ews, 'env', 'login', 'env-task', '--role', 'editor');
+    $access = json_decode((string) @file_get_contents("$envRun/env/access.json"), true);
+    $pass = (string) ($access['users']['editor']['password'] ?? '');
+    check('env login creates a user for the role and writes its details to the run folder', $code === 0 && strlen($pass) >= 16 && ($access['address'] ?? null) === $addr, $out);
+    check('env login does not print the password', $pass !== '' && !str_contains($out, $pass), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'user', 'get', $access['users']['editor']['user'] ?? 'x', '--field=roles');
+    check('the user has the role asked for', $code === 0 && trim($out) === 'editor', $out);
+    [$code, $out] = muster($core, $ews, 'env', 'list');
+    check('env list shows the site with its run and address', $code === 0 && str_contains($out, 'env-task') && str_contains($out, $addr), $out);
+    muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'update', 'muster_probe', '1');
+    [$code, $out] = muster($core, $ews, 'env', 'reset', 'env-task');
+    [$probe] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'get', 'muster_probe');
+    [, $active] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'plugin', 'list', '--status=active', '--field=name');
+    check('env reset returns the site to its state right after up', $code === 0 && $probe !== 0 && str_contains($active, 'acme-booking') && $get("$addr/wp-login.php") === 200, $out);
+    [$code, $out] = muster($core, $ews, 'env', 'logs', 'env-task');
+    check('env logs prints the site\'s log', $code === 0 && trim($out) !== '', $out);
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--php', '8.3');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $addr83 = $m[0] ?? '';
+    [, $ver] = muster($core, $ews, 'env', 'wp', 'env-task', '--php', '8.3', '--', 'eval', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('a second PHP version runs beside the first, on its own port', $code === 0 && $addr83 !== '' && $addr83 !== $addr && trim($ver) === '8.3' && $get("$addr/wp-login.php") === 200, $out . $ver);
+    [$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.3');
+    check('check --php runs a PHP-only check inside that PHP version\'s image', $code === 0 && (bool) preg_match('/^PASS\s+syntax\b/m', $out) && str_contains((string) @file_get_contents("$ews/runs/checks/acme-booking/syntax-php8.3.log"), 'No syntax errors'), $out);
+
+    $setEnv(['multisite' => 'subdirectory'] + $envBase, ['checks' => []]);
+    muster($core, $ews, 'run', 'ms-task');
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'ms-task');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $msAddr = $m[0] ?? '';
+    [$c2, $o2] = muster($core, $ews, 'env', 'wp', 'ms-task', '--', 'site', 'create', '--slug=two');
+    [, $sites] = muster($core, $ews, 'env', 'wp', 'ms-task', '--', 'site', 'list', '--field=url');
+    check('a subdirectory multisite starts, and a second site can be created', $code === 0 && $c2 === 0 && str_contains($sites, '/two/'), $out . $o2 . $sites);
+    check('the second site answers at its own path', $get("$msAddr/two/") === 200, "GET $msAddr/two/");
+    muster($core, $ews, 'run', 'fourth-task');
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'fourth-task');
+    check('a site beyond max_sites is refused, naming the ones that are running', $code === 1 && str_contains($out, 'max_sites') && str_contains($out, 'env-task'), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'down', 'env-task');
+    check('env down removes every site of that run and leaves the others', $code === 0 && $labelled('container', 'muster.run=' . basename($envRun)) === '' && $get("$msAddr/wp-login.php") === 200, $out);
+    [$code, $out] = muster($core, $ews, 'env', 'down', '--all');
+    check('env down --all leaves no container, volume or network behind', $code === 0 && $labelled('container') === '' && $labelled('volume') === '' && $labelled('network') === '', $out . ' c=' . $labelled('container') . ' v=' . $labelled('volume') . ' n=' . $labelled('network'));
+}
+
 echo "secrets\n";
 [$hasGitleaks] = run(['gitleaks', 'version']);
 if ($hasGitleaks !== 0) {
