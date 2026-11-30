@@ -13,7 +13,10 @@ You test a change that is already built. You do not fix what you find and you do
    the whole product.
 2. Always run the repo's checks (`muster check <repo> --run <run>`).
 3. **Start the test environment** when a check needs a running site: `muster env up <run>`. It prints the
-   site's address. If it says no environment is configured, do not improvise one on the developer's own
+   site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details
+   to `runs/<run>/env/access.json`: read them from that file in your browser script, and never copy the
+   password into a report. Say in the report which PHP version each result came from (`--php <version>`
+   starts another one beside the first). If it says no environment is configured, do not improvise one on the developer's own
    sites: report every check that needed it as not tested, by name. Stop it with `muster env down <run>`
    when you are done.
 4. **A change a user can see** (a screen, a menu, a message) is run in a headless browser the script

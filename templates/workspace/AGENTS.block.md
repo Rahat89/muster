@@ -21,7 +21,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
   first, checks, review, report, pull request. Nobody builds from a brief with an open question.
 - `muster prepare <repo>` runs a repo's setup commands. `muster check <repo>` runs a repo's checks into log files. `muster report <slug>` builds a task's report
   page and prints the decision.
-- `muster env up <slug>` starts the project's own test site for a task, if one is configured. A check that
+- `muster env up <slug>` starts a test site for a task: the built-in one when `"env"` in
+  `project/muster.json` names a stack, or the project's own commands. `muster env wp <slug> -- ...` runs
+  WP-CLI in it, `muster env login <slug> --role <role>` makes a test user, `muster env down <slug>` removes it. A check that
   could not run is reported as not tested, never skipped silently.
 - A finding is closed by a fix, or by the developer accepting it with a reason (`muster finding`). Nobody
   edits a report by hand to change a decision.
