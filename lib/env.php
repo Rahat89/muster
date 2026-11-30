@@ -218,7 +218,9 @@ function http_status(string $url): int
 
 function env_db_query(array $site, string $sql): array
 {
-    return docker('exec', $site['db'], 'mariadb', '-uroot', '-p' . $site['password'], '-e', $sql);
+    // Over TCP on purpose: while the image sets itself up for the first time it runs a temporary server
+    // that answers on its socket only, and a database made then can be lost when the real server starts.
+    return docker('exec', $site['db'], 'mariadb', '--protocol=tcp', '-h127.0.0.1', '-uroot', '-p' . $site['password'], '-e', $sql);
 }
 
 /** Install WordPress in a site whose database is empty. $fresh is false on a reset: the config file is already written. */
@@ -300,7 +302,11 @@ function env_up_one(array $site, array $settings): void
     if (!wait_until(fn () => env_db_query($site, 'SELECT 1')[0] === 0, 120)) {
         stop("the shared database did not become ready in 120 seconds. See: docker logs {$site['db']}");
     }
-    env_db_query($site, "CREATE DATABASE IF NOT EXISTS `{$site['database']}`");
+    $made = fn (): bool => env_db_query($site, "CREATE DATABASE IF NOT EXISTS `{$site['database']}`")[0] === 0
+        && str_contains(env_db_query($site, "SHOW DATABASES LIKE '{$site['database']}'")[1], $site['database']);
+    if (!wait_until($made, 60)) {
+        stop("the site's database could not be created in the shared database. See: docker logs {$site['db']}");
+    }
 
     [$code, $out] = docker('compose', '-f', "{$site['dir']}/compose.yml", 'up', '-d');
     if ($code !== 0) {
