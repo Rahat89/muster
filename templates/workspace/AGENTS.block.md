@@ -19,8 +19,12 @@ This folder is a Muster workspace: the top level of one project. The project's r
 
 - A task starts with the `plan-task` skill and runs through the `run-task` skill: brief, build with tests
   first, checks, review, report, pull request. Nobody builds from a brief with an open question.
-- `muster check <repo>` runs a repo's checks into log files. `muster report <slug>` builds a task's report
+- `muster prepare <repo>` runs a repo's setup commands. `muster check <repo>` runs a repo's checks into log files. `muster report <slug>` builds a task's report
   page and prints the decision.
+- `muster env up <slug>` starts the project's own test site for a task, if one is configured. A check that
+  could not run is reported as not tested, never skipped silently.
+- A finding is closed by a fix, or by the developer accepting it with a reason (`muster finding`). Nobody
+  edits a report by hand to change a decision.
 - Pull requests are opened and left open. Only the developer says "merge".
 - Security: `muster secrets guard` puts a commit guard in every repo, `muster secrets scan` scans every
   repo's full history, and the `security-audit` skill audits a diff or a repo with proof for each finding.

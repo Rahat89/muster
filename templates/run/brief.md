@@ -42,9 +42,15 @@ number of repos.>
 <Ordered, each small enough for one commit, each leaving the repo working. The base branch and the task
 branch for each repo.>
 
+## Built files
+
+<Does the repo commit built or generated files that this change affects? Which ones does this task
+commit? Are the lock files committed? If not, does the pull request carry built files at all? Or "none".>
+
 ## Test data
 
-<Which site, backend and accounts to test with. Never a key or a password here.>
+<Which site, backend and accounts to test with, and how the site is started (`muster env up <slug>`), or
+"no test environment: the browser check is reported as not tested". Never a key or a password here.>
 
 ## Roles, models and time
 

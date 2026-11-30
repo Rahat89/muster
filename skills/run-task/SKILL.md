@@ -14,10 +14,10 @@ testing can be done by you or by the project's roles (`muster role list`). One t
 | Step | What | Skill or command |
 |---|---|---|
 | 1 | Plan: scope, facts, decisions, the brief | `plan-task` |
-| 2 | Build: tests first, then the code, on the task's branch | `build-task`, by the `build-<repo>` role when the project has one |
+| 2 | Build: set the repo up, tests first, then the code, on the task's branch | `muster prepare <repo>`, then `build-task`, by the `build-<repo>` role when the project has one |
 | 3 | Check: the repo's own lint, type, test and build commands | `muster check <repo> --run <slug>` |
 | 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
-| 5 | Test: the change as a user or a client meets it | `qa-task`, by the `qa-<repo>` role |
+| 5 | Test: the change as a user or a client meets it | `muster env up <slug>`, then `qa-task`, by the `qa-<repo>` role |
 | 6 | Report: one page with the decision first | `muster report <slug>` |
 | 7 | Pull request: one per repo, into the base branch, left open | the repo's own rules |
 | 8 | Close: remove what the task started, say what state things are in | below |
@@ -52,6 +52,13 @@ always gets the separate review, at any size.
   project has a second coding tool, by a different model.
 - **A finding needs proof**: a file and line and a way to see it. A finding without proof is asked again
   or dropped.
+- **A finding is closed in one of two ways.** It is fixed, and the role that found it checks the fix. Or
+  the developer accepts it as it is, with a reason: `muster finding <slug> <role> <number> accepted
+  --reason "<why>"`. Never edit a reviewer's verdict or report by hand to change the decision. The page
+  lists accepted findings under their own heading, and the result is "Ship with notes", not "Ship".
+- **A check that could not be run is said out loud.** If `muster env up` has no environment to start, the
+  browser check is reported as not tested in the report and in the pull request. It is not skipped
+  silently and it is not replaced by reading the code.
 - **Fix, then re-check only what the finding touched.** A second full review round is for a risky area or
   a fix that changed the design.
 - **A bug found in code that was already shipped** is written to a file in the run folder and reported to
@@ -71,7 +78,8 @@ always gets the separate review, at any size.
 
 ## Close
 
-After the last merge: remove the worktrees, test sites and anything still running that the task started,
+After the last merge: stop the test environment (`muster env down <slug>`), remove the worktrees, test
+sites and anything still running that the task started,
 say what state the base branch is in, and leave the run folder with its report. Say what was not done.
 
 ## Continuing a task

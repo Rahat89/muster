@@ -190,6 +190,25 @@ Rules that go with them:
 No tool can promise a product with no security risk. What Muster can show is the detection rate on the
 fixture and that each change passed the four layers.
 
+## The first real task: what it showed
+
+On 2026-11-30 two issues of the first test project's plugin went through the loop. One turned out to be
+already shipped; the other became a reviewed pull request. That run is what proves milestone 2, and it
+showed five gaps, each now closed in the core:
+
+| Gap | What happened | What closes it |
+|---|---|---|
+| An issue that was already shipped | It took a full fact-collecting run to find that the feature had been released weeks earlier | `plan-task` starts by looking for the work in the history, the changelog and the code |
+| Built files the repo commits | The repo commits its bundle and ignores its lock files; a rebuild pulled in a different library version, and a half-done build was the review's one serious finding | The brief has a "Built files" section, `scan` reports committed and ignored lock files, the card has "Build output", and `build-task` and `review-task` say what to do |
+| An accepted finding | The owner accepted a finding, and the only way to change the decision was to edit the reviewer's verdict by hand | `muster finding ... accepted --reason`, and the decision follows the findings; the page lists accepted findings apart |
+| No test site | The rule that a visible change gets a browser screenshot could not be met | `muster env up|down` runs the project's own environment commands; with none configured the check is reported as not tested, by name |
+| Repo setup | The commit hook failed until dependencies were installed, and no skill said to install them | `"setup"` per repo and `muster prepare <repo>` |
+
+Also added: a timeout per check, so one hung command cannot stall a task.
+
+Not done: Muster still does not provide a test site itself. `env` only runs what a project configures, and
+the first test project has none configured yet.
+
 ## Security: what was measured
 
 Measured on 2026-11-30. The fixture is `security/fixture/acme-notes`: a small WordPress plugin with 15

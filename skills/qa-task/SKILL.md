@@ -12,14 +12,18 @@ You test a change that is already built. You do not fix what you find and you do
 1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff. Test what the diff touched, not
    the whole product.
 2. Always run the repo's checks (`muster check <repo> --run <run>`).
-3. **A change a user can see** (a screen, a menu, a message) is run in a headless browser the script
+3. **Start the test environment** when a check needs a running site: `muster env up <run>`. It prints the
+   site's address. If it says no environment is configured, do not improvise one on the developer's own
+   sites: report every check that needed it as not tested, by name. Stop it with `muster env down <run>`
+   when you are done.
+4. **A change a user can see** (a screen, a menu, a message) is run in a headless browser the script
    starts and closes itself, and the report carries screenshots of it working, saved in the run folder.
    Never use the developer's own browser or a visible window. What cannot run headless is reported as not
    tested.
-4. **A new or changed call that a client uses** is called once for real against a backend running with
+5. **A new or changed call that a client uses** is called once for real against a backend running with
    production settings. Unit tests and a review are not enough for this.
-5. Use the test data the brief names. Never print a key or a password, and never copy one into a report.
-6. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
+6. Use the test data the brief names. Never print a key or a password, and never copy one into a report.
+7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
    screenshot or the output.
 
 ## Your report

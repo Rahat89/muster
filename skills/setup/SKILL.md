@@ -44,6 +44,11 @@ section, a scan fact). Propose only what the evidence supports:
   the plain names as the default and ask once whether the developer wants aliases.
 - **Checks per repo**: the lint, type, test and build commands from each card's "Commands" table, exactly
   as the repo defines them.
+- **Setup commands per repo** (`"setup"` in `project/muster.json`): the install steps from the card, in
+  order, so `muster prepare <repo>` can make a fresh clone ready for its checks and commit hooks.
+- **A test environment** (`"env"`: an `up` and a `down` command): how this project starts a site for a
+  browser check, if it has a way. The `up` command prints the site's address as its last line. If the
+  project has none, say so: browser checks will be reported as not tested until one exists.
 - **The loop** for a task: plan, build, review, and which checks run at each size of task.
 - **Content work.** If the project has a blog or documentation, say whether the repo that builds it has
   its own writing skill (the card's "Blog and documentation" section). If it has, that skill stays in

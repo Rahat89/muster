@@ -336,6 +336,61 @@ check('a finding with an unknown severity is refused', $code === 1 && str_contai
 [$code, $out] = muster($core, $ws, 'report', 'no-such-run');
 check('report for a run that does not exist exits 2', $code === 2, $out);
 
+echo "gaps found on the first real task\n";
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+$cfg['setup'] = ['acme-booking' => ['echo one > .prepared', 'echo two']];
+$cfg['checks']['acme-booking'] = [['name' => 'hang', 'run' => 'sleep 6', 'timeout' => 1], ['name' => 'ok', 'run' => 'echo fine']];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'prepare', 'acme-booking');
+check('prepare runs the repo\'s setup commands inside the repo, in order', $code === 0 && is_file("$ws/repos/acme-booking/.prepared") && str_contains((string) @file_get_contents("$ws/runs/prepare/acme-booking.log"), 'two') && substr_count($out, 'PASS') === 2, $out);
+$cfg['setup']['acme-booking'] = ['echo first', 'echo broke; exit 4', 'echo never'];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'prepare', 'acme-booking');
+check('prepare stops at the first command that fails, shows its output and exits 1', $code === 1 && str_contains($out, 'broke') && !str_contains((string) file_get_contents("$ws/runs/prepare/acme-booking.log"), 'never'), $out);
+[$code, $out] = muster($core, $ws3, 'prepare');
+check('prepare with nothing configured says so and exits 0', $code === 0 && str_contains($out, 'no setup'), $out);
+$started = microtime(true);
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking');
+check('a check that runs past its timeout is stopped and reported as failed', $code === 1 && (bool) preg_match('/^FAIL\s+hang\b.*\n?.*timed out after 1s/m', $out) && microtime(true) - $started < 5, $out);
+check('the checks after a timed-out one still run', (bool) preg_match('/^PASS\s+ok\b/m', $out), $out);
+
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'Stale bundle', 'file' => 'c.js', 'line' => 1, 'evidence' => 'grep']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('an open major finding gives "Fix first"', $code === 0 && str_contains($out, 'Fix first'), $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '1', 'accepted');
+check('accepting a finding without a reason is refused', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '1', 'ignored', '--reason', 'r');
+check('an unknown finding status is refused with the allowed ones', $code === 2 && str_contains($out, 'accepted') && str_contains($out, 'fixed'), $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '7', 'accepted', '--reason', 'r');
+check('a finding number that does not exist is refused', $code === 2, $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '1', 'accepted', '--reason', 'The owner builds it <b>later</b>', '--by', 'owner');
+$odd = json_decode((string) file_get_contents("$runDir/reports/odd.json"), true);
+check('finding records the status, who decided, why and when, in the report file', $code === 0 && ($odd['findings'][0]['status'] ?? null) === 'accepted' && ($odd['findings'][0]['resolution']['by'] ?? null) === 'owner' && str_contains($odd['findings'][0]['resolution']['reason'] ?? '', 'builds it') && isset($odd['findings'][0]['resolution']['date']), $out);
+check('the reviewer\'s verdict in the file is left as it was', ($odd['verdict'] ?? null) === 'fail');
+check('an accepted finding no longer blocks: the decision becomes "Ship with notes"', str_contains($out, 'Ship with notes'), $out);
+$html = (string) file_get_contents("$runDir/report.html");
+check('the page shows the accepted finding with who accepted it and why, escaped', str_contains($html, 'accepted') && str_contains($html, 'owner') && str_contains($html, 'builds it &lt;b&gt;later'), '');
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'fail', 'summary' => 's', 'findings' => []]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a "fail" verdict with no finding behind it still gives "Fix first"', $code === 0 && str_contains($out, 'Fix first'), $out);
+unlink("$runDir/reports/odd.json");
+
+[$code, $out] = muster($core, $ws, 'env', 'up', 'my-task');
+check('env up with no environment configured exits 1 and says the browser check is not tested', $code === 1 && (bool) preg_match('/not tested/i', $out), $out);
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+$cfg['env'] = ['up' => 'echo "starting for $MUSTER_RUN"; echo http://127.0.0.1:9/', 'down' => 'echo stopped'];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'env', 'up', 'my-task');
+check('env up runs the project\'s own command with the run folder and prints its last line', $code === 0 && str_contains($out, 'http://127.0.0.1:9/') && str_contains((string) @file_get_contents("$runDir/env.log"), 'starting for ' . realpath($runDir)), $out);
+check('env up records the address in run.json', (json_decode((string) file_get_contents("$runDir/run.json"), true)['env']['address'] ?? null) === 'http://127.0.0.1:9/');
+[$code, $out] = muster($core, $ws, 'env', 'down', 'my-task');
+check('env down runs the project\'s down command', $code === 0 && str_contains((string) file_get_contents("$runDir/env.log"), 'stopped'), $out);
+
+put("$ws/repos/acme-booking/.gitignore", "package-lock.json\nyarn.lock\n");
+[$code, $out] = muster($core, $ws, 'scan');
+$scan = json_decode((string) file_get_contents("$ws/project/scan/acme-booking.json"), true);
+check('scan says which lock files are committed and which are ignored', in_array('pnpm-lock.yaml', $scan['locks']['committed'] ?? [], true) && in_array('package-lock.json', $scan['locks']['ignored'] ?? [], true) && !in_array('pnpm-lock.yaml', $scan['locks']['ignored'] ?? [], true), json_encode($scan['locks'] ?? null));
+
 echo "secrets\n";
 [$hasGitleaks] = run(['gitleaks', 'version']);
 if ($hasGitleaks !== 0) {
