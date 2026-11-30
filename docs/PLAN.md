@@ -5,8 +5,8 @@ Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`
 `run` and `report` commands, the role templates, and the `plan-task`, `build-task`, `review-task`,
 `qa-task` and `run-task` skills). Milestone 2 has run on fixtures only, not yet on a real task.
 Milestone 3 is built too (the `secrets` and `audit` commands, the rule set, the fixture and the
-`security-audit` skill); what was measured is under "Security: what was measured". Milestones 4 to 6 are
-not built yet.
+`security-audit` skill); what was measured is under "Security: what was measured". Milestone 7, the built-in test environment, is built for WordPress
+(`docs/ENV.md`). Milestones 4 to 6 are not built yet.
 
 ## What Muster is
 
@@ -206,9 +206,10 @@ showed five gaps, each now closed in the core:
 
 Also added: a timeout per check, so one hung command cannot stall a task.
 
-Not done: Muster still does not provide a test site itself. `env` only runs what a project configures, and
-the first test project has none configured yet. The design for a built-in one is `docs/ENV.md` (milestone 7), and it
-is the next thing to build, ahead of milestones 4 to 6, because a visible change cannot be proven without it.
+When the gaps were closed, Muster did not provide a test site itself: `env` only ran what a project
+configured. The design for a built-in one is `docs/ENV.md` (milestone 7), and it
+was built next, ahead of milestones 4 to 6, because a visible change cannot be proven without it. With it,
+the browser check that was missing on the first real task was run on a site Muster started.
 
 ## Security: what was measured
 

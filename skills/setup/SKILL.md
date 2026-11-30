@@ -46,9 +46,12 @@ section, a scan fact). Propose only what the evidence supports:
   as the repo defines them.
 - **Setup commands per repo** (`"setup"` in `project/muster.json`): the install steps from the card, in
   order, so `muster prepare <repo>` can make a fresh clone ready for its checks and commit hooks.
-- **A test environment** (`"env"`: an `up` and a `down` command): how this project starts a site for a
-  browser check, if it has a way. The `up` command prints the site's address as its last line. If the
-  project has none, say so: browser checks will be reported as not tested until one exists.
+- **A test environment** (`"env"` in `project/muster.json`). For a WordPress project propose the built-in
+  one: `"stack": "wordpress"`, with the WordPress, PHP and database versions written out (take them from
+  the plugin header and the repo card; PHP 8.1 or newer, never `latest`), the repos to mount, the
+  multisite mode, and the WP-CLI lines to run after install. Run `muster env doctor` and show its output.
+  A project with its own way of starting a site gives an `up` and a `down` command in `"env"` and that
+  form wins. If neither is possible, say so: browser checks will be reported as not tested.
 - **The loop** for a task: plan, build, review, and which checks run at each size of task.
 - **Content work.** If the project has a blog or documentation, say whether the repo that builds it has
   its own writing skill (the card's "Blog and documentation" section). If it has, that skill stays in

@@ -1,6 +1,8 @@
 # Design: Muster's own test environment
 
-Status: design only. Nothing here is built. It is milestone 7 in `docs/PLAN.md`.
+Status: built for WordPress, as milestone 7 in `docs/PLAN.md`. "What was measured" near the end says what
+ran and what did not. Three parts of this design are not built yet: the saved base install for a faster
+start, the mail catcher, and a project's own Dockerfile for extra PHP extensions.
 
 ## Why
 
@@ -201,9 +203,36 @@ A project that needs those keeps using its own tool through the `up` and `down` 
   when Docker is not running, so the suite still passes on a machine without it.
 - On a real project: the browser check that could not be run on the first real task.
 
+## What was measured
+
+On 2026-11-30, on one Mac with Docker 29.8.2.
+
+| What | Result |
+|---|---|
+| First site from nothing (PHP 8.1, images already downloaded) | 46 seconds, including the database's first start and the WordPress install |
+| A second PHP version beside it (PHP 8.3 image not yet downloaded) | 69 seconds |
+| Reset to the state right after `up` | 2.5 seconds |
+| Memory, three idle sites and the shared database | About 212 MB in all: sites 24, 34 and 51 MB, database 103 MB |
+| Memory, one site after a headless browser used its admin | 115 MB for the site, 103 MB for the database |
+| Subdirectory multisite on a local port | A second site was created with WP-CLI and answered at its own path |
+| `env down --all` | No container, volume or network with Muster's labels left |
+| On the first real project | A site with the project's plugin mounted from a task branch; a headless browser signed in with the user from `env login`, and the check that could not be run before was run |
+
+Two faults showed up only on real use, and both are fixed:
+
+- Docker had no free address range left for a new network on a machine with many networks. Muster now
+  asks for a small range of its own when that happens.
+- The database image answers on its socket during its first-time setup, before the real server runs, so
+  a site's database could be lost. Muster now waits for the server over TCP and checks the database exists.
+
 ## Not verified
 
-- Memory and start-up time of this design: estimates only until it runs.
+- Subdomain multisite has only been planned (`--dry-run`), not started. Its start-up check will fail on a
+  machine where `.localhost` names do not resolve for PHP.
+- PHP 8.4 sites: the image exists, none was started.
+- `plugins` from the public directory and a mount `as` theme or must-use plugin: written, not run.
+- Stopping and starting Docker with sites up, and two workspaces using the same port range.
+
 - Subdomain multisite on a port, and `.localhost` names on Linux and Windows.
 - Whether the official Apache image serves multisite rewrites without changes beyond `.htaccess`.
 - The saved base install being reused across sites with a changed address.
