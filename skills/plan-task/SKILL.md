@@ -24,7 +24,18 @@ Pick a short slug for the task and run `muster run <slug>`. It creates `runs/<da
 
 ## 3. Find the facts yourself
 
-Before asking anything, read what can be read: the task or issue text, the cards, the repo's own
+**First, check that the task is not already done.** An issue can stay open long after its code shipped.
+Before any other reading, look for the work itself:
+
+- the issue or task number and its key words in `git log --all --oneline` and in the changelog;
+- the thing it asks for in the code at the base branch (the screen, the route, the setting);
+- open and merged pull requests that name it.
+
+If it is already there, stop and say so with the commit, the file and line, and the release it shipped in.
+Compare what shipped with each acceptance criterion, and list what is still missing, if anything, as its
+own possible task. Do not start a build to find this out.
+
+Then, before asking anything, read what can be read: the task or issue text, the cards, the repo's own
 instruction files, the code the task touches, an existing contract between the repos. Every fact the plan
 rests on goes into the brief with its source: a path and line, a link, a command and its output.
 
@@ -71,6 +82,14 @@ Fill in every section of `brief.md`. "Not applicable" is an answer; a blank is n
   error shapes, so each repo can be built without asking the other.
 - **Tasks per repo**: ordered, each small enough for one commit, each leaving the repo working, with the
   base branch and the task branch.
+- **Built files**: whether the repo commits built or generated files that this change affects (the card's
+  "Build output" section and the scan's `locks` say). If it does, say which files the task commits. If the
+  repo ignores its lock files, a build on another machine can pull different library versions into a
+  bundle: say whether the pull request carries built files at all, and get the developer's word on it
+  before the build, not after.
+- **Setup and test environment**: the repo's setup commands (`muster prepare <repo>`), and whether a
+  running site is available for a browser check (`muster env up <slug>`). If none is configured, the brief
+  says the browser check will be reported as not tested, so nobody is surprised at the end.
 - **Roles, models and time**: which role does what, and how long each should take.
 - **Open questions**: none. If one remains, the brief is not ready.
 

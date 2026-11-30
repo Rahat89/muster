@@ -28,8 +28,11 @@ Read only what the card needs, in this order, and stop when a section is answere
 2. The manifest files the scan named (`composer.json`, `package.json`, the plugin's main file).
 3. The entry points: the plugin's main file and its bootstrap, the routes folder, the app's router or
    pages folder.
-4. The CI files and the hook settings: they show which checks really run.
-5. One level of the folder tree, and a second level only for the source folders.
+4. The CI files and the hook settings: they show which checks really run, and what must be installed
+   before a commit hook can pass.
+5. Whether built files are committed: look at the ignore file and at what a recent source change also
+   touched (`git log --stat -3 -- <source folder>`). The scan's `locks` says which lock files are committed.
+6. One level of the folder tree, and a second level only for the source folders.
 
 Do not read vendor folders, build output, lock files or generated files.
 

@@ -21,6 +21,12 @@ Read on <date> at commit <short sha>, branch <branch>. Facts only; each has its 
 | Test | | | not run |
 | Lint | | | not run |
 
+## Build output
+
+<Does the repo commit built or generated files (which folders)? Which lock files are committed and which
+are ignored (the scan's `locks`)? If a lock file is ignored, say that a build is not repeatable across
+machines. Source for each.>
+
 ## Where things live
 
 | Path | What is there |
