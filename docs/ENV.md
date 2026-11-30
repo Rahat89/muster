@@ -21,8 +21,8 @@ per task that a developer gets with `muster init` and nothing else to install bu
 5. Show its logs.
 6. Stop it and remove everything it made.
 
-And it must be light, support multisite, use only official public images at pinned versions, bind to this
-machine only, and never hold real data.
+And it must be light, support multisite, test on more than one PHP version, use only official public
+images at pinned versions, bind to this machine only, and never hold real data.
 
 ## Shape
 
@@ -75,7 +75,7 @@ In `project/muster.json`:
 "env": {
   "stack": "wordpress",
   "wordpress": "6.8.3",
-  "php": "8.1",
+  "php": ["8.1", "8.3", "8.4"],
   "database": "mariadb:11.4",
   "multisite": false,
   "mount": [
@@ -90,6 +90,7 @@ In `project/muster.json`:
 }
 ```
 
+- `php` is one version or a list. The first in the list is the one a plain `env up` starts.
 - Every version is written out. No `latest`. `muster env doctor` reports a version that no longer exists.
 - `mount` puts a repo's folder into the site as a plugin, theme or must-use plugin. The folder is the
   task's worktree when the task has one, otherwise the clone under `repos/`.
@@ -101,7 +102,9 @@ In `project/muster.json`:
 
 | Command | What it does |
 |---|---|
-| `muster env up <slug>` | Starts the site for that run, waits until it answers, prints the address |
+| `muster env up <slug>` | Starts the site for that run on the first PHP version listed, waits until it answers, prints the address |
+| `muster env up <slug> --php 8.4` | Starts it on that PHP version, as its own site on its own port |
+| `muster env up <slug> --all-php` | Starts one site per listed PHP version |
 | `muster env wp <slug> -- <wp-cli arguments>` | Runs WP-CLI in the site |
 | `muster env login <slug> [--role <role>]` | Creates the test user if needed and writes its sign-in details to `runs/<run>/env/access.json` |
 | `muster env reset <slug>` | Returns the site to the state right after `up` |
@@ -110,6 +113,26 @@ In `project/muster.json`:
 | `muster env list` | Every site Muster started on this machine, with its run, address and age |
 | `muster env down --all` | Removes all of them, and the shared database |
 | `muster env doctor` | Docker present and running, the images' versions exist, the port range is free, subdomains resolve |
+
+## More than one PHP version
+
+Muster supports PHP 8.1 and newer. Older versions are not tested and not offered (owner, 2026-11-30).
+
+There are two kinds of test across versions, and both are part of this milestone:
+
+1. **Tests and lint with no site.** `muster check <repo> --php 8.4` runs the repo's check commands inside
+   the official `php:<version>-cli` image with the repo mounted, and `--all-php` runs them once per listed
+   version. No WordPress and no database are started. This is the cheap one and catches most version
+   problems. A check that needs more than PHP (Composer, Node, a database) says so in its config and is
+   skipped with a line, not failed.
+2. **A site per version.** Each PHP version is one more site container from
+   `wordpress:<wp>-php<version>-apache`, sharing the one database container, each with its own database
+   and port. The cap on sites applies, so with the default of three, three versions run at once.
+
+Official images exist for WordPress 6.8 on PHP 8.1, 8.2, 8.3 and 8.4, and `php:<version>-cli` for the same
+four (public registry, checked 2026-11-30). There is none for 6.8 on PHP 7.4 or 8.0.
+
+A report says which PHP version each result came from. "Passed" with no version named is not a result.
 
 ## Multisite
 
@@ -173,7 +196,8 @@ A project that needs those keeps using its own tool through the `up` and `down` 
 
 - Without Docker: the generated Compose file, the port choice, the labels and the config checks, in
   `tests/run.php`.
-- With Docker: start, WP-CLI, reset, multisite and removal on a fixture plugin. These tests print SKIP
+- With Docker: start, WP-CLI, reset, multisite, two PHP versions side by side, a check run inside a PHP
+  image, and removal, on a fixture plugin. These tests print SKIP
   when Docker is not running, so the suite still passes on a machine without it.
 - On a real project: the browser check that could not be run on the first real task.
 
@@ -184,6 +208,8 @@ A project that needs those keeps using its own tool through the `up` and `down` 
 - Whether the official Apache image serves multisite rewrites without changes beyond `.htaccess`.
 - The saved base install being reused across sites with a changed address.
 - Which mail catcher image to pin.
+- Whether a repo's checks run unchanged inside the plain PHP image, or need Composer added to it. If they
+  do, that is a short Dockerfile Muster ships and Docker builds locally.
 
 ## Open decisions
 
