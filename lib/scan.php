@@ -155,6 +155,18 @@ function scan_repo(string $repo): array
     $facts['docs'] = first_existing($repo, ['README.md', 'readme.txt', 'CHANGELOG.md', 'changelog.txt', 'CONTRIBUTING.md', 'docs']);
     $facts['env_example'] = first_existing($repo, ['.env.example', '.env.sample', '.env.dist']);
 
+    // Whether a build is repeatable: a lock file that is committed pins versions, one that is ignored does not.
+    $facts['locks'] = ['committed' => [], 'ignored' => []];
+    foreach (['composer.lock', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'] as $lock) {
+        [$tracked] = run(['git', 'ls-files', '--error-unmatch', $lock], $repo);
+        [$ignored] = run(['git', 'check-ignore', '-q', $lock], $repo);
+        if ($tracked === 0) {
+            $facts['locks']['committed'][] = $lock;
+        } elseif ($ignored === 0) {
+            $facts['locks']['ignored'][] = $lock;
+        }
+    }
+
     return $facts;
 }
 

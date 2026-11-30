@@ -381,7 +381,7 @@ $cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
 $cfg['env'] = ['up' => 'echo "starting for $MUSTER_RUN"; echo http://127.0.0.1:9/', 'down' => 'echo stopped'];
 file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 [$code, $out] = muster($core, $ws, 'env', 'up', 'my-task');
-check('env up runs the project\'s own command with the run folder and prints its last line', $code === 0 && str_contains($out, 'http://127.0.0.1:9/') && str_contains((string) @file_get_contents("$runDir/env.log"), "starting for $runDir"), $out);
+check('env up runs the project\'s own command with the run folder and prints its last line', $code === 0 && str_contains($out, 'http://127.0.0.1:9/') && str_contains((string) @file_get_contents("$runDir/env.log"), 'starting for ' . realpath($runDir)), $out);
 check('env up records the address in run.json', (json_decode((string) file_get_contents("$runDir/run.json"), true)['env']['address'] ?? null) === 'http://127.0.0.1:9/');
 [$code, $out] = muster($core, $ws, 'env', 'down', 'my-task');
 check('env down runs the project\'s down command', $code === 0 && str_contains((string) file_get_contents("$runDir/env.log"), 'stopped'), $out);

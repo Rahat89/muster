@@ -8,7 +8,7 @@ namespace Muster;
 
 const VERDICTS = ['pass', 'notes', 'fail'];
 const SEVERITIES = ['blocker', 'major', 'minor', 'note'];
-const STATUSES = ['open', 'fixed', 'wontfix'];
+const STATUSES = ['open', 'fixed', 'accepted', 'wontfix'];
 
 function save_config(string $ws, array $config): void
 {
@@ -191,6 +191,71 @@ function cmd_run(array $opts): int
 
 // ---------------------------------------------------------------- checks
 
+/**
+ * Run a shell command with its output in a log file. Returns its exit code, or 124 when it ran past
+ * $timeout seconds and was stopped (0 means no limit).
+ */
+function run_logged(string $command, string $cwd, string $log, int $timeout = 0, bool $append = false, ?array $env = null): int
+{
+    $p = proc_open(['sh', '-c', $command], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, $append ? 'a' : 'w'], 2 => ['redirect', 1]], $pipes, $cwd, $env);
+    if (!is_resource($p)) {
+        return 127;
+    }
+    $start = microtime(true);
+    while (true) {
+        $status = proc_get_status($p);
+        if (!$status['running']) {
+            proc_close($p);
+            return (int) $status['exitcode'];
+        }
+        if ($timeout > 0 && microtime(true) - $start > $timeout) {
+            run(['pkill', '-TERM', '-P', (string) $status['pid']]);
+            proc_terminate($p, 9);
+            proc_close($p);
+            file_put_contents($log, "timed out after {$timeout}s and was stopped\n", FILE_APPEND);
+            return 124;
+        }
+        usleep(50000);
+    }
+}
+
+function cmd_prepare(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $setup = $config['setup'] ?? [];
+    $only = $opts['_'][0] ?? null;
+    if ($only !== null && repo_entry($config, $only) === null) {
+        stop("$only is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+    }
+    $repos = array_values(array_filter($only !== null ? [$only] : array_keys($setup), fn ($r) => !empty($setup[$r])));
+    if (!$repos) {
+        out('no setup commands configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("setup"). They are the install steps from the repo card, run once before a repo\'s checks and commit hooks can work.');
+        return 0;
+    }
+    foreach ($repos as $repo) {
+        $cwd = $opts['dir-repo'] ?? ("$ws/" . repo_entry($config, $repo)['path']);
+        $log = "$ws/runs/prepare/$repo.log";
+        if (!is_dir(dirname($log))) {
+            mkdir(dirname($log), 0777, true);
+        }
+        file_put_contents($log, '');
+        foreach ($setup[$repo] as $command) {
+            file_put_contents($log, "\$ $command\n", FILE_APPEND);
+            $start = microtime(true);
+            $code = is_dir($cwd) ? run_logged((string) $command, $cwd, $log, 1800, true) : 127;
+            out(sprintf('%-5s %-10s %6.1fs  %s', $code === 0 ? 'PASS' : 'FAIL', $repo, microtime(true) - $start, $command));
+            if ($code !== 0) {
+                out('      ' . implode("\n      ", array_slice(explode("\n", rtrim((string) file_get_contents($log))), -15)));
+                out('Stopped. Log: ' . substr($log, strlen($ws) + 1));
+                return 1;
+            }
+        }
+    }
+    out('Ready. Log' . (count($repos) === 1 ? '' : 's') . ' under runs/prepare/.');
+    return 0;
+}
+
 function cmd_check(array $opts): int
 {
     $ws = workspace_dir($opts);
@@ -243,8 +308,7 @@ function cmd_check(array $opts): int
                 continue;
             }
             $start = microtime(true);
-            $p = proc_open(['sh', '-c', $command], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'w'], 2 => ['redirect', 1]], $pipes, $cwd);
-            $code = is_resource($p) ? proc_close($p) : 127;
+            $code = run_logged((string) $command, $cwd, $log, (int) ($check['timeout'] ?? 0));
             out(sprintf('%-5s %-22s %6.1fs  %s', $code === 0 ? 'PASS' : 'FAIL', $label, microtime(true) - $start, $relLog));
             if ($code !== 0) {
                 $failed++;
@@ -296,6 +360,10 @@ function report_problems(mixed $report): array
     return $problems;
 }
 
+/**
+ * The decision comes from the findings, not from a reviewer's verdict alone: a finding that was fixed,
+ * or accepted by the developer with a reason, no longer blocks, but it keeps the result off a plain "Ship".
+ */
 function decision(array $reports): string
 {
     if (!$reports) {
@@ -304,18 +372,24 @@ function decision(array $reports): string
     $blocking = false;
     $notes = false;
     foreach ($reports as $report) {
-        $blocking = $blocking || $report['verdict'] === 'fail';
-        $notes = $notes || $report['verdict'] === 'notes';
+        $hasSerious = false;
         foreach ($report['findings'] as $finding) {
-            if (($finding['status'] ?? 'open') !== 'open') {
-                continue;
-            }
-            if (in_array($finding['severity'], ['blocker', 'major'], true)) {
-                $blocking = true;
-            } else {
+            $status = $finding['status'] ?? 'open';
+            $serious = in_array($finding['severity'], ['blocker', 'major'], true);
+            $hasSerious = $hasSerious || $serious;
+            if ($status === 'open') {
+                $blocking = $blocking || $serious;
+                $notes = $notes || !$serious;
+            } elseif ($status !== 'fixed') {
                 $notes = true;
             }
         }
+        if ($report['verdict'] === 'fail') {
+            // A "fail" with no serious finding behind it cannot be closed by changing a status.
+            $blocking = $blocking || !$hasSerious;
+            $notes = true;
+        }
+        $notes = $notes || $report['verdict'] === 'notes';
     }
     return $blocking ? 'Fix first' : ($notes ? 'Ship with notes' : 'Ship');
 }
@@ -325,7 +399,9 @@ function finding_row(array $f, string $role): string
     $where = isset($f['file']) ? $f['file'] . (isset($f['line']) ? ':' . $f['line'] : '') : '';
     return '<tr><td class="sev ' . e($f['severity']) . '">' . e($f['severity']) . '</td><td><strong>' . e($f['title']) . '</strong>'
         . (isset($f['evidence']) ? '<br><span class="dim">' . e($f['evidence']) . '</span>' : '')
-        . '</td><td><code>' . e($where) . '</code></td><td>' . e($role) . '</td><td>' . e($f['status'] ?? 'open') . '</td></tr>';
+        . '</td><td><code>' . e($where) . '</code></td><td>' . e($role) . '</td><td>' . e($f['status'] ?? 'open')
+        . (isset($f['resolution']) ? '<br><span class="dim">' . e(($f['resolution']['by'] ?? '') . ', ' . ($f['resolution']['date'] ?? '') . ': ' . ($f['resolution']['reason'] ?? '')) . '</span>' : '')
+        . '</td></tr>';
 }
 
 function report_html(string $slug, string $decision, array $reports, array $notes): string
@@ -357,6 +433,17 @@ function report_html(string $slug, string $decision, array $reports, array $note
         . '<h1>' . e($slug) . '</h1><div class="decision ' . e($class) . '">' . e($decision) . '</div>';
 
     $html .= '<h2>Open findings (' . $openCount . ')</h2>' . ($openCount ? "<table>$head$open</table>" : '<p class="dim">None.</p>');
+    $accepted = '';
+    foreach ($reports as $report) {
+        foreach ($report['findings'] as $f) {
+            if (in_array($f['status'] ?? 'open', ['accepted', 'wontfix'], true)) {
+                $accepted .= finding_row($f, $report['role']);
+            }
+        }
+    }
+    if ($accepted !== '') {
+        $html .= "<h2>Accepted, not fixed</h2><table>$head$accepted</table>";
+    }
 
     foreach ($reports as $report) {
         $by = implode(', ', array_filter([$report['tool'] ?? null, $report['model'] ?? null]));
@@ -420,5 +507,83 @@ function cmd_report(array $opts): int
 
     out("Decision: $decision");
     out(count($reports) . ' report' . (count($reports) === 1 ? '' : 's') . ' read. Page: ' . substr($dir, strlen($ws) + 1) . '/report.html');
+    return 0;
+}
+
+/** Change one finding's status in its report file, with who decided and why, then rebuild the page. */
+function cmd_finding(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    [$slug, $role, $number, $status] = ($opts['_'] ?? []) + [null, null, null, null];
+    if ($slug === null || $role === null || $number === null || $status === null) {
+        stop('usage: muster finding <slug> <role> <number> <' . implode('|', STATUSES) . '> [--reason "<why>"] [--by <who>]', 2);
+    }
+    if (!in_array($status, STATUSES, true)) {
+        stop("unknown status: $status. Allowed: " . implode(', ', STATUSES), 2);
+    }
+    if (in_array($status, ['accepted', 'wontfix'], true) && empty($opts['reason'])) {
+        stop("a finding marked $status needs a reason: --reason \"<why it will not be fixed here>\"", 2);
+    }
+    $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);
+    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
+        $report = json_decode((string) file_get_contents($file), true);
+        if (!is_array($report) || ($report['role'] ?? null) !== $role) {
+            continue;
+        }
+        $index = (int) $number - 1;
+        if (!isset($report['findings'][$index])) {
+            stop("the $role report has " . count($report['findings'] ?? []) . " finding(s); there is no number $number", 2);
+        }
+        $report['findings'][$index]['status'] = $status;
+        $report['findings'][$index]['resolution'] = ['by' => (string) ($opts['by'] ?? 'developer'), 'reason' => (string) ($opts['reason'] ?? ''), 'date' => gmdate('Y-m-d')];
+        write_json($file, $report);
+        out("finding  $role #$number is now $status: " . $report['findings'][$index]['title']);
+        return cmd_report(['_' => [$slug], 'dir' => $ws]);
+    }
+    stop("no report with role \"$role\" in " . substr($dir, strlen($ws) + 1) . '/reports/', 2);
+}
+
+/**
+ * Start or stop the project's own test environment for a run. Muster does not know how a project's site
+ * is started: the project says so in project/muster.json ("env": {"up": "...", "down": "..."}).
+ */
+function cmd_env(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $action = $opts['_'][0] ?? stop('usage: muster env up|down <slug>', 2);
+    $slug = $opts['_'][1] ?? stop("which run? muster env $action <slug>", 2);
+    if (!in_array($action, ['up', 'down'], true)) {
+        stop("unknown action: env $action. Use up or down.", 2);
+    }
+    $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
+    $command = $config['env'][$action] ?? null;
+    if (empty($command)) {
+        fwrite(STDERR, "muster: no test environment is configured in project/muster.json (\"env\": {\"up\": ..., \"down\": ...}).\n"
+            . "A check that needs a running site cannot be run: report it as not tested, and say so.\n");
+        return 1;
+    }
+    $tmp = "$dir/env.$action.tmp";
+    $env = array_merge(getenv(), ['MUSTER_RUN' => $dir, 'MUSTER_SLUG' => basename($dir), 'MUSTER_WORKSPACE' => $ws]);
+    $code = run_logged((string) $command, $ws, $tmp, (int) ($config['env']['timeout'] ?? 900), false, $env);
+    $output = (string) @file_get_contents($tmp);
+    @unlink($tmp);
+    file_put_contents("$dir/env.log", '$ ' . $command . "\n" . $output, FILE_APPEND);
+    $lines = array_values(array_filter(array_map('trim', explode("\n", $output)), fn ($l) => $l !== ''));
+    $last = $lines ? end($lines) : '';
+    $run = read_json("$dir/run.json");
+    if ($code !== 0) {
+        out("FAIL  env $action (exit $code). Log: " . substr($dir, strlen($ws) + 1) . '/env.log');
+        out('      ' . implode("\n      ", array_slice($lines, -10)));
+        return 1;
+    }
+    if ($action === 'up') {
+        $run['env'] = ['address' => $last, 'started' => gmdate('Y-m-d\TH:i:s\Z')];
+        out($last);
+    } else {
+        unset($run['env']);
+        out('Environment stopped.');
+    }
+    write_json("$dir/run.json", $run);
     return 0;
 }

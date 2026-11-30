@@ -20,9 +20,12 @@ const COMMANDS = [
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
     'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--effort <level>], role remove <name>, role list',
+    'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
     'check' => 'run the checks configured for a repo, output to log files: check [<repo>] [--quick] [--run <slug>] [--dir-repo <folder>]',
     'run' => 'create the run folder for a task, with its brief: run <slug>',
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
+    'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
+    'env' => 'start or stop the project\'s own test environment for a run: env up|down <slug>',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>]: install the guard; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture',
     'self-update' => 'update the installed Muster core',
@@ -455,7 +458,7 @@ function main(array $argv): int
     $command = $argv[1] ?? 'help';
     try {
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         switch ($command) {
@@ -476,6 +479,12 @@ function main(array $argv): int
                 return cmd_run($opts);
             case 'report':
                 return cmd_report($opts);
+            case 'prepare':
+                return cmd_prepare($opts);
+            case 'finding':
+                return cmd_finding($opts);
+            case 'env':
+                return cmd_env($opts);
             case 'secrets':
                 return cmd_secrets($opts);
             case 'audit':
