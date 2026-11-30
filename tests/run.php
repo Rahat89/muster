@@ -69,7 +69,7 @@ function fresh_core(string $name): string
 {
     global $root, $tmp;
     $core = "$tmp/$name";
-    foreach (['bin', 'lib', 'skills', 'templates'] as $d) {
+    foreach (['bin', 'lib', 'skills', 'templates', 'security'] as $d) {
         if (is_dir("$root/$d")) {
             copy_dir("$root/$d", "$core/$d");
         }
@@ -335,6 +335,115 @@ put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'pass',
 check('a finding with an unknown severity is refused', $code === 1 && str_contains($out, 'severity'), $out);
 [$code, $out] = muster($core, $ws, 'report', 'no-such-run');
 check('report for a run that does not exist exits 2', $code === 2, $out);
+
+echo "secrets\n";
+[$hasGitleaks] = run(['gitleaks', 'version']);
+if ($hasGitleaks !== 0) {
+    echo "  SKIP  the secrets tests need gitleaks on the path\n";
+} else {
+    // Built at run time so that no secret-shaped string is ever committed to this repo.
+    $fake = 'ghp_' . substr(str_replace(['+', '/', '='], '', base64_encode(hash('sha256', 'muster-test', true) . hash('sha256', 'x', true))), 0, 36);
+    $sws = "$tmp/ws-sec";
+    mkdir($sws);
+    $repoB = fixture_repo('acme-shop');
+    $repoC = fixture_repo('acme-site');
+    muster($core, $sws, 'init', '--name', 'sec', '--repo', $repoA, '--repo', $repoB, '--repo', $repoC);
+    $rA = "$sws/repos/acme-booking";
+    $rB = "$sws/repos/acme-shop";
+    $rC = "$sws/repos/acme-site";
+
+    [$code, $out] = muster($core, $sws, 'secrets', 'status');
+    check('secrets status names the scanner, its version and the pinned version', $code === 0 && str_contains($out, 'gitleaks') && (bool) preg_match('/\d+\.\d+\.\d+/', $out) && str_contains($out, 'pinned'), $out);
+    check('secrets status says the guard is not installed yet', (bool) preg_match('/acme-booking\s+.*not installed/', $out), $out);
+
+    put("$rB/.git/hooks/pre-commit", "#!/bin/sh\n# someone else's hook\nexit 0\n");
+    git($rC, 'config', 'core.hooksPath', '.husky');
+    [$code, $out] = muster($core, $sws, 'secrets', 'guard');
+    $hook = (string) @file_get_contents("$rA/.git/hooks/pre-commit");
+    check('secrets guard installs a pre-commit hook in a repo', $code === 0 && str_contains($hook, 'muster-secrets-guard') && is_executable("$rA/.git/hooks/pre-commit"), $out);
+    check('the hook calls gitleaks directly and does not need Muster', str_contains($hook, 'gitleaks') && !str_contains($hook, 'muster ') && !str_contains($hook, $core));
+    check('secrets guard covers the workspace folder too', str_contains((string) @file_get_contents("$sws/.git/hooks/pre-commit"), 'muster-secrets-guard'));
+    check('a pre-commit hook that is not Muster\'s is left alone and reported', str_contains((string) file_get_contents("$rB/.git/hooks/pre-commit"), "someone else's hook") && (bool) preg_match('/acme-shop.*(other|existing) hook/i', $out), $out);
+    check('a repo with its own hooks folder is skipped, with the line to add', !file_exists("$rC/.git/hooks/pre-commit") && (bool) preg_match('/acme-site.*core\.hooksPath/', $out) && str_contains($out, 'gitleaks git --pre-commit'), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'guard');
+    check('secrets guard run again reports the hook as already installed', $code === 0 && (bool) preg_match('/acme-booking.*already/', $out), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'status');
+    check('secrets status shows the guard per repo: installed, other hook, own hooks folder', (bool) preg_match('/acme-booking\s+.*installed/', $out) && !preg_match('/acme-booking\s+.*not installed/', $out) && (bool) preg_match('/acme-shop\s+.*not installed/', $out) && (bool) preg_match('/acme-site\s+.*core\.hooksPath/', $out), $out);
+
+    put("$rA/config.php", "<?php\n\$token = '$fake';\n");
+    git($rA, 'add', 'config.php');
+    [$code, $out] = git($rA, 'commit', '-m', 'add config');
+    check('a commit that adds a secret is refused', $code !== 0 && str_contains($out, 'commit refused'), $out);
+    check('the refusal names the file and does not print the secret', str_contains($out, 'config.php') && !str_contains($out, $fake) && !str_contains($out, substr($fake, 4, 20)), $out);
+    [, $log] = git($rA, 'log', '--oneline');
+    check('nothing was committed', !str_contains($log, 'add config'), $log);
+    git($rA, 'reset', '-q', 'HEAD', 'config.php');
+    unlink("$rA/config.php");
+    put("$rA/notes.txt", "nothing secret here\n");
+    git($rA, 'add', 'notes.txt');
+    [$code, $out] = git($rA, 'commit', '-m', 'add notes');
+    check('a commit without a secret goes through', $code === 0, $out);
+
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan');
+    check('secrets scan on clean repos exits 0 and reports each repo', $code === 0 && (bool) preg_match('/^CLEAN\s+acme-booking\b/m', $out) && (bool) preg_match('/^CLEAN\s+acme-shop\b/m', $out), $out);
+    put("$rB/settings.php", "<?php\n\$token = '$fake';\n");
+    git($rB, 'add', 'settings.php');
+    git($rB, 'commit', '-q', '--no-verify', '-m', 'settings');
+    git($rB, 'rm', '-q', 'settings.php');
+    git($rB, 'commit', '-q', '--no-verify', '-m', 'remove settings');
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan');
+    check('secrets scan finds a secret in history even after the file was deleted, and exits 1', $code === 1 && (bool) preg_match('/^LEAK\s+acme-shop\b/m', $out), $out);
+    check('the scan names the file and the commit', str_contains($out, 'settings.php') && (bool) preg_match('/\b[0-9a-f]{7,}\b/', $out), $out);
+    $reportFile = "$sws/runs/security/secrets-acme-shop.json";
+    check('the scan writes a report file, and neither it nor the output holds the secret', is_file($reportFile) && !str_contains((string) file_get_contents($reportFile), substr($fake, 4, 20)) && !str_contains($out, substr($fake, 4, 20)), $out);
+    check('the other repos are still reported clean', (bool) preg_match('/^CLEAN\s+acme-booking\b/m', $out), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan', 'acme-booking');
+    check('secrets scan <repo> scans only that repo', $code === 0 && !str_contains($out, 'acme-shop'), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan', 'nope');
+    check('secrets scan for a repo that is not in the project exits 2', $code === 2, $out);
+}
+
+echo "audit\n";
+$expected = json_decode((string) file_get_contents("$root/security/fixture/expected.json"), true);
+$fixtureDir = "$root/security/fixture/acme-notes";
+$stale = [];
+foreach ($expected['planted'] as $p) {
+    $line = explode("\n", (string) file_get_contents("$fixtureDir/{$p['file']}"))[$p['line'] - 1] ?? '';
+    if (!str_contains($line, $p['match'])) {
+        $stale[] = $p['id'];
+    }
+}
+check('every planted item in expected.json still points at its line in the fixture', $stale === [], implode(', ', $stale));
+$byRules = array_values(array_filter($expected['planted'], fn ($p) => $p['found_by'] === 'rules'));
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'acme-booking', '--dir-repo', "$core/security/fixture/acme-notes");
+$leads = json_decode((string) @file_get_contents("$ws/runs/security/leads-acme-booking.json"), true);
+check('audit leads exits 0 and writes runs/security/leads-<repo>.json', $code === 0 && is_array($leads) && isset($leads['leads']), $out);
+$missed = [];
+foreach ($byRules as $p) {
+    $hit = array_filter($leads['leads'] ?? [], fn ($l) => $l['file'] === $p['file'] && $l['line'] === $p['line'] && $l['rule'] === $p['rule']);
+    if (!$hit) {
+        $missed[] = "{$p['id']} ({$p['rule']} at {$p['file']}:{$p['line']})";
+    }
+}
+check('every planted item marked for the rules is found, at its line, by its rule', $missed === [], implode("\n", $missed));
+$onSafe = array_filter($leads['leads'] ?? [], fn ($l) => in_array($l['file'], $expected['safe_files'], true));
+check('the safe files produce no leads', $onSafe === [], json_encode(array_values($onSafe)));
+check('each lead has a rule, a file, a line, the line\'s text and what to check', isset($leads['leads'][0]['rule'], $leads['leads'][0]['file'], $leads['leads'][0]['line'], $leads['leads'][0]['text'], $leads['leads'][0]['check']));
+check('audit leads prints a count per rule and says leads are not findings', str_contains($out, 'sqli-concat') && (bool) preg_match('/not findings/i', $out), $out);
+put("$tmp/elsewhere/vendor/lib/x.php", "<?php eval(\$_GET['x']);\n");
+put("$tmp/elsewhere/node_modules/y/y.js", "eval(location.hash);\n");
+put("$tmp/elsewhere/build/app.min.js", "eval(location.hash);\n");
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+check('vendor, node_modules and build output are not scanned', $code === 0 && count(json_decode((string) file_get_contents("$ws/runs/security/leads-acme-booking.json"), true)['leads']) === 0, $out);
+[$code, $out] = muster($core, $tmp, 'audit', 'score');
+$nRules = count($byRules);
+$nAll = count($expected['planted']);
+check('audit score runs without a workspace and reports the rules\' share of the planted items', $code === 0 && str_contains($out, "$nRules of $nRules") && str_contains($out, (string) $nAll), $out);
+check('audit score says how many planted items are left for the reviewer', str_contains($out, (string) ($nAll - $nRules)) && (bool) preg_match('/reviewer|audit skill/i', $out), $out);
+[$code, $out] = muster($core, $ws, 'audit', 'deps', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+check('audit deps on a folder with no lock file says there is nothing to audit', $code === 0 && (bool) preg_match('/nothing to audit/i', $out), $out);
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'nope');
+check('audit leads for a repo that is not in the project exits 2', $code === 2, $out);
 
 echo "blog-post skill: the post checker\n";
 $checker = "$root/skills/blog-post/scripts/check-post.php";

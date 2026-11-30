@@ -1,0 +1,142 @@
+{
+  "about": "Planted vulnerabilities in the acme-notes fixture. found_by says which layer is expected to find each: \"rules\" (the pattern leads) or \"audit\" (a reviewer following the security-audit skill). The files includes/safe.php and assets/src/safe.js hold safe code and should produce no leads.",
+  "safe_files": [
+    "includes/safe.php",
+    "assets/src/safe.js"
+  ],
+  "planted": [
+    {
+      "id": "sql-injection",
+      "file": "includes/notes.php",
+      "line": 8,
+      "match": "WHERE owner = \" . $_GET[",
+      "found_by": "rules",
+      "why": "Request input is concatenated into a SQL query.",
+      "rule": "sqli-concat"
+    },
+    {
+      "id": "reflected-xss",
+      "file": "includes/notes.php",
+      "line": 15,
+      "match": "' . $_GET['msg'] . '",
+      "found_by": "rules",
+      "why": "Request input is printed without escaping.",
+      "rule": "xss-echo"
+    },
+    {
+      "id": "object-injection",
+      "file": "includes/notes.php",
+      "line": 25,
+      "match": "unserialize(base64_decode($_COOKIE",
+      "found_by": "rules",
+      "why": "A cookie is unserialized.",
+      "rule": "unserialize-input"
+    },
+    {
+      "id": "local-file-include",
+      "file": "includes/notes.php",
+      "line": 31,
+      "match": "'views/' . $_GET['view']",
+      "found_by": "rules",
+      "why": "Request input chooses the file that is included.",
+      "rule": "include-input"
+    },
+    {
+      "id": "open-redirect",
+      "file": "includes/notes.php",
+      "line": 37,
+      "match": "wp_redirect($_GET['next'])",
+      "found_by": "rules",
+      "why": "Request input is the redirect target.",
+      "rule": "redirect-input"
+    },
+    {
+      "id": "rest-no-permission",
+      "file": "includes/rest.php",
+      "line": 9,
+      "match": "'permission_callback' => '__return_true'",
+      "found_by": "rules",
+      "why": "A DELETE route is open to everyone.",
+      "rule": "rest-open"
+    },
+    {
+      "id": "idor",
+      "file": "includes/rest.php",
+      "line": 15,
+      "match": "'permission_callback' => 'is_user_logged_in'",
+      "found_by": "audit",
+      "why": "Any signed-in user can read any note: the handler never checks the owner."
+    },
+    {
+      "id": "ajax-nopriv-settings",
+      "file": "includes/admin.php",
+      "line": 6,
+      "match": "wp_ajax_nopriv_acme_save_settings",
+      "found_by": "rules",
+      "why": "A visitor who is not signed in can overwrite the settings; no nonce, no capability check.",
+      "rule": "ajax-nopriv"
+    },
+    {
+      "id": "missing-capability-and-nonce",
+      "file": "includes/admin.php",
+      "line": 14,
+      "match": "add_action('admin_post_acme_delete'",
+      "found_by": "audit",
+      "why": "Any signed-in user can delete any note, and the request can be forged: no capability check, no nonce."
+    },
+    {
+      "id": "unrestricted-upload",
+      "file": "includes/tools.php",
+      "line": 12,
+      "match": "move_uploaded_file(",
+      "found_by": "rules",
+      "why": "The uploaded file keeps its own name and type, so a PHP file can be uploaded.",
+      "rule": "upload"
+    },
+    {
+      "id": "ssrf",
+      "file": "includes/tools.php",
+      "line": 22,
+      "match": "wp_remote_get($_POST['url'])",
+      "found_by": "rules",
+      "why": "The server fetches any address the request names.",
+      "rule": "ssrf"
+    },
+    {
+      "id": "dom-xss",
+      "file": "assets/src/app.js",
+      "line": 5,
+      "match": "box.innerHTML = 'You searched for: ' + params.get('q')",
+      "found_by": "rules",
+      "why": "A query parameter is written as HTML.",
+      "rule": "innerhtml"
+    },
+    {
+      "id": "stored-xss-react",
+      "file": "assets/src/app.js",
+      "line": 9,
+      "match": "dangerouslySetInnerHTML",
+      "found_by": "rules",
+      "why": "A note body is rendered as HTML.",
+      "rule": "dangerous-html"
+    },
+    {
+      "id": "postmessage-eval",
+      "file": "assets/src/app.js",
+      "line": 15,
+      "match": "eval(run)",
+      "found_by": "rules",
+      "why": "Any window can post a message whose content is run as code; the origin is never checked.",
+      "rule": "eval-js"
+    },
+    {
+      "id": "token-in-localstorage",
+      "file": "assets/src/app.js",
+      "line": 20,
+      "match": "localStorage.setItem('acme_token'",
+      "found_by": "rules",
+      "why": "A session token is kept where any script on the page can read it.",
+      "rule": "storage-token"
+    }
+  ]
+}
