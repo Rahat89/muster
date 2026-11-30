@@ -195,7 +195,9 @@ function cmd_secrets(array $opts): int
             }
         }
         if ($leaks > 0) {
-            out("$leaks secret" . ($leaks === 1 ? '' : 's') . ' found in git history. A secret in history stays there after the file is deleted: replace it at its source first, then decide about the history.');
+            out("$leaks match" . ($leaks === 1 ? '' : 'es') . ' from the scanner in git history. A match is not yet a confirmed secret: a test value or an example in a doc can match.');
+            out('Check each one without copying its value anywhere. A real one stays in history after the file is deleted, so replace it at its source first.');
+            out('A false alarm goes in that repo\'s .gitleaksignore by its fingerprint (in the report file), so it is not reported again.');
         }
         return $leaks > 0 || $errors > 0 ? 1 : 0;
     }
@@ -229,10 +231,12 @@ function find_leads(string $dir): array
         if (!$matching || !is_file($path) || filesize($path) > 1048576) {
             continue;
         }
+        // Tests, examples, docs and developer scripts are not shipped: their leads are kept, but apart.
+        $area = preg_match('~(^|/)(tests?|specs?|__tests__|e2e|fixtures?|examples?|docs?|scripts)/|\.(test|spec)\.[a-z]+$~i', $file) ? 'test' : 'product';
         foreach (explode("\n", (string) file_get_contents($path)) as $n => $line) {
             foreach ($matching as $rule) {
                 if (preg_match('~' . $rule['pattern'] . '~i', $line) && !(isset($rule['unless']) && preg_match('~' . $rule['unless'] . '~i', $line))) {
-                    $leads[] = ['rule' => $rule['id'], 'file' => $file, 'line' => $n + 1, 'text' => mb_substr(trim($line), 0, 200), 'title' => $rule['title'], 'check' => $rule['check']];
+                    $leads[] = ['rule' => $rule['id'], 'area' => $area, 'file' => $file, 'line' => $n + 1, 'text' => mb_substr(trim($line), 0, 200), 'title' => $rule['title'], 'check' => $rule['check']];
                 }
             }
         }
@@ -283,13 +287,15 @@ function cmd_audit(array $opts): int
 
     if ($action === 'leads') {
         $leads = find_leads($dir);
+        usort($leads, fn ($a, $b) => [$a['area'], $a['file'], $a['line']] <=> [$b['area'], $b['file'], $b['line']]);
         write_json("$outDir/leads-$repo.json", ['repo' => $repo, 'scanned' => gmdate('Y-m-d\TH:i:s\Z'), 'leads' => $leads]);
-        $perRule = array_count_values(array_column($leads, 'rule'));
+        $product = array_values(array_filter($leads, fn ($l) => $l['area'] === 'product'));
+        $perRule = array_count_values(array_column($product, 'rule'));
         arsort($perRule);
         foreach ($perRule as $rule => $count) {
             out(sprintf('%4d  %s', $count, $rule));
         }
-        out(count($leads) . ' lead' . (count($leads) === 1 ? '' : 's') . " in $repo -> runs/security/leads-$repo.json");
+        out(count($leads) . ' lead' . (count($leads) === 1 ? '' : 's') . " in $repo: " . count($product) . ' in product code (counted by rule above), ' . (count($leads) - count($product)) . " in tests, docs and developer scripts -> runs/security/leads-$repo.json");
         out('Leads are places to look, not findings. The security-audit skill proves or dismisses each one.');
         return 0;
     }
