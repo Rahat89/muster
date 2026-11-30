@@ -25,7 +25,7 @@ const COMMANDS = [
     'run' => 'create the run folder for a task, with its brief: run <slug>',
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
-    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env login <slug> [--role editor], env reset|logs|down <slug>, env down --all, env list, env doctor',
+    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
     'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>]: install the guard; secrets scan [<repo>]: scan full git history',
@@ -58,15 +58,38 @@ function stop(string $message, int $code = 1): never
     throw new Stop($message, $code);
 }
 
-/** Run a program without a shell. Returns [exit code, combined output]. */
-function run(array $cmd, ?string $cwd = null): array
+/**
+ * Run a program without a shell. Returns [exit code, combined output]. With $timeout seconds, a program
+ * that runs longer is stopped and the exit code is 124, so one hung command cannot hang Muster.
+ */
+function run(array $cmd, ?string $cwd = null, int $timeout = 0): array
 {
     $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $cwd);
     if (!is_resource($p)) {
         return [127, 'could not start ' . $cmd[0]];
     }
-    $output = stream_get_contents($pipes[1]);
-    return [proc_close($p), trim((string) $output)];
+    if ($timeout <= 0) {
+        $output = stream_get_contents($pipes[1]);
+        return [proc_close($p), trim((string) $output)];
+    }
+    stream_set_blocking($pipes[1], false);
+    $output = '';
+    $until = microtime(true) + $timeout;
+    while (true) {
+        $output .= (string) stream_get_contents($pipes[1]);
+        $status = proc_get_status($p);
+        if (!$status['running']) {
+            $output .= (string) stream_get_contents($pipes[1]);
+            proc_close($p);
+            return [(int) $status['exitcode'], trim($output)];
+        }
+        if (microtime(true) > $until) {
+            proc_terminate($p, 9);
+            proc_close($p);
+            return [124, trim($output . "\n" . $cmd[0] . " did not finish in {$timeout} seconds and was stopped")];
+        }
+        usleep(50000);
+    }
 }
 
 function version(): array

@@ -14,7 +14,8 @@ declare(strict_types=1);
 namespace Muster;
 
 const MIN_PHP = '8.1';
-const ENV_STACKS = ['wordpress'];
+const ENV_STACKS = ['wordpress', 'laravel'];
+const MAIL_IMAGE = 'axllent/mailpit:v1.34.0';
 const WP_UID = '33:33'; // www-data in the official Apache image; the CLI image must write as the same user
 
 /** The workspace's id for Docker names and its database password, made once and kept under runs/. */
@@ -48,8 +49,9 @@ function env_settings(string $ws, array $config): array
     if (!in_array($stack, ENV_STACKS, true)) {
         stop('unknown stack in "env": ' . json_encode($stack) . '. Known stacks: ' . implode(', ', ENV_STACKS), 2);
     }
+    $isWordPress = $stack === 'wordpress';
     $wp = (string) ($env['wordpress'] ?? '');
-    if (!preg_match('/^\d+\.\d+(\.\d+)?$/', $wp)) {
+    if ($isWordPress && !preg_match('/^\d+\.\d+(\.\d+)?$/', $wp)) {
         stop('the WordPress version in "env" must be written out as an exact version (for example 6.8.3), not "' . $wp . '"', 2);
     }
     $php = array_values(array_map(fn ($v) => check_php_version((string) $v), (array) ($env['php'] ?? [])));
@@ -82,6 +84,24 @@ function env_settings(string $ws, array $config): array
         }
         $mounts[] = ['from' => "$ws/{$repo['path']}", 'to' => "/var/www/html/wp-content/{$folders[$as]}/$slug"];
     }
+    if (!$isWordPress) {
+        // A Laravel app is one repo, mounted as the app itself.
+        $app = repo_entry($config, (string) ($env['app'] ?? ''));
+        if ($app === null) {
+            stop('"app" in "env" names ' . json_encode($env['app'] ?? null) . ', which is not a repo of this project. Repos: ' . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+        }
+        $mounts = [['from' => "$ws/{$app['path']}", 'to' => '/app']];
+    }
+    $dockerfile = null;
+    if (isset($env['dockerfile'])) {
+        $dockerfile = "$ws/" . ltrim((string) $env['dockerfile'], '/');
+        if (!is_file($dockerfile)) {
+            stop("the Dockerfile named in \"env\" does not exist: {$env['dockerfile']}", 2);
+        }
+        if (!preg_match('/^\s*FROM\s+\$\{?BASE_IMAGE\}?/m', (string) file_get_contents($dockerfile))) {
+            stop("{$env['dockerfile']} must build on the official image Muster names: it needs the lines `ARG BASE_IMAGE` and `FROM \${BASE_IMAGE}`, so the versions in \"env\" still decide what runs.", 2);
+        }
+    }
     if (!preg_match('/^(\d+)-(\d+)$/', (string) ($env['ports'] ?? '8300-8399'), $m) || (int) $m[1] > (int) $m[2]) {
         stop('"ports" in "env" is a range such as 8300-8399', 2);
     }
@@ -93,7 +113,8 @@ function env_settings(string $ws, array $config): array
         'wordpress' => $wp, 'php' => $php, 'database' => $database, 'multisite' => $multisite, 'mounts' => $mounts,
         'plugins' => array_values((array) ($env['plugins'] ?? [])), 'after_install' => array_values((array) ($env['after_install'] ?? [])),
         'ports' => [(int) $m[1], (int) $m[2]], 'max_sites' => max(1, (int) ($env['max_sites'] ?? 3)), 'wpcli' => $wpcli,
-        'name' => (string) ($config['name'] ?? 'site'),
+        'name' => (string) ($config['name'] ?? 'site'), 'stack' => $stack, 'dockerfile' => $dockerfile, 'mail' => !empty($env['mail']),
+        'serve' => (string) ($env['serve'] ?? 'php artisan serve --host=0.0.0.0 --port=8000'),
     ];
 }
 
@@ -111,12 +132,24 @@ function env_site(string $ws, string $runDir, array $settings, string $php, int 
         'database' => substr('wp_' . preg_replace('/[^a-z0-9]+/', '_', strtolower($short)), 0, 50) . "_$tag",
         'network' => 'muster-' . $secret['workspace_id'], 'db' => 'muster-' . $secret['workspace_id'] . '-db',
         'address' => "http://$host:$port", 'host' => $host, 'dir' => "$runDir/env/php$php",
-        'image' => "wordpress:{$settings['wordpress']}-php$php-apache", 'cli' => "wordpress:cli-{$settings['wpcli']}-php$php",
+        'base' => "wordpress:{$settings['wordpress']}-php$php-apache", 'cli' => "wordpress:cli-{$settings['wpcli']}-php$php",
+        'image' => $settings['stack'] === 'laravel' ? "muster-{$secret['workspace_id']}-laravel:$tag"
+            : ($settings['dockerfile'] !== null ? "muster-{$secret['workspace_id']}-site:$tag" : "wordpress:{$settings['wordpress']}-php$php-apache"),
+        'stack' => $settings['stack'], 'mail' => 'muster-' . $secret['workspace_id'] . '-mail',
     ];
 }
 
 function env_environment(array $site): array
 {
+    if ($site['stack'] === 'laravel') {
+        // Production settings on purpose: a check that passes only with debug on proves little.
+        return [
+            'APP_ENV' => 'production', 'APP_DEBUG' => 'false', 'APP_URL' => $site['address'],
+            'APP_KEY' => 'base64:' . base64_encode(hash('sha256', 'app-key' . $site['password'], true)),
+            'DB_CONNECTION' => 'mysql', 'DB_HOST' => $site['db'], 'DB_PORT' => '3306', 'DB_DATABASE' => $site['database'],
+            'DB_USERNAME' => 'root', 'DB_PASSWORD' => $site['password'],
+        ];
+    }
     return [
         'WORDPRESS_DB_HOST' => $site['db'], 'WORDPRESS_DB_NAME' => $site['database'], 'WORDPRESS_DB_USER' => 'root',
         'WORDPRESS_DB_PASSWORD' => $site['password'], 'WORDPRESS_DEBUG' => '1',
@@ -133,15 +166,33 @@ function env_compose(array $site, array $settings): string
         array_values(['muster.workspace' => $site['id'], 'muster.run' => $site['run']] + $extra)
     ));
     $environment = implode("\n", array_map(fn ($k, $v) => "      $k: " . $q($v), array_keys(env_environment($site)), env_environment($site)));
+    $siteLabels = $labels('      ', ['muster.kind' => 'site', 'muster.php' => $site['php'], 'muster.address' => $site['address']]);
+    if ($site['stack'] === 'laravel') {
+        $context = core_dir() . '/templates/env';
+        return "# Generated by `muster env up` for a Laravel app. The image is built on this machine from\n# $context/laravel.Dockerfile.\n"
+            . "name: {$site['project']}\n"
+            . "services:\n  app:\n    image: {$site['image']}\n    build:\n      context: $context\n      dockerfile: $context/laravel.Dockerfile\n      args:\n        PHP_VERSION: " . $q($site['php']) . "\n"
+            . "    container_name: {$site['project']}\n    restart: \"no\"\n    working_dir: /app\n    command: [\"sh\", \"-c\", " . $q($settings['serve']) . "]\n"
+            . "    ports:\n      - \"127.0.0.1:{$site['port']}:8000\"\n"
+            . "    environment:\n$environment\n"
+            . "    volumes:\n" . implode('', array_map(fn ($m) => "      - {$m['from']}:{$m['to']}\n", $settings['mounts']))
+            . "    labels:\n$siteLabels\n"
+            . "    networks:\n      - muster\n"
+            . "networks:\n  muster:\n    external: true\n    name: {$site['network']}\n";
+    }
+    $image = "    image: {$site['image']}\n";
+    if ($settings['dockerfile'] !== null) {
+        $image .= "    build:\n      context: " . dirname($settings['dockerfile']) . "\n      dockerfile: {$settings['dockerfile']}\n      args:\n        BASE_IMAGE: " . $q($site['base']) . "\n";
+    }
     $volumes = "      - html:/var/www/html\n" . implode('', array_map(fn ($m) => "      - {$m['from']}:{$m['to']}\n", $settings['mounts']));
     return "# Generated by `muster env up`. It can be started by hand: docker compose -f <this file> up -d\n"
         . "# The shared database ({$site['db']}) and the network ({$site['network']}) must exist first.\n"
         . "name: {$site['project']}\n"
-        . "services:\n  wp:\n    image: {$site['image']}\n    container_name: {$site['project']}\n    restart: \"no\"\n"
+        . "services:\n  wp:\n$image    container_name: {$site['project']}\n    restart: \"no\"\n"
         . "    ports:\n      - \"127.0.0.1:{$site['port']}:80\"\n"
         . "    environment:\n$environment\n"
         . "    volumes:\n$volumes"
-        . "    labels:\n" . $labels('      ', ['muster.kind' => 'site', 'muster.php' => $site['php'], 'muster.address' => $site['address']]) . "\n"
+        . "    labels:\n$siteLabels\n"
         . "    networks:\n      - muster\n"
         . "volumes:\n  html:\n    labels:\n" . $labels('      ') . "\n"
         . "networks:\n  muster:\n    external: true\n    name: {$site['network']}\n";
@@ -194,7 +245,7 @@ function env_wp(array $site, array $args): array
         $cmd[] = '-e';
         $cmd[] = "$k=$v";
     }
-    return run(array_merge($cmd, [$site['cli'], 'wp', '--path=/var/www/html', "--url={$site['address']}"], $args));
+    return run(array_merge($cmd, [$site['cli'], 'wp', '--path=/var/www/html', "--url={$site['address']}"], $args), null, 600);
 }
 
 function wait_until(callable $ready, int $seconds): bool
@@ -220,7 +271,7 @@ function env_db_query(array $site, string $sql): array
 {
     // Over TCP on purpose: while the image sets itself up for the first time it runs a temporary server
     // that answers on its socket only, and a database made then can be lost when the real server starts.
-    return docker('exec', $site['db'], 'mariadb', '--protocol=tcp', '-h127.0.0.1', '-uroot', '-p' . $site['password'], '-e', $sql);
+    return run(['docker', 'exec', $site['db'], 'mariadb', '--protocol=tcp', '-h127.0.0.1', '-uroot', '-p' . $site['password'], '-e', $sql], null, 60);
 }
 
 /** Install WordPress in a site whose database is empty. $fresh is false on a reset: the config file is already written. */
@@ -308,17 +359,77 @@ function env_up_one(array $site, array $settings): void
         stop("the site's database could not be created in the shared database. See: docker logs {$site['db']}");
     }
 
-    [$code, $out] = docker('compose', '-f', "{$site['dir']}/compose.yml", 'up', '-d');
+    if ($settings['mail']) {
+        env_mail($site, $settings, $site['ws']);
+    }
+    [$code, $out] = run(['docker', 'compose', '-f', "{$site['dir']}/compose.yml", 'up', '-d'], null, 1200);
     if ($code !== 0) {
         stop("the site could not be started:\n" . substr($out, -1200));
     }
+    if ($site['stack'] === 'laravel') {
+        env_app_setup($site, $settings);
+        if (!wait_until(fn () => ($status = http_status($site['address'] . '/')) >= 200 && $status < 500, 120)) {
+            stop("the app started but does not answer at {$site['address']}/. See: muster env logs");
+        }
+        return;
+    }
     if (!wait_until(fn () => docker('exec', $site['project'], 'test', '-f', '/var/www/html/wp-config.php')[0] === 0, 180)) {
         stop("WordPress did not finish unpacking in 180 seconds. See: docker logs {$site['project']}");
+    }
+    if ($settings['mail']) {
+        // WordPress sends through PHP's mail() by default, which the image cannot do. This must-use plugin
+        // hands every message to the mail catcher instead.
+        $plugin = "<?php\n// Generated by muster env: every message goes to the test mail catcher.\n"
+            . "add_action('phpmailer_init', function (\$mailer) {\n    \$mailer->isSMTP();\n    \$mailer->Host = '{$site['mail']}';\n    \$mailer->Port = 1025;\n    \$mailer->SMTPAuth = false;\n    \$mailer->SMTPAutoTLS = false;\n});\n"
+            . "add_filter('wp_mail_from', fn () => 'site@example.test');\n";
+        write_file("{$site['dir']}/muster-mail.php", $plugin);
+        docker('exec', '--user', WP_UID, $site['project'], 'mkdir', '-p', '/var/www/html/wp-content/mu-plugins');
+        docker('cp', "{$site['dir']}/muster-mail.php", "{$site['project']}:/var/www/html/wp-content/mu-plugins/muster-mail.php");
     }
     env_install($site, $settings, true);
     if (!wait_until(fn () => http_status($site['address'] . '/wp-login.php') === 200, 60)) {
         stop("the site started but does not answer at {$site['address']}/wp-login.php. See: muster env logs");
     }
+}
+
+/** Run the project's setup lines inside a Laravel app's container. */
+function env_app_setup(array $site, array $settings): void
+{
+    if (!wait_until(fn () => docker('exec', $site['project'], 'true')[0] === 0, 60)) {
+        stop("the app's container did not start. See: docker logs {$site['project']}");
+    }
+    foreach ($settings['after_install'] as $line) {
+        [$code, $out] = run(['docker', 'exec', $site['project'], 'sh', '-c', (string) $line], null, 900);
+        if ($code !== 0) {
+            stop("a setup line failed in the app: $line\n" . substr($out, -1200));
+        }
+    }
+}
+
+/** The shared mail catcher, started with the first site of a project that asks for it. */
+function env_mail(array $site, array $settings, string $ws): void
+{
+    [, $state] = docker('ps', '-a', '--filter', "name=^{$site['mail']}$", '--format', '{{.State}}');
+    if ($state === 'running') {
+        return;
+    }
+    if ($state !== '') {
+        docker('start', $site['mail']);
+        return;
+    }
+    $port = null;
+    for ($p = $settings['ports'][1]; $p >= $settings['ports'][0]; $p--) {
+        if (port_is_free($p)) {
+            $port = $p;
+            break;
+        }
+    }
+    [$code, $out] = docker('run', '-d', '--name', $site['mail'], '--network', $site['network'], '--label', "muster.workspace={$site['id']}", '--label', 'muster.kind=mail',
+        '-p', "127.0.0.1:$port:8025", MAIL_IMAGE);
+    if ($code !== 0) {
+        stop("the mail catcher could not be started:\n" . substr($out, -600));
+    }
+    write_json("$ws/runs/env/mail.json", ['port' => $port, 'address' => "http://127.0.0.1:$port"]);
 }
 
 function env_sites_of_run(string $ws, string $runDir, array $settings, ?string $onlyPhp): array
@@ -366,7 +477,8 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
         $free = count(array_filter(range($lo, $hi), fn ($p) => port_is_free($p)));
         out("Ports $lo-$hi:  $free of " . ($hi - $lo + 1) . ' free');
         out('.localhost names:  ' . (gethostbyname('muster-check.localhost') === '127.0.0.1' ? 'resolve to this machine, so subdomain multisite can work' : 'do not resolve here, so subdomain multisite will not work'));
-        foreach (array_merge([$settings['database']], array_map(fn ($v) => "wordpress:{$settings['wordpress']}-php$v-apache", $settings['php'])) as $image) {
+        $images = $settings['stack'] === 'wordpress' ? array_map(fn ($v) => "wordpress:{$settings['wordpress']}-php$v-apache", $settings['php']) : array_map(fn ($v) => "php:$v-cli", $settings['php']);
+        foreach (array_merge([$settings['database']], $images, $settings['mail'] ? [MAIL_IMAGE] : []) as $image) {
             [$has] = $dockerCode === 0 ? docker('image', 'inspect', $image) : [1];
             out(str_pad("Image $image:", 19) . ' ' . ($has === 0 ? 'on this machine' : 'will be downloaded on first use'));
         }
@@ -470,6 +582,9 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
             write_json($runFile, $run);
             out("PHP $php  {$site['address']}");
         }
+        if ($settings['mail']) {
+            out('Mail catcher: ' . MAIL_IMAGE . ($dry ? ' (would be started with the first site)' : ', read it with `muster env mail ' . basename($runDir) . '`'));
+        }
         if ($dry) {
             out('This was a dry run: the Compose files were written and nothing was started.');
         }
@@ -502,6 +617,30 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
 
     $site = env_pick($ws, $runDir, $settings, $opts);
 
+    if ($action === 'exec') {
+        [$code, $output] = run(array_merge(['docker', 'exec', $site['project']], $opts['--'] ?? []), null, 900);
+        out($output);
+        return $code;
+    }
+    if ($action === 'mail') {
+        $mail = read_json("$ws/runs/env/mail.json");
+        if (!$settings['mail'] || empty($mail['address'])) {
+            stop('this project\'s "env" does not have "mail": true, so no mail is caught.');
+        }
+        $data = json_decode((string) @file_get_contents($mail['address'] . '/api/v1/messages'), true);
+        if (!is_array($data)) {
+            stop("the mail catcher does not answer at {$mail['address']}");
+        }
+        foreach ($data['messages'] ?? [] as $message) {
+            out(sprintf('%s  %s -> %s  %s', substr((string) ($message['Created'] ?? ''), 0, 19), $message['From']['Address'] ?? '?',
+                implode(', ', array_column($message['To'] ?? [], 'Address')), $message['Subject'] ?? ''));
+        }
+        out(count($data['messages'] ?? []) . ' message(s) caught, for every site of this workspace. Web view: ' . $mail['address']);
+        return 0;
+    }
+    if (in_array($action, ['wp', 'login'], true) && $settings['stack'] !== 'wordpress') {
+        stop("env $action is for a WordPress site. This project's stack is {$settings['stack']}: use `muster env exec <slug> -- <command>`.", 2);
+    }
     if ($action === 'wp') {
         [$code, $output] = env_wp($site, $opts['--'] ?? []);
         out($output);
@@ -510,6 +649,11 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
     if ($action === 'reset') {
         env_db_query($site, "DROP DATABASE IF EXISTS `{$site['database']}`");
         env_db_query($site, "CREATE DATABASE `{$site['database']}`");
+        if ($settings['stack'] === 'laravel') {
+            env_app_setup($site, $settings);
+            out("PHP {$site['php']}  {$site['address']}  has an empty database again, and the setup lines were run.");
+            return 0;
+        }
         env_install($site, $settings, false);
         out("PHP {$site['php']}  {$site['address']}  is back to its state right after `env up`. Uploaded files are not removed.");
         return 0;
@@ -551,5 +695,5 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
         out("User $user ($role) is ready on {$site['address']}. Its sign-in details are in " . $rel($files[count($files) - 1]) . ', which is not committed.');
         return 0;
     }
-    stop("unknown action: env $action. Use up, down, wp, login, reset, logs, list or doctor.", 2);
+    stop("unknown action: env $action. Use up, down, wp, exec, login, mail, reset, logs, list or doctor.", 2);
 }
