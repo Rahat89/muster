@@ -509,6 +509,29 @@ check('an unknown stack is refused with the known ones', $code === 2 && str_cont
 $setEnv(['multisite' => 'subdomain'] + $envBase);
 [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
 check('a subdomain multisite is reached on a .localhost name', $code === 0 && (bool) preg_match('#http://[a-z0-9-]+\.localhost:\d+#', $out), $out);
+$setEnv(['mail' => true] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('with mail on, the plan names the pinned mail catcher image', $code === 0 && (bool) preg_match('#axllent/mailpit:v\d+\.\d+\.\d+#', $out), $out);
+put("$ews/project/env/Dockerfile", "ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nRUN echo ok > /muster-built\n");
+$setEnv(['dockerfile' => 'project/env/Dockerfile'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) file_get_contents("$envRun/env/php8.1/compose.yml");
+check('a project\'s own Dockerfile is built on top of the official image named in the config', $code === 0 && str_contains($compose, 'build:') && str_contains($compose, 'BASE_IMAGE: "wordpress:6.8.3-php8.1-apache"') && str_contains($compose, 'project/env/Dockerfile'), $out . $compose);
+put("$ews/project/env/Other", "FROM ubuntu:24.04\n");
+$setEnv(['dockerfile' => 'project/env/Other'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Dockerfile that does not start from the official image is refused', $code === 2 && str_contains($out, 'BASE_IMAGE'), $out);
+$setEnv(['dockerfile' => 'project/env/Missing'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Dockerfile that does not exist is refused', $code === 2 && str_contains($out, 'project/env/Missing'), $out);
+$laravelEnv = ['stack' => 'laravel', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'app' => 'acme-booking', 'after_install' => ['php artisan migrate --force'], 'ports' => '18300-18309'];
+$setEnv($laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('a Laravel plan mounts the app, serves it on a local port and gives it the database settings', $code === 0 && str_contains($compose, 'PHP_VERSION: "8.3"') && str_contains($compose, '"127.0.0.1:18300:8000"') && (bool) preg_match('#repos/acme-booking:/app#', $compose) && str_contains($compose, 'DB_HOST') && str_contains($compose, 'artisan serve'), $out . $compose);
+$setEnv(['app' => 'nope'] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Laravel app that names a repo outside the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
 $setEnv($envBase, ['checks' => ['acme-booking' => [['name' => 'syntax', 'run' => 'php -l acme-booking.php', 'php' => true], ['name' => 'js', 'run' => 'echo js']]]]);
 [$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.3', '--dry-run');
 check('check --php plans a PHP-only check inside the official PHP image', $code === 0 && str_contains($out, 'php:8.3-cli') && str_contains($out, 'php -l acme-booking.php'), $out);
@@ -585,6 +608,66 @@ if ($dockerOk !== 0) {
     check('env down removes every site of that run and leaves the others', $code === 0 && $labelled('container', 'muster.run=' . basename($envRun)) === '' && $get("$msAddr/wp-login.php") === 200, $out);
     [$code, $out] = muster($core, $ews, 'env', 'down', '--all');
     check('env down --all leaves no container, volume or network behind', $code === 0 && $labelled('container') === '' && $labelled('volume') === '' && $labelled('network') === '', $out . ' c=' . $labelled('container') . ' v=' . $labelled('volume') . ' n=' . $labelled('network'));
+}
+
+
+echo "env extras: with Docker\n";
+if ($dockerOk !== 0) {
+    echo "  SKIP  these tests need Docker running\n";
+} else {
+    $xws = "$tmp/ws-envx";
+    mkdir($xws);
+    muster($core, $xws, 'init', '--name', 'envx', '--repo', $repoA);
+    put("$xws/project/env/Dockerfile", "ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nRUN echo ok > /muster-built\n");
+    $cfg = json_decode((string) file_get_contents("$xws/project/muster.json"), true);
+    $cfg['roles'] = new stdClass();
+    $cfg['env'] = ['mail' => true, 'dockerfile' => 'project/env/Dockerfile', 'ports' => '18320-18329'] + $envBase;
+    file_put_contents("$xws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    muster($core, $xws, 'run', 'm1');
+    [$code, $out] = muster($core, $xws, 'env', 'up', 'm1');
+    $xid = json_decode((string) file_get_contents("$xws/runs/env/secret.json"), true)['workspace_id'];
+    [, $container] = run(['docker', 'ps', '-q', '--filter', "label=muster.workspace=$xid", '--filter', 'label=muster.kind=site']);
+    [, $built] = run(['docker', 'exec', trim($container), 'cat', '/muster-built']);
+    check('a site starts from the project\'s own Dockerfile', $code === 0 && trim($built) === 'ok', $out . $built);
+    [$c1, $sent] = muster($core, $xws, 'env', 'wp', 'm1', '--', 'eval', 'var_export(wp_mail("someone@example.test", "Muster hello", "Body"));');
+    [$c2, $mail] = muster($core, $xws, 'env', 'mail', 'm1');
+    check('mail sent by the site is caught, and env mail lists it', $c1 === 0 && str_contains($sent, 'true') && $c2 === 0 && str_contains($mail, 'Muster hello') && str_contains($mail, 'someone@example.test'), $sent . $mail);
+    [$code, $out] = muster($core, $xws, 'env', 'down', '--all');
+    [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$xid"]);
+    check('env down --all removes the mail catcher too', $code === 0 && trim($left) === '', $out);
+
+    // A stand-in for a Laravel app: an `artisan` that serves and migrates, and a page that reads the database.
+    $app = "$tmp/remotes/acme-app";
+    put("$app/artisan", "#!/usr/bin/env php\n<?php\n\$c = \$argv[1] ?? '';\n\$pdo = fn () => new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'));\nif (\$c === 'serve') { \$h = '0.0.0.0'; \$p = '8000'; foreach (\$argv as \$a) { if (str_starts_with(\$a, '--host=')) \$h = substr(\$a, 7); if (str_starts_with(\$a, '--port=')) \$p = substr(\$a, 7); } passthru('php -S ' . \$h . ':' . \$p . ' -t ' . __DIR__ . '/public'); }\nif (\$c === 'migrate') { \$db = \$pdo(); \$db->exec('CREATE TABLE IF NOT EXISTS notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)'); \$db->exec(\"INSERT INTO notes (body) VALUES ('first')\"); echo \"migrated\\n\"; }\n");
+    put("$app/public/index.php", "<?php\n\$db = new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'));\necho 'notes: ' . \$db->query('SELECT COUNT(*) FROM notes')->fetchColumn() . ' env: ' . getenv('APP_ENV') . ' url: ' . getenv('APP_URL');\n");
+    put("$app/composer.json", json_encode(['name' => 'acme/app', 'require' => ['php' => '>=8.2']]));
+    git($app, 'init', '-q', '-b', 'main');
+    git($app, 'add', '-A');
+    git($app, 'commit', '-q', '-m', 'init');
+    $lws = "$tmp/ws-lara";
+    mkdir($lws);
+    muster($core, $lws, 'init', '--name', 'lara', '--repo', $app);
+    $cfg = json_decode((string) file_get_contents("$lws/project/muster.json"), true);
+    $cfg['roles'] = new stdClass();
+    $cfg['env'] = ['stack' => 'laravel', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'app' => 'acme-app', 'after_install' => ['php artisan migrate --force'], 'ports' => '18330-18339'];
+    file_put_contents("$lws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    muster($core, $lws, 'run', 'l1');
+    [$code, $out] = muster($core, $lws, 'env', 'up', 'l1');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $laddr = $m[0] ?? '';
+    $page = $laddr !== '' ? (string) @file_get_contents($laddr . '/') : '';
+    check('a Laravel-style app starts, runs its migration and serves a page that reads the database', $code === 0 && str_contains($page, 'notes: 1'), $out . ' page=' . $page);
+    check('the app is given production settings and its own address', str_contains($page, 'env: production') && str_contains($page, "url: $laddr"), $page);
+    [$code, $out] = muster($core, $lws, 'env', 'exec', 'l1', '--', 'php', '-r', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('env exec runs a command in the app, on the PHP version of the config', $code === 0 && trim($out) === '8.3', $out);
+    [$code, $out] = muster($core, $lws, 'env', 'reset', 'l1');
+    check('env reset empties the database and runs the setup lines again', $code === 0 && str_contains((string) @file_get_contents($laddr . '/'), 'notes: 1'), $out);
+    [$code, $out] = muster($core, $lws, 'env', 'wp', 'l1', '--', 'core', 'version');
+    check('env wp is refused for a stack that is not WordPress', $code === 2, $out);
+    [$code, $out] = muster($core, $lws, 'env', 'down', '--all');
+    $lid = json_decode((string) file_get_contents("$lws/runs/env/secret.json"), true)['workspace_id'];
+    [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$lid"]);
+    check('env down --all removes the Laravel site and its database', $code === 0 && trim($left) === '', $out);
 }
 
 echo "secrets\n";
