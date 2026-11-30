@@ -6,7 +6,8 @@ Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`
 `qa-task` and `run-task` skills). Milestone 2 has run on fixtures only, not yet on a real task.
 Milestone 3 is built too (the `secrets` and `audit` commands, the rule set, the fixture and the
 `security-audit` skill); what was measured is under "Security: what was measured". Milestone 7, the built-in test environment, is built for WordPress
-(`docs/ENV.md`). Milestones 4 to 6 are not built yet.
+(`docs/ENV.md`). Milestone 4 is built (the `pattern` and `skill` commands and the `suggest-skill` skill),
+tested on fixtures; no real pattern has reached its threshold yet, which is its condition for done.
 
 ## What Muster is
 

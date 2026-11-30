@@ -26,6 +26,8 @@ const COMMANDS = [
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env login <slug> [--role editor], env reset|logs|down <slug>, env down --all, env list, env doctor',
+    'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
+    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>]: install the guard; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture',
     'self-update' => 'update the installed Muster core',
@@ -35,6 +37,7 @@ const COMMANDS = [
 require_once __DIR__ . '/work.php';
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/env.php';
+require_once __DIR__ . '/learn.php';
 
 class Stop extends \Exception
 {
@@ -179,18 +182,18 @@ function files_in(string $dir, string $prefix = ''): array
     return $files;
 }
 
-/** Skill folders by name. A project skill replaces a core skill with the same name. */
+/**
+ * The skill folders handed to the coding tools, by name. A project skill replaces a core skill with the
+ * same name. A skill the project switched off ("skills_off") and a draft from the pattern log are left out.
+ */
 function skill_sources(string $ws): array
 {
     $skills = [];
-    foreach ([core_dir() . '/skills', "$ws/project/skills"] as $root) {
-        foreach (is_dir($root) ? scandir($root) : [] as $name) {
-            if ($name[0] !== '.' && is_file("$root/$name/SKILL.md")) {
-                $skills[$name] = "$root/$name";
-            }
+    foreach (all_skills($ws) as $name => $skill) {
+        if (!$skill['off'] && !$skill['draft']) {
+            $skills[$name] = $skill['dir'];
         }
     }
-    ksort($skills);
     return $skills;
 }
 
@@ -464,7 +467,7 @@ function main(array $argv): int
     $command = $argv[1] ?? 'help';
     try {
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         switch ($command) {
@@ -491,6 +494,10 @@ function main(array $argv): int
                 return cmd_finding($opts);
             case 'env':
                 return cmd_env($opts);
+            case 'pattern':
+                return cmd_pattern($opts);
+            case 'skill':
+                return cmd_skill($opts);
             case 'secrets':
                 return cmd_secrets($opts);
             case 'audit':

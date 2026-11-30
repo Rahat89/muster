@@ -1,0 +1,210 @@
+<?php
+/**
+ * The pattern log and skill use (milestone 4).
+ *
+ * A session cannot remember what it did last week, so repeated work is written to a file. When the same
+ * pattern has been logged often enough, Muster says a skill can be made from it. The developer decides:
+ * a draft is written only on their command, and it reaches the coding tools only after they edit it.
+ */
+declare(strict_types=1);
+
+namespace Muster;
+
+function read_jsonl(string $file): array
+{
+    $rows = [];
+    foreach (explode("\n", (string) @file_get_contents($file)) as $line) {
+        $row = json_decode($line, true);
+        if (is_array($row)) {
+            $rows[] = $row;
+        }
+    }
+    return $rows;
+}
+
+function append_jsonl(string $file, array $row): void
+{
+    if (!is_dir(dirname($file))) {
+        mkdir(dirname($file), 0777, true);
+    }
+    file_put_contents($file, json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
+}
+
+/** Every skill by name, with where it comes from and whether it is handed to the coding tools. */
+function all_skills(string $ws): array
+{
+    $config = read_json("$ws/project/muster.json");
+    $off = (array) ($config['skills_off'] ?? []);
+    $skills = [];
+    foreach (['core' => core_dir() . '/skills', 'project' => "$ws/project/skills"] as $source => $root) {
+        foreach (is_dir($root) ? scandir($root) : [] as $name) {
+            if ($name[0] === '.' || !is_file("$root/$name/SKILL.md")) {
+                continue;
+            }
+            $head = (string) file_get_contents("$root/$name/SKILL.md", false, null, 0, 600);
+            $skills[$name] = ['dir' => "$root/$name", 'source' => $source, 'off' => in_array($name, $off, true),
+                'draft' => (bool) preg_match('/^description:\s*DRAFT\b/m', $head)];
+        }
+    }
+    ksort($skills);
+    return $skills;
+}
+
+function cmd_pattern(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $args = $opts['_'] ?? [];
+    $action = $args[0] ?? 'list';
+    $file = "$ws/project/patterns.jsonl";
+    $dismissedFile = "$ws/project/patterns-dismissed.json";
+    $threshold = max(1, (int) ($config['pattern_threshold'] ?? 3));
+    $entries = read_jsonl($file);
+    $dismissed = read_json($dismissedFile);
+    $skills = all_skills($ws);
+    $byKey = [];
+    foreach ($entries as $entry) {
+        $byKey[$entry['key']][] = $entry;
+    }
+    $checkKey = function (?string $key): string {
+        if ($key === null || !preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $key)) {
+            stop('a pattern key is lower-case words and dashes, for example bump-plugin-version; got ' . json_encode($key), 2);
+        }
+        return $key;
+    };
+    $open = fn (string $key): bool => count($byKey[$key] ?? []) >= $threshold && !isset($skills[$key]) && !isset($dismissed[$key]);
+
+    if ($action === 'add') {
+        $key = $checkKey($args[1] ?? null);
+        $what = trim((string) ($args[2] ?? ''));
+        if ($what === '') {
+            stop('say what was done, in a sentence: muster pattern add ' . $key . ' "<what was done this time>"', 2);
+        }
+        $entry = ['date' => gmdate('Y-m-d'), 'key' => $key, 'what' => $what];
+        if (isset($opts['repo'])) {
+            $repo = is_array($opts['repo']) ? end($opts['repo']) : $opts['repo'];
+            if (repo_entry($config, (string) $repo) === null) {
+                stop("$repo is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+            }
+            $entry['repo'] = $repo;
+        }
+        if (isset($opts['run'])) {
+            $entry['run'] = (string) $opts['run'];
+        }
+        append_jsonl($file, $entry);
+        $byKey[$key][] = $entry;
+        $count = count($byKey[$key]);
+        out("logged   $key: $count of $threshold");
+        if ($count >= $threshold && !isset($skills[$key]) && !isset($dismissed[$key])) {
+            out("This has now been done $count times. A skill can be suggested from it: muster pattern suggest");
+        }
+        return 0;
+    }
+
+    if ($action === 'list') {
+        if (!$byKey) {
+            out('No patterns logged yet. Log one with: muster pattern add <key> "<what was done>"');
+        }
+        ksort($byKey);
+        foreach ($byKey as $key => $rows) {
+            $state = isset($skills[$key]) ? 'has a skill' : (isset($dismissed[$key]) ? 'dismissed: ' . $dismissed[$key]['reason'] : ($open($key) ? 'a skill can be suggested' : ''));
+            out(sprintf('%-30s %3d  last %s  %s', $key, count($rows), end($rows)['date'], $state));
+        }
+        return 0;
+    }
+
+    if ($action === 'suggest') {
+        $found = 0;
+        foreach ($byKey as $key => $rows) {
+            if (!$open($key)) {
+                continue;
+            }
+            $found++;
+            out("$key: done " . count($rows) . ' times');
+            foreach ($rows as $row) {
+                out('  ' . $row['date'] . (isset($row['repo']) ? "  {$row['repo']}" : '') . '  ' . $row['what']);
+            }
+            out("  Draft a skill:  muster pattern skill $key");
+            out("  Or drop it:     muster pattern dismiss $key --reason \"<why this is not a skill>\"");
+        }
+        if ($found === 0) {
+            out("Nothing to suggest. A skill is suggested when the same pattern has been logged $threshold times.");
+        }
+        return 0;
+    }
+
+    if ($action === 'skill') {
+        $key = $checkKey($args[1] ?? null);
+        $rows = $byKey[$key] ?? [];
+        if (isset($skills[$key])) {
+            stop("a skill called $key already exists (" . $skills[$key]['source'] . '). It is not overwritten.');
+        }
+        if (count($rows) < $threshold) {
+            stop("$key has been logged " . count($rows) . " time(s); a skill is drafted from $threshold. Log it each time it is done.", 2);
+        }
+        $title = ucfirst(str_replace('-', ' ', $key));
+        $done = implode("\n", array_map(fn ($r) => '- ' . $r['date'] . (isset($r['repo']) ? " ({$r['repo']})" : '') . ': ' . $r['what'], $rows));
+        $draft = "---\nname: $key\ndescription: DRAFT. Say in one sentence what this skill does and when to use it, then remove the word DRAFT.\n---\n\n"
+            . "# $title\n\n"
+            . 'DRAFT, written from the pattern log on ' . gmdate('Y-m-d') . ". Edit this into the steps to follow. While the description starts\n"
+            . "with DRAFT, `muster update` does not hand this skill to the coding tools.\n\n"
+            . "## What was done each time\n\n$done\n\n"
+            . "## Steps\n\n1. <The steps that were the same each time, as commands and checks, not as a story.>\n\n"
+            . "## What differs each time\n\n<What has to be decided or looked up on each run, and where to look.>\n\n"
+            . "## How to check it worked\n\n<The command or the check that proves it.>\n";
+        write_file("$ws/project/skills/$key/SKILL.md", $draft);
+        out("draft    project/skills/$key/SKILL.md");
+        out('Edit it, take DRAFT out of its description, then run `muster update` so the coding tools get it.');
+        return 0;
+    }
+
+    if ($action === 'dismiss') {
+        $key = $checkKey($args[1] ?? null);
+        if (empty($opts['reason'])) {
+            stop('dismissing a pattern needs a reason, so nobody suggests it again without knowing why: --reason "<why>"', 2);
+        }
+        $dismissed[$key] = ['reason' => (string) $opts['reason'], 'date' => gmdate('Y-m-d')];
+        write_json($dismissedFile, $dismissed);
+        out("dismissed  $key: {$opts['reason']}");
+        return 0;
+    }
+
+    stop("unknown action: pattern $action. Use add, list, suggest, skill or dismiss.", 2);
+}
+
+function cmd_skill(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $args = $opts['_'] ?? [];
+    $action = $args[0] ?? 'list';
+    $file = "$ws/project/skill-use.jsonl";
+    $skills = all_skills($ws);
+
+    if ($action === 'used') {
+        $name = (string) ($args[1] ?? '');
+        if (!isset($skills[$name])) {
+            stop('no skill called ' . json_encode($name) . '. Known skills: ' . implode(', ', array_keys($skills)), 2);
+        }
+        append_jsonl($file, ['date' => gmdate('Y-m-d'), 'skill' => $name]);
+        out("noted    $name");
+        return 0;
+    }
+
+    if ($action === 'list') {
+        $uses = [];
+        foreach (read_jsonl($file) as $row) {
+            $uses[$row['skill']][] = $row['date'];
+        }
+        foreach ($skills as $name => $skill) {
+            $dates = $uses[$name] ?? [];
+            $note = ($dates ? 'last used ' . end($dates) : 'never used') . ($skill['off'] ? ', switched off' : '') . ($skill['draft'] ? ', draft' : '');
+            out(sprintf('%-28s %-8s %4d  %s', $name, $skill['source'], count($dates), $note));
+        }
+        out('');
+        out('Every skill\'s description is read by the coding tool in every session. One that is never used can be switched off');
+        out('for this project by adding its name to "skills_off" in project/muster.json, then running `muster update`.');
+        return 0;
+    }
+
+    stop("unknown action: skill $action. Use used or list.", 2);
+}
