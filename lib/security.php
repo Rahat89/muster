@@ -250,26 +250,33 @@ function cmd_audit(array $opts): int
     $action = $args[0] ?? stop('which audit? Use: audit leads <repo>, audit deps <repo>, audit score', 2);
 
     if ($action === 'score') {
-        $fixture = core_dir() . '/security/fixture';
-        $expected = read_json("$fixture/expected.json");
-        $leads = find_leads("$fixture/acme-notes");
-        $has = fn (array $p): bool => (bool) array_filter($leads, fn ($l) => $l['file'] === $p['file'] && $l['line'] === $p['line'] && $l['rule'] === ($p['rule'] ?? null));
-        $forRules = array_values(array_filter($expected['planted'], fn ($p) => $p['found_by'] === 'rules'));
-        $missed = array_values(array_filter($forRules, fn ($p) => !$has($p)));
-        $found = count($forRules) - count($missed);
-        $plantedAt = array_map(fn ($p) => "{$p['file']}:{$p['line']}", $expected['planted']);
-        $onSafe = count(array_filter($leads, fn ($l) => in_array($l['file'], $expected['safe_files'], true)));
-        $other = count(array_filter($leads, fn ($l) => !in_array("{$l['file']}:{$l['line']}", $plantedAt, true) && !in_array($l['file'], $expected['safe_files'], true)));
-        $total = count($expected['planted']);
-        out('Fixture: ' . $total . ' planted vulnerabilities in security/fixture/acme-notes.');
-        out("Pattern rules: $found of " . count($forRules) . ' planted items they are meant to find.');
-        foreach ($missed as $p) {
-            out("  missed  {$p['id']}  {$p['file']}:{$p['line']}  rule {$p['rule']}");
+        $bad = false;
+        foreach (['fixture' => 'acme-notes', 'fixture-hard' => 'acme-desk'] as $folder => $name) {
+            $fixture = core_dir() . "/security/$folder";
+            $expected = read_json("$fixture/expected.json");
+            if (!$expected) {
+                continue;
+            }
+            $leads = find_leads("$fixture/$name");
+            $has = fn (array $p): bool => (bool) array_filter($leads, fn ($l) => $l['file'] === $p['file'] && $l['line'] === $p['line'] && $l['rule'] === ($p['rule'] ?? null));
+            $forRules = array_values(array_filter($expected['planted'], fn ($p) => $p['found_by'] === 'rules'));
+            $missed = array_values(array_filter($forRules, fn ($p) => !$has($p)));
+            $found = count($forRules) - count($missed);
+            $plantedAt = array_map(fn ($p) => "{$p['file']}:{$p['line']}", $expected['planted']);
+            $onSafe = count(array_filter($leads, fn ($l) => in_array($l['file'], $expected['safe_files'], true)));
+            $other = count(array_filter($leads, fn ($l) => !in_array("{$l['file']}:{$l['line']}", $plantedAt, true) && !in_array($l['file'], $expected['safe_files'], true)));
+            $total = count($expected['planted']);
+            out("Fixture security/$folder/$name: $total planted vulnerabilities.");
+            out("  Pattern rules: $found of " . count($forRules) . ' planted items they are meant to find.');
+            foreach ($missed as $p) {
+                out("    missed  {$p['id']}  {$p['file']}:{$p['line']}  rule {$p['rule']}");
+            }
+            out("  Leads on the safe files: $onSafe.");
+            out("  Other leads, on lines that are not planted: $other.");
+            out('  Left for the reviewer (the security-audit skill): ' . ($total - count($forRules)) . " of $total planted items. No pattern can find them.");
+            $bad = $bad || $missed || $onSafe > 0;
         }
-        out("Leads on the safe files: $onSafe.");
-        out("Other leads, on lines that are not planted: $other.");
-        out('Left for the reviewer (the security-audit skill): ' . ($total - count($forRules)) . " of $total planted items. No pattern can find them.");
-        return $missed || $onSafe > 0 ? 1 : 0;
+        return $bad ? 1 : 0;
     }
 
     $ws = workspace_dir($opts);

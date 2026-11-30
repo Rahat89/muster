@@ -780,6 +780,19 @@ $nRules = count($byRules);
 $nAll = count($expected['planted']);
 check('audit score runs without a workspace and reports the rules\' share of the planted items', $code === 0 && str_contains($out, "$nRules of $nRules") && str_contains($out, (string) $nAll), $out);
 check('audit score says how many planted items are left for the reviewer', str_contains($out, (string) ($nAll - $nRules)) && (bool) preg_match('/reviewer|audit skill/i', $out), $out);
+$hard = json_decode((string) file_get_contents("$root/security/fixture-hard/expected.json"), true);
+$staleHard = [];
+foreach ($hard['planted'] as $p) {
+    $line = explode("\n", (string) file_get_contents("$root/security/fixture-hard/acme-desk/{$p['file']}"))[$p['line'] - 1] ?? '';
+    if (!str_contains($line, $p['match'])) {
+        $staleHard[] = $p['id'];
+    }
+}
+check('the harder fixture: every planted item still points at its line', $staleHard === [], implode(', ', $staleHard));
+$hardRules = count(array_filter($hard['planted'], fn ($p) => $p['found_by'] === 'rules'));
+$hardAll = count($hard['planted']);
+check('the harder fixture leaves most planted items to the reviewer', $hardAll - $hardRules > $hardRules);
+check('audit score reports the harder fixture too: its rule share and what is left for the reviewer', str_contains($out, 'acme-desk') && str_contains($out, "$hardRules of $hardRules") && str_contains($out, ($hardAll - $hardRules) . " of $hardAll"), $out);
 [$code, $out] = muster($core, $ws, 'audit', 'deps', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
 check('audit deps on a folder with no lock file says there is nothing to audit', $code === 0 && (bool) preg_match('/nothing to audit/i', $out), $out);
 [$code, $out] = muster($core, $ws, 'audit', 'leads', 'nope');
