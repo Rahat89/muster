@@ -21,11 +21,11 @@ const COMMANDS = [
     'status' => 'show this workspace\'s version, tools and repos: --dir',
     'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--effort <level>], role remove <name>, role list',
     'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
-    'check' => 'run the checks configured for a repo, output to log files: check [<repo>] [--quick] [--run <slug>] [--dir-repo <folder>]',
+    'check' => 'run the checks configured for a repo, output to log files: check [<repo>] [--quick] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]',
     'run' => 'create the run folder for a task, with its brief: run <slug>',
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
-    'env' => 'start or stop the project\'s own test environment for a run: env up|down <slug>',
+    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env login <slug> [--role editor], env reset|logs|down <slug>, env down --all, env list, env doctor',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>]: install the guard; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture',
     'self-update' => 'update the installed Muster core',
@@ -34,6 +34,7 @@ const COMMANDS = [
 
 require_once __DIR__ . '/work.php';
 require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/env.php';
 
 class Stop extends \Exception
 {
@@ -79,10 +80,15 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
+        if ($a === '--') {
+            // Everything after a bare "--" is passed on untouched (for example to WP-CLI).
+            $opts['--'] = array_slice($args, $i + 1);
+            break;
+        }
         if (!str_starts_with($a, '--')) {
             $opts['_'][] = $a;
             continue;
