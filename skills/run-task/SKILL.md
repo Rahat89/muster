@@ -1,0 +1,80 @@
+---
+name: run-task
+description: Run one task end to end from the workspace: plan, build, check, review, test, report and pull request, with the amount of ceremony set by the task's size. Use for every non-trivial task after the developer gives it, when they say "do this task", "run this", "take this to a PR", and to continue a task whose run folder already exists.
+---
+
+# Run a task
+
+You are the orchestrator for one task. You hold the brief and the results; the building, reviewing and
+testing can be done by you or by the project's roles (`muster role list`). One task has one run folder,
+`runs/<date>-<slug>/`, and everything about it is written there, so the task survives a lost conversation.
+
+## The loop
+
+| Step | What | Skill or command |
+|---|---|---|
+| 1 | Plan: scope, facts, decisions, the brief | `plan-task` |
+| 2 | Build: tests first, then the code, on the task's branch | `build-task`, by the `build-<repo>` role when the project has one |
+| 3 | Check: the repo's own lint, type, test and build commands | `muster check <repo> --run <slug>` |
+| 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
+| 5 | Test: the change as a user or a client meets it | `qa-task`, by the `qa-<repo>` role |
+| 6 | Report: one page with the decision first | `muster report <slug>` |
+| 7 | Pull request: one per repo, into the base branch, left open | the repo's own rules |
+| 8 | Close: remove what the task started, say what state things are in | below |
+
+## What each size runs
+
+| Size | Plan | Build | Check | Review | Test | Report page |
+|---|---|---|---|---|---|---|
+| Trivial (a few lines of text, a pure deletion) | one line in the run folder | you | quick | your own read, with the commands you ran | only if a user can see it | no |
+| Small | short brief | one role or you | quick | one review that also runs the checks | only what the two rules below demand | yes |
+| Standard | full brief | one role per repo | full | separate review | separate test | yes |
+| Large | full brief, confirmed before building | one role per repo, each in its own worktree | full | separate review | separate test | yes |
+
+**Two checks follow what the change touches, at any size**, in the first pass, before the work is called
+done:
+
+- A change a user can see is run in a headless browser, and the report carries screenshots of it working.
+- A new or changed call that a client uses is called once for real against a backend with production
+  settings.
+
+A change in a risky area (sign-in, permissions, payments, licensing, data changes, privileged actions)
+always gets the separate review, at any size.
+
+## Rules for the loop
+
+- **Never two builders in one repo for the same task.** One role per repo, each on the task's branch.
+- **Give every dispatch a brief path and a time.** Say how long it should take. When that time has passed,
+  look at the disk (new commits, changed files, a growing log), not at the role's own status. No change
+  for ten minutes is a stall: stop it, read what it left, and take over.
+- **Logs go to files.** Read the summary line and the failures, not the stream.
+- **The builder does not review its own work.** The review is done by a different role, and where the
+  project has a second coding tool, by a different model.
+- **A finding needs proof**: a file and line and a way to see it. A finding without proof is asked again
+  or dropped.
+- **Fix, then re-check only what the finding touched.** A second full review round is for a risky area or
+  a fix that changed the design.
+- **A bug found in code that was already shipped** is written to a file in the run folder and reported to
+  the developer. It is not fixed as part of this task unless they say so.
+- **Keep the developer informed in plain words**: what is running, until when, what is next, and what you
+  need from them.
+
+## Pull requests
+
+- Open one pull request per repo, into the base branch the brief names, after the review and tests for
+  that size are done.
+- Show it: its link, the repo, what kind of files it changes, what was checked and what was not.
+- **Never merge.** Only the developer says "merge", for that pull request. An earlier or general go-ahead
+  does not count, and silence does not count.
+- The part of the contract a repo implements is written in that repo's pull request, so the repo stands
+  alone.
+
+## Close
+
+After the last merge: remove the worktrees, test sites and anything still running that the task started,
+say what state the base branch is in, and leave the run folder with its report. Say what was not done.
+
+## Continuing a task
+
+If the run folder exists, read `brief.md`, `run.json` and the reports first. Do not start again from the
+conversation.

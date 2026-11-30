@@ -11,7 +11,17 @@ This folder is a Muster workspace: the top level of one project. The project's r
 - `project/rules.md`: this project's own rules. They add to the rules below and win where they differ.
 - `project/skills/`: this project's own skills. One with the same name as a Muster skill replaces it.
 - `project/scan/<repo>.json`: facts a program read from each repo (`muster scan`).
-- `runs/`: reports and run folders. Not committed.
+- `runs/<date>-<slug>/`: one folder per task: its brief, logs, report files and report page. Not committed.
+- Roles (`muster role list`): the agents this project uses, named role first, such as `build-<repo>`,
+  `qa-<repo>` and `review`. A role may also have an alias.
+
+## How work is done
+
+- A task starts with the `plan-task` skill and runs through the `run-task` skill: brief, build with tests
+  first, checks, review, report, pull request. Nobody builds from a brief with an open question.
+- `muster check <repo>` runs a repo's checks into log files. `muster report <slug>` builds a task's report
+  page and prints the decision.
+- Pull requests are opened and left open. Only the developer says "merge".
 
 ## Who owns what
 

@@ -19,9 +19,15 @@ const COMMANDS = [
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
+    'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--effort <level>], role remove <name>, role list',
+    'check' => 'run the checks configured for a repo, output to log files: check [<repo>] [--quick] [--run <slug>] [--dir-repo <folder>]',
+    'run' => 'create the run folder for a task, with its brief: run <slug>',
+    'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
     'self-update' => 'update the installed Muster core',
     'version' => 'print the installed version',
 ];
+
+require_once __DIR__ . '/work.php';
 
 class Stop extends \Exception
 {
@@ -67,12 +73,13 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool'];
-    $flags = ['no-clone', 'force', 'check', 'help'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
         if (!str_starts_with($a, '--')) {
-            stop("unexpected argument: $a", 2);
+            $opts['_'][] = $a;
+            continue;
         }
         $key = substr($a, 2);
         if (str_contains($key, '=')) {
@@ -184,6 +191,9 @@ function desired_files(string $ws, array $tools): array
             foreach (files_in($dir) as $rel => $abs) {
                 $desired[TOOLS[$tool] . "/$name/$rel"] = (string) file_get_contents($abs);
             }
+        }
+        if ($tool === 'claude') {
+            $desired += role_files($ws);
         }
     }
     ksort($desired);
@@ -442,6 +452,9 @@ function main(array $argv): int
     $command = $argv[1] ?? 'help';
     try {
         $opts = parse_args(array_slice($argv, 2));
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report'], true)) {
+            stop("unexpected argument: {$opts['_'][0]}", 2);
+        }
         switch ($command) {
             case 'init':
                 return cmd_init($opts);
@@ -452,6 +465,14 @@ function main(array $argv): int
                 return cmd_scan($opts);
             case 'status':
                 return cmd_status($opts);
+            case 'role':
+                return cmd_role($opts);
+            case 'check':
+                return cmd_check($opts);
+            case 'run':
+                return cmd_run($opts);
+            case 'report':
+                return cmd_report($opts);
             case 'self-update':
                 return cmd_self_update();
             case 'version':
