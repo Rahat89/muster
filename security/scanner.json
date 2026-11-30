@@ -1,0 +1,7 @@
+{
+  "tool": "gitleaks",
+  "version": "8.30.1",
+  "source": "https://github.com/gitleaks/gitleaks",
+  "install": "install it with your package manager (for example `brew install gitleaks`) or from its releases page.",
+  "why": "MIT licence, one binary, scans staged changes and full history, and makes no network calls. Compared on 2026-11-30 with trufflehog (AGPL-3.0, contacts services to verify a secret) and detect-secrets (needs Python; last release 2024)."
+}

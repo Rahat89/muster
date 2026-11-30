@@ -1,0 +1,230 @@
+{
+  "about": "Pattern leads for PHP and JS. A match is a place for a reviewer to look, not a finding. Patterns are PCRE, matched per line, case-insensitive.",
+  "rules": [
+    {
+      "id": "sqli-concat",
+      "ext": [
+        "php"
+      ],
+      "title": "A variable is built into a SQL string",
+      "pattern": "\\$wpdb->(query|get_results|get_row|get_var|get_col)\\s*\\(.*(\\$_(GET|POST|REQUEST|COOKIE)|[\"\\']\\s*\\.\\s*\\$|\\{\\$(?!wpdb->))",
+      "unless": "\\bprepare\\s*\\(",
+      "check": "Follow the variable back to where it enters. If a request can set it, the query must use $wpdb->prepare() with placeholders."
+    },
+    {
+      "id": "sqli-raw-laravel",
+      "ext": [
+        "php"
+      ],
+      "title": "A variable is built into a raw query",
+      "pattern": "(DB::(raw|select|statement|unprepared)|->(whereRaw|selectRaw|orderByRaw|havingRaw))\\s*\\(.*([\"\\']\\s*\\.\\s*\\$|\\{\\$|\\$[a-zA-Z_]+\\s*\\))",
+      "check": "Raw query parts must take their values through bindings, never through string building."
+    },
+    {
+      "id": "xss-echo",
+      "ext": [
+        "php"
+      ],
+      "title": "Request input is printed",
+      "pattern": "\\b(echo|print|printf)\\b.*\\$_(GET|POST|REQUEST|COOKIE|SERVER)",
+      "unless": "\\b(esc_[a-z_]+|wp_kses[a-z_]*|intval|absint|sanitize_[a-z_]+|htmlspecialchars|json_encode|wp_json_encode)\\s*\\(",
+      "check": "Output must be escaped for where it lands: esc_html, esc_attr, esc_url, or wp_kses for allowed HTML."
+    },
+    {
+      "id": "blade-unescaped",
+      "ext": [
+        "php"
+      ],
+      "title": "A Blade template prints without escaping",
+      "pattern": "\\{!!.*!!\\}",
+      "check": "{!! !!} prints raw HTML. Check that the value can never hold user input, or use {{ }}."
+    },
+    {
+      "id": "unserialize-input",
+      "ext": [
+        "php"
+      ],
+      "title": "Request input is unserialized",
+      "pattern": "\\b(maybe_)?unserialize\\s*\\(.*\\$_(GET|POST|REQUEST|COOKIE)",
+      "check": "Unserializing input a visitor controls can run code through object injection. Use JSON."
+    },
+    {
+      "id": "include-input",
+      "ext": [
+        "php"
+      ],
+      "title": "Request input chooses a file to include",
+      "pattern": "\\b(include|require)(_once)?\\b.*\\$_(GET|POST|REQUEST|COOKIE)",
+      "check": "The file must come from a fixed list, not from the request."
+    },
+    {
+      "id": "redirect-input",
+      "ext": [
+        "php"
+      ],
+      "title": "Request input is a redirect target",
+      "pattern": "(\\bwp_redirect\\s*\\(|header\\s*\\(\\s*[\"\\']Location:).*\\$_(GET|POST|REQUEST|COOKIE)",
+      "check": "Use wp_safe_redirect, or check the target against a list of allowed hosts."
+    },
+    {
+      "id": "rest-open",
+      "ext": [
+        "php"
+      ],
+      "title": "A REST route is open to everyone",
+      "pattern": "permission_callback[\"\\']\\s*=>\\s*[\"\\']__return_true",
+      "check": "Read what the route does. Anything that changes or reveals data needs a capability check."
+    },
+    {
+      "id": "ajax-nopriv",
+      "ext": [
+        "php"
+      ],
+      "title": "An AJAX action is open to visitors who are not signed in",
+      "pattern": "wp_ajax_nopriv_",
+      "check": "Read the handler. It must not change data or reveal private data, and a form needs a nonce."
+    },
+    {
+      "id": "upload",
+      "ext": [
+        "php"
+      ],
+      "title": "An uploaded file is moved into place",
+      "pattern": "\\bmove_uploaded_file\\s*\\(",
+      "check": "Check who may upload, that the type is checked on the server, and that the name is not taken from the request. Prefer wp_handle_upload."
+    },
+    {
+      "id": "ssrf",
+      "ext": [
+        "php"
+      ],
+      "title": "The server fetches an address from the request",
+      "pattern": "(wp_remote_(get|post|request|head)|file_get_contents|curl_init|Http::(get|post))\\s*\\(.*\\$_(GET|POST|REQUEST|COOKIE)",
+      "check": "The address must be checked against allowed hosts, or the fetch must use wp_safe_remote_get."
+    },
+    {
+      "id": "eval-php",
+      "ext": [
+        "php"
+      ],
+      "title": "Code is built and run",
+      "pattern": "\\b(eval|assert|create_function)\\s*\\(\\s*[^)\\s]",
+      "check": "Check that no request input can reach the code that is run."
+    },
+    {
+      "id": "exec-php",
+      "ext": [
+        "php"
+      ],
+      "title": "A shell command is run",
+      "pattern": "\\b(exec|shell_exec|system|passthru|proc_open|popen)\\s*\\(.*\\$",
+      "check": "Check that no request input reaches the command, and that every argument is escaped."
+    },
+    {
+      "id": "mass-assignment",
+      "ext": [
+        "php"
+      ],
+      "title": "A model accepts every field",
+      "pattern": "\\$guarded\\s*=\\s*\\[\\s*\\]",
+      "check": "With no guarded fields, a request can set any column. List the fillable fields."
+    },
+    {
+      "id": "innerhtml",
+      "ext": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte"
+      ],
+      "title": "HTML is written from a value",
+      "pattern": "\\.(innerHTML|outerHTML)\\s*\\+?=",
+      "unless": "=\\s*([\"\\'`])[^\"\\'`+$]*\\1\\s*;?\\s*$",
+      "check": "If the value can hold user input, use textContent, or sanitize it first."
+    },
+    {
+      "id": "dangerous-html",
+      "ext": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte"
+      ],
+      "title": "A component renders raw HTML",
+      "pattern": "dangerouslySetInnerHTML|v-html=|\\{@html\\s",
+      "check": "Find where the value comes from. Stored or request input must be sanitized before it is rendered."
+    },
+    {
+      "id": "eval-js",
+      "ext": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte"
+      ],
+      "title": "A string is run as code",
+      "pattern": "\\beval\\s*\\(|\\bnew\\s+Function\\s*\\(|setTimeout\\s*\\(\\s*[\"\\'`]",
+      "check": "Check that nothing a visitor or another window controls reaches the string."
+    },
+    {
+      "id": "postmessage",
+      "ext": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte"
+      ],
+      "title": "A window message handler",
+      "pattern": "addEventListener\\s*\\(\\s*[\"\\']message[\"\\']",
+      "check": "The handler must check event.origin before it uses event.data."
+    },
+    {
+      "id": "storage-token",
+      "ext": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte"
+      ],
+      "title": "A credential is kept in web storage",
+      "pattern": "(localStorage|sessionStorage)\\.setItem\\s*\\(\\s*[\"\\'][^\"\\']*(token|secret|password|passwd|jwt|auth|api_?key)",
+      "check": "Any script on the page can read web storage. A session credential belongs in an httpOnly cookie."
+    },
+    {
+      "id": "document-write",
+      "ext": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte"
+      ],
+      "title": "document.write is used",
+      "pattern": "document\\.write(ln)?\\s*\\(",
+      "check": "Check that the written value holds no request input."
+    }
+  ]
+}
