@@ -207,7 +207,8 @@ showed five gaps, each now closed in the core:
 Also added: a timeout per check, so one hung command cannot stall a task.
 
 Not done: Muster still does not provide a test site itself. `env` only runs what a project configures, and
-the first test project has none configured yet.
+the first test project has none configured yet. The design for a built-in one is `docs/ENV.md` (milestone 7), and it
+is the next thing to build, ahead of milestones 4 to 6, because a visible change cannot be proven without it.
 
 ## Security: what was measured
 
@@ -292,5 +293,6 @@ Each one ends with something run on a real project, not with files written.
 | 4 | The pattern log, skill suggestion, usage counts | A repeated pattern on the test project produces one approved skill |
 | 5 | The Codex runner for review and audit | One real diff is reviewed by Codex into the report format and the fixes are made from that file |
 | 6 | The Node template, a second project shape, `muster update` and `self-update` | A second project is set up, and a core update reaches the first without touching `project/` |
+| 7 | A built-in test environment: a light WordPress site per task from official images, with multisite; design in `docs/ENV.md` | The browser check that could not be run on the first real task is run on a site Muster started, and `env down --all` leaves nothing behind |
 
 The repo goes public after the first version has been read through by its owner.

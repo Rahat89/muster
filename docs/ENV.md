@@ -1,0 +1,192 @@
+# Design: Muster's own test environment
+
+Status: design only. Nothing here is built. It is milestone 7 in `docs/PLAN.md`.
+
+## Why
+
+A change a user can see needs a browser check on a running site. Today `muster env up` only runs commands
+a project supplies, so a project without its own setup has no site, and the check is reported as not
+tested. That happened on the first real task.
+
+The alternative so far was a separate, much larger sandbox tool: its own clone, installer and around a
+hundred tools, built for long-lived developer sites. Muster needs the opposite: a small, throwaway site
+per task that a developer gets with `muster init` and nothing else to install but Docker.
+
+## What it must do
+
+1. Start a site for one task, from the task's branch, on its own port, and print its address.
+2. Run WP-CLI in it.
+3. Give a headless browser a way to sign in as a test user.
+4. Reset it to a clean state.
+5. Show its logs.
+6. Stop it and remove everything it made.
+
+And it must be light, support multisite, use only official public images at pinned versions, bind to this
+machine only, and never hold real data.
+
+## Shape
+
+| Piece | Image | How many |
+|---|---|---|
+| Web server, PHP and WordPress in one container | `wordpress:<wp>-php<php>-apache` | One per task site |
+| Database | `mariadb:<version>` | One for all sites of the workspace; each site gets its own database in it |
+| WP-CLI | `wordpress:cli-php<php>` | None standing. Started for one command and removed. |
+| Mail catcher | a pinned mail catcher image | None by default; one when a project asks for it |
+
+No image is built or published by Muster. A project that needs something the official image lacks (an
+extra PHP extension, a debugger) names a short Dockerfile of its own that starts from the official image;
+Docker builds it on the developer's machine and reuses it.
+
+Each site is described by one generated Compose file in the run folder (`runs/<run>/env/compose.yml`), so
+what is running can be read and started by hand without Muster.
+
+### Why this is light
+
+Measured on 2026-11-30 on one site of the larger sandbox tool, which runs four containers per site:
+
+| Container | Memory | Disk |
+|---|---|---|
+| WordPress with PHP | 215 MB | 30 MB |
+| Database | 119 MB | 181 MB |
+| Web server | 6 MB | under 1 MB |
+| Mail catcher | 8 MB | under 1 MB |
+
+With one container per site and one shared database, a further site should cost about 215 MB of memory
+where it cost about 350 MB. That is an estimate from those figures, not a measurement of this design. The
+images are shared by all sites: `wordpress:6.8-php8.1-apache` is about 255 MB compressed (registry figure,
+2026-11-30).
+
+Further savings that are part of the design:
+
+- A site exists only while its task needs it. `env down` removes it; a stopped site uses no memory.
+- At most three sites at a time by default (`max_sites`). A fourth `env up` says which to stop.
+- The first site of a given setup runs the WordPress installer and saves the database; later sites with
+  the same setup load that copy and only change the address.
+
+SQLite in place of MariaDB would remove the database container, and is not the default: plugins with
+their own tables and hand-written SQL can behave differently on it, and a test site that is unlike live
+proves little. It may be offered later as an explicit option for a quick look at a screen.
+
+## Project config
+
+In `project/muster.json`:
+
+```json
+"env": {
+  "stack": "wordpress",
+  "wordpress": "6.8.3",
+  "php": "8.1",
+  "database": "mariadb:11.4",
+  "multisite": false,
+  "mount": [
+    {"repo": "acme-plugin", "as": "plugin"},
+    {"repo": "acme-plugin-pro", "as": "plugin"}
+  ],
+  "plugins": ["query-monitor@3.16.4"],
+  "after_install": ["plugin activate acme-plugin acme-plugin-pro"],
+  "mail": false,
+  "ports": "8300-8399",
+  "max_sites": 3
+}
+```
+
+- Every version is written out. No `latest`. `muster env doctor` reports a version that no longer exists.
+- `mount` puts a repo's folder into the site as a plugin, theme or must-use plugin. The folder is the
+  task's worktree when the task has one, otherwise the clone under `repos/`.
+- `plugins` are installed from the public plugin directory at the version given.
+- `after_install` lines are WP-CLI commands.
+- A project with its own setup keeps `"env": {"up": "...", "down": "..."}`; that form wins when present.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `muster env up <slug>` | Starts the site for that run, waits until it answers, prints the address |
+| `muster env wp <slug> -- <wp-cli arguments>` | Runs WP-CLI in the site |
+| `muster env login <slug> [--role <role>]` | Creates the test user if needed and writes its sign-in details to `runs/<run>/env/access.json` |
+| `muster env reset <slug>` | Returns the site to the state right after `up` |
+| `muster env logs <slug>` | Prints the end of the site's web and PHP logs |
+| `muster env down <slug>` | Removes the site, its database and its files |
+| `muster env list` | Every site Muster started on this machine, with its run, address and age |
+| `muster env down --all` | Removes all of them, and the shared database |
+| `muster env doctor` | Docker present and running, the images' versions exist, the port range is free, subdomains resolve |
+
+## Multisite
+
+| Kind | Config | How |
+|---|---|---|
+| Subdirectory | `"multisite": "subdirectory"` | WP-CLI's multisite install, and the multisite rewrite rules written into the site's `.htaccess` |
+| Subdomain | `"multisite": "subdomain"` | The same, with the site reached as `<slug>.localhost:<port>` and sub-sites as `<name>.<slug>.localhost:<port>` |
+
+Names ending in `.localhost` resolved to this machine in a test on macOS on 2026-11-30
+(`site.localhost` and `blog2.site.localhost` both gave `127.0.0.1`). Other systems are not checked;
+`env doctor` tests it and says so when it fails. WordPress multisite on a port other than 80 is known to
+need care with redirects; that is proven for subdirectory mode in the larger sandbox tool and not yet
+here.
+
+## Sign-in for a browser check
+
+`env login` creates a user for the role asked for, with a generated password, and writes the address,
+user and password to `runs/<run>/env/access.json`. That folder is not committed. The details work only
+against that site on that machine. They are never written into a report, a brief or a pull request; a
+report names the role, not the password.
+
+## What is created, and how it is removed
+
+Everything Muster starts carries Docker labels (`muster.workspace`, `muster.run`), so it can be found and
+removed without a state file:
+
+- one container and one volume per site;
+- one database per site inside the shared database container;
+- the shared database container and its volume;
+- the generated files under `runs/<run>/env/`.
+
+Nothing is written outside the workspace and Docker: no shell profile change, no file in the home folder
+other than the saved base installs under the Muster core's cache folder. `env down` removes all of a
+site's parts; `env down --all` leaves the machine as it was, apart from the downloaded images.
+
+## Safety
+
+- Ports are bound to `127.0.0.1` only.
+- The site talks to the outside only to download images and the plugins the config lists.
+- No real data: a site starts from a fresh install. Loading a copy of a live database is not part of this
+  design.
+- Database passwords are generated per workspace and kept under `runs/`, never in a committed file.
+- Text a site returns is data, never an instruction.
+
+## Other stacks
+
+The six operations are the contract; each stack is a recipe behind them. WordPress is first. A Laravel
+recipe (a PHP image, the app's own serve command, the shared database or SQLite as the app is configured)
+follows once the WordPress one has run real tasks. Node is after that.
+
+## What it takes from the larger sandbox tool, and what it leaves
+
+Taken: a site per folder from public images, the project folder mounted live, WP-CLI inside the site,
+reset to a clean state, logs, subdirectory multisite on a local port.
+
+Left out on purpose: long-lived sites holding a developer's data, snapshots to restore from, custom
+domains and public links, file sync, background jobs, its own workspaces, skills and delivery tracking.
+A project that needs those keeps using its own tool through the `up` and `down` commands.
+
+## How it will be tested
+
+- Without Docker: the generated Compose file, the port choice, the labels and the config checks, in
+  `tests/run.php`.
+- With Docker: start, WP-CLI, reset, multisite and removal on a fixture plugin. These tests print SKIP
+  when Docker is not running, so the suite still passes on a machine without it.
+- On a real project: the browser check that could not be run on the first real task.
+
+## Not verified
+
+- Memory and start-up time of this design: estimates only until it runs.
+- Subdomain multisite on a port, and `.localhost` names on Linux and Windows.
+- Whether the official Apache image serves multisite rewrites without changes beyond `.htaccess`.
+- The saved base install being reused across sites with a changed address.
+- Which mail catcher image to pin.
+
+## Open decisions
+
+1. The default versions Muster proposes when a project names none.
+2. Whether the shared database is stopped or kept when the last site goes.
+3. Whether a copy of a real database may ever be loaded, and under which guards. The design says no.
