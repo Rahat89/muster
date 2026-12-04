@@ -50,6 +50,7 @@ function proposal(string $dir): array
                 $p['left'][] = ["composer $name", 'a browser suite is run by the test step, never as a gate'];
             } elseif (isset(GATE_SCRIPTS[$name])) {
                 $gate = $both && isset($package['scripts'][$name]) ? "php-$name" : (string) $name;
+                $gate = (string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $gate);
                 $p['gates'][] = [$gate, GATE_SCRIPTS[$name], "composer $name", "composer.json scripts.$name", true];
             } else {
                 $p['left'][] = ["composer $name", 'its name does not say it is a check'];
@@ -90,6 +91,7 @@ function proposal(string $dir): array
                 $p['notes'][] = "`$run` looks like the project's own whole check set. Read what it runs: if it covers the gates below, one gate that runs it is the project's way.";
             } elseif ($level !== null) {
                 $gate = $sub !== '' ? "$sub-$name" : ($both && isset($composer['scripts'][$name]) ? "js-$name" : $name);
+                $gate = (string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $gate);
                 $p['gates'][] = [$gate, $level, $run, "{$in}package.json scripts.$name", false];
             } elseif (!in_array($name, ['start', 'dev', 'serve', 'watch', 'preview'], true)) {
                 $p['left'][] = [$run, 'its name does not say it is a check'];

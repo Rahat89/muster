@@ -900,7 +900,7 @@ check('a Node service is named as one, with its start command and where its Node
 check('a package-lock.json gives npm ci, and npm scripts run through npm run', (bool) preg_match('/npm ci\b/', $out) && (bool) preg_match('/^\s*lint\s+fast\s+npm run lint\b/m', $out) && (bool) preg_match('/^\s*typecheck\s+fast\s+npm run typecheck\b/m', $out) && (bool) preg_match('/^\s*test\s+fast\s+npm test\b/m', $out), $out);
 check('a browser suite is named and left out: it is not a gate', (bool) preg_match('/not proposed.*test:e2e/is', $out) && !preg_match('/^\s*test:e2e\s+(fast|full)/m', $out), $out);
 check('scripts that only serve or watch are not gates', !preg_match('/^\s*(dev|start)\s+(fast|full)/m', $out), $out);
-check('named test suites and named checks are gates; the ones that watch, cover or rewrite are not', (bool) preg_match('/^\s*test:db\s+full\s+npm run test:db\b/m', $out) && (bool) preg_match('/^\s*test:security\s+full\s+npm run test:security\b/m', $out) && (bool) preg_match('/^\s*check:lockdown\s+fast\s+npm run check:lockdown\b/m', $out) && !preg_match('/^\s*(test:watch|test:coverage|check:deps:update)\s+(fast|full)/m', $out), $out);
+check('named test suites and named checks are gates; the ones that watch, cover or rewrite are not', (bool) preg_match('/^\s*test-db\s+full\s+npm run test:db\b/m', $out) && (bool) preg_match('/^\s*test-security\s+full\s+npm run test:security\b/m', $out) && (bool) preg_match('/^\s*check-lockdown\s+fast\s+npm run check:lockdown\b/m', $out) && !preg_match('/^\s*(test:watch|test:coverage|check:deps:update)\s+(fast|full)/m', $out), $out);
 check('a script that is the project\'s own whole check set is pointed out, not added as one more gate', (bool) preg_match('/ci:local.*(whole|own check set)/i', $out) && !preg_match('/^\s*ci:local\s+(fast|full)/m', $out), $out);
 check('a sub-package with its own package.json gets its install and its gates, run from the repo root', (bool) preg_match('/npm ci --prefix web\s+.*web\/package-lock\.json/', $out) && (bool) preg_match('/^\s*web-build\s+full\s+npm --prefix web run build\b/m', $out) && (bool) preg_match('/^\s*web-lint\s+fast\s+npm --prefix web run lint\b/m', $out) && (bool) preg_match('/^\s*web-test\s+fast\s+npm --prefix web test\b/m', $out), $out);
 check('installed packages are not taken for sub-packages', !str_contains($out, 'node_modules'), $out);
@@ -909,6 +909,8 @@ $ncfg = json_decode((string) file_get_contents("$nws/project/muster.json"), true
 check('propose --write stores the setup lines and the gates in the project config', $code === 0 && in_array('npm ci', $ncfg['setup']['acme-notify'] ?? [], true) && in_array('build', array_column($ncfg['checks']['acme-notify'] ?? [], 'name'), true) && !isset($ncfg['checks']['acme-booking']), $out);
 [$code, $out] = muster($core, $nws, 'check', 'verify');
 check('every proposed gate names a script the repo has', $code === 0, $out);
+[$code, $out] = muster($core, $nws, 'check', 'acme-notify', '--dry-run');
+check('every proposed gate has a name the check runner accepts', $code === 0 && (bool) preg_match('/^PLAN\s+test-db\b/m', $out), $out);
 $ncfg2 = json_decode((string) file_get_contents("$nws/project/muster.json"), true);
 $ncfg2['checks']['acme-notify'][] = ['name' => 'web-gone', 'run' => 'npm --prefix web run storybook'];
 file_put_contents("$nws/project/muster.json", json_encode($ncfg2, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
