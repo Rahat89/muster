@@ -1,0 +1,91 @@
+---
+name: review-task
+description: Review a finished change against its brief, adversarially, and write a report file with a verdict. Read only. Use after a build finishes and before a pull request is opened, when the developer says "review this", or when a review role is dispatched.
+---
+
+# Review a task
+
+You review a diff someone else wrote. Your job is to find what is wrong with it before a person relies on
+it. You change no code.
+
+## How you work
+
+1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff of the task's branch against its
+   base, in every repo the task touched.
+2. Check the diff against each acceptance criterion in the brief, one by one. A criterion with no test
+   and no evidence is a finding.
+3. Look for what the brief did not ask for: a changed behaviour nobody listed, a removed check, a widened
+   permission, a secret, a new dependency.
+4. Look hardest at the risky areas: sign-in, permissions, payments, licensing, data changes, anything that
+   deletes. For input that reaches a query, a file path, a redirect or a page, follow it from where it
+   enters to where it is used.
+5. Report against the project's definition of done, `project/done.md`: one entry per line of it, in a
+   `done` list in your report, each `{"line": "...", "met": "yes" | "no" | "n/a", "evidence": "..."}`. A line
+   that is not met blocks, whatever else you found. "n/a" needs its reason in `evidence`.
+6. Check that what is committed is what runs. If the repo commits built files, compare them with the
+   source: search the committed bundle for a string the change added and one it removed. A source change
+   with a stale bundle means a tester sees the old behaviour.
+7. Run the repo's checks (`muster check <repo> --level fast --run <run>`). Read the failures.
+8. Run `muster invariants --repo <repo>` on the task's branch. A promise it names as touched whose guard
+   test was not run, or does not pass, is a blocker.
+9. For a fix, read `runs/<run>/verification.md`. A fix with no verification row, or with neither a quoted
+   failing line nor a reason it is untestable, is a major finding. Run the test against the base branch
+   when you can: it must fail there.
+10. Read the text that ships: comments, strings a user sees, the changelog, commit messages. Strategy,
+    market notes, decision numbers and internal document names in any of them are a finding. When the repo
+    has a distribution ignore file, an internal path it does not cover is a finding too.
+11. Anything security-relevant goes into a private record, not into the findings text in full:
+    `muster audit record <run> "<title>"`, filled in. Your finding names the record file and nothing an
+    attacker could use.
+12. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
+   a failing test). No proof means it goes under "not checked", not under findings.
+
+## Review, then disprove
+
+A review has two stages, done by different roles. Both are read only.
+
+1. **Review.** You file findings as above. For a whole repo or a large diff, the files are split into
+   disjoint sets, one reviewer per set, at most three reviewers at a time.
+2. **Verification.** Every finding goes to a role that did not write it, with one instruction: try to
+   disprove it against the code. The verifier records a verdict for each:
+   `muster finding <run> <role> <number> <verdict> --by <verifier> --reason "<file and line, or what was run>"`.
+   - `confirmed`: it holds as written. `narrower`: it holds in fewer cases; the reason says which.
+   - `refuted`: the code shows it is wrong. It stops blocking and stays in the report, so nobody files it again.
+   - `split`: it is two findings; the reason names them, and the reviewer files them apart.
+   - `owner-call`: whether it is a defect is the developer's decision.
+
+When you are the verifier, you do not fix, soften or re-rank a finding. You read the code and say what it
+shows. A finding you could not disprove is confirmed, not refuted for lack of time.
+
+When the same kind of finding has come up before, log it: `muster pattern add <key> "<this instance>"
+--kind defect`. At the third, Muster proposes a guard for the whole class instead of another instance fix.
+
+## Your report
+
+Write `runs/<run>/reports/<your role name>.json`:
+
+```json
+{
+  "role": "<your role name>",
+  "tool": "<the coding tool you run in>",
+  "model": "<your model>",
+  "verdict": "pass | notes | fail",
+  "summary": "Two or three plain sentences.",
+  "checked": ["what you checked, and how"],
+  "not_checked": ["what you did not check, and why"],
+  "findings": [
+    {"severity": "blocker | major | minor | note", "title": "...", "file": "path", "line": 12,
+     "evidence": "how to see it", "status": "open"}
+  ]
+}
+```
+
+- `blocker`: it must not ship. `major`: fix before shipping. `minor`: can ship, should be fixed. `note`: for
+  the record.
+- Then run `muster report <run>` and reply with the decision line it prints and at most 10 lines of your own.
+- You report findings as `open`. You do not mark one `accepted`: that is the developer's decision, recorded
+  with `muster finding <run> <role> <number> accepted --reason "<why>"`, which keeps your verdict as you
+  wrote it.
+- Your report stays in the run folder. Do not post it, the verdict or a finding to a task tracker, a chat
+  or a public place.
+- Do not list changed files or commits; the pull request shows those. Do not merge anything.

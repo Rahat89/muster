@@ -7,6 +7,9 @@
  */
 declare(strict_types=1);
 
+// The command shows local dates: the project's time zone, else the machine's TZ, else UTC. The tests do the same.
+date_default_timezone_set(in_array((string) getenv('TZ'), DateTimeZone::listIdentifiers(), true) ? (string) getenv('TZ') : 'UTC');
+
 $root = dirname(__DIR__);
 $tmp = sys_get_temp_dir() . '/muster-tests-' . getmypid();
 $results = ['pass' => 0, 'fail' => 0];
@@ -69,7 +72,7 @@ function fresh_core(string $name): string
 {
     global $root, $tmp;
     $core = "$tmp/$name";
-    foreach (['bin', 'lib', 'skills', 'templates'] as $d) {
+    foreach (['bin', 'lib', 'skills', 'templates', 'security'] as $d) {
         if (is_dir("$root/$d")) {
             copy_dir("$root/$d", "$core/$d");
         }
@@ -239,6 +242,1089 @@ echo "other\n";
 check('version prints the version', $code === 0 && str_contains($out, '9.9.9'), $out);
 [$code, $out] = muster($core, $tmp, 'nonsense');
 check('an unknown command exits 2 and lists the commands', $code === 2 && str_contains($out, 'init') && str_contains($out, 'update'), $out);
+
+echo "role\n";
+[$code, $out] = muster($core, $ws, 'role', 'add', 'qa', '--repo', 'acme-booking', '--alias', 'Scout');
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+check('role add exits 0 and names the role role-first', $code === 0 && isset($cfg['roles']['qa-acme-booking']), $out);
+check('the role is saved with its role, repo and alias', ($cfg['roles']['qa-acme-booking'] ?? null) === ['role' => 'qa', 'repo' => 'acme-booking', 'alias' => 'Scout']);
+$agent = (string) @file_get_contents("$ws/.claude/agents/qa-acme-booking.md");
+check('an agent file is written for Claude Code with the plain name', (bool) preg_match('/^name: qa-acme-booking$/m', $agent), $agent);
+check('the agent file carries the alias, the repo path and the card path', str_contains($agent, 'Scout') && str_contains($agent, 'repos/acme-booking') && str_contains($agent, 'project/cards/acme-booking.md'));
+check('the agent file is tracked in muster.lock', isset(json_decode((string) file_get_contents("$ws/muster.lock"), true)['generated']['.claude/agents/qa-acme-booking.md']));
+[$code, $out] = muster($core, $ws, 'role', 'add', 'review');
+check('a role without a repo is named by the role alone and points at the overview', $code === 0 && str_contains((string) @file_get_contents("$ws/.claude/agents/review.md"), 'project/cards/_project.md'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'add', 'build', '--repo', 'acme-booking', '--model', 'big-model', '--effort', 'high');
+$agent = (string) @file_get_contents("$ws/.claude/agents/build-acme-booking.md");
+check('a model and an effort given for a role are written into its agent file', $code === 0 && (bool) preg_match('/^model: big-model$/m', $agent) && (bool) preg_match('/^effort: high$/m', $agent), $out . $agent);
+check('no model line is written when none was given', !preg_match('/^model:/m', (string) file_get_contents("$ws/.claude/agents/review.md")));
+[$code, $out] = muster($core, $ws, 'role', 'add', 'qa', '--repo', 'nope');
+check('a role for a repo that is not in the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'add', 'wizard');
+check('an unknown role is refused with the known roles', $code === 2 && str_contains($out, 'build') && str_contains($out, 'review') && str_contains($out, 'qa'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'list');
+check('role list shows each role with its alias', $code === 0 && (bool) preg_match('/qa-acme-booking.*Scout/', $out) && str_contains($out, 'review'), $out);
+[$code, $out] = muster($core, $ws, 'role', 'remove', 'review');
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+check('role remove takes the role out of the config and removes its agent file', $code === 0 && !isset($cfg['roles']['review']) && !file_exists("$ws/.claude/agents/review.md"), $out);
+[$code, $out] = muster($core, $ws2, 'role', 'add', 'build', '--repo', 'acme-booking');
+check('a project without Claude Code saves the role and writes no Claude Code files', $code === 0 && !file_exists("$ws2/.claude") && isset(json_decode((string) file_get_contents("$ws2/project/muster.json"), true)['roles']['build-acme-booking']), $out);
+
+echo "check\n";
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+$cfg['checks'] = ['acme-booking' => [
+    ['name' => 'ok', 'run' => "printf '%s%s\\n' fi ne"],
+    ['name' => 'where', 'run' => 'pwd'],
+    ['name' => 'bad', 'run' => 'echo boom; exit 3'],
+    ['name' => 'slow', 'run' => 'echo slowfull', 'slow' => true, 'quick' => 'echo slowquick'],
+    ['name' => 'slowonly', 'run' => 'echo never', 'slow' => true],
+]];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking');
+check('check exits 1 when a check fails', $code === 1, $out);
+check('check prints one line per check with PASS or FAIL', (bool) preg_match('/^PASS\s+ok\b/m', $out) && (bool) preg_match('/^FAIL\s+bad\b/m', $out), $out);
+check('each check\'s output goes to a log file', trim((string) @file_get_contents("$ws/runs/checks/acme-booking/ok.log")) === 'fine' && str_contains((string) @file_get_contents("$ws/runs/checks/acme-booking/bad.log"), 'boom'));
+check('the end of a failing check\'s log is shown', str_contains($out, 'boom'), $out);
+check('a passing check\'s output is not printed', !str_contains($out, 'fine'), $out);
+check('checks run inside the repo', str_ends_with(trim((string) @file_get_contents("$ws/runs/checks/acme-booking/where.log")), 'repos/acme-booking'));
+check('without --quick a slow check runs in full', trim((string) @file_get_contents("$ws/runs/checks/acme-booking/slow.log")) === 'slowfull' && trim((string) @file_get_contents("$ws/runs/checks/acme-booking/slowonly.log")) === 'never');
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking', '--quick');
+check('--quick runs a slow check\'s quick command and skips a slow check that has none', trim((string) @file_get_contents("$ws/runs/checks/acme-booking/slow.log")) === 'slowquick' && (bool) preg_match('/^SKIP\s+slowonly\b/m', $out), $out);
+mkdir("$tmp/elsewhere");
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+check('--dir-repo runs the checks in another folder, such as a worktree', str_ends_with(trim((string) @file_get_contents("$ws/runs/checks/acme-booking/where.log")), '/elsewhere'), $out);
+[$code, $out] = muster($core, $ws, 'check', 'nope');
+check('check for a repo that is not in the project exits 2', $code === 2 && str_contains($out, 'nope'), $out);
+[$code, $out] = muster($core, $ws3, 'check');
+check('check with nothing configured says so and exits 0', $code === 0 && str_contains($out, 'no checks'), $out);
+
+echo "run and report\n";
+[$code, $out] = muster($core, $ws, 'run', 'my-task');
+$runDir = "$ws/runs/" . date('Y-m-d') . '-my-task';
+check('run creates a dated run folder with a brief, run.json and reports/', $code === 0 && is_file("$runDir/brief.md") && is_file("$runDir/run.json") && is_dir("$runDir/reports") && str_contains($out, 'my-task'), $out);
+file_put_contents("$runDir/brief.md", "my brief\n");
+[$code, $out] = muster($core, $ws, 'run', 'my-task');
+check('run again keeps the folder and its brief', $code === 0 && trim((string) file_get_contents("$runDir/brief.md")) === 'my brief', $out);
+[$code, $out] = muster($core, $ws, 'run', 'Bad Slug');
+check('a slug that is not lower-case words and dashes is refused', $code === 2, $out);
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking', '--quick', '--run', 'my-task');
+check('check --run puts the logs in the run folder', is_file("$runDir/logs/acme-booking-ok.log"), $out);
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('with no reports the decision is "No verdict yet"', $code === 0 && str_contains($out, 'No verdict yet') && str_contains((string) @file_get_contents("$runDir/report.html"), 'No verdict yet'), $out);
+$review = ['role' => 'review', 'tool' => 'claude', 'model' => 'm', 'verdict' => 'pass', 'summary' => 'Looks right.', 'checked' => ['the diff'], 'not_checked' => ['the browser'], 'findings' => []];
+put("$runDir/reports/review.json", json_encode($review));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a passing report with no findings gives "Ship"', $code === 0 && (bool) preg_match('/\bShip\b(?! with)/', $out), $out);
+$review['findings'][] = ['severity' => 'minor', 'title' => 'A small thing', 'file' => 'a.php', 'line' => 3, 'evidence' => 'see line'];
+put("$runDir/reports/review.json", json_encode($review));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('an open minor finding gives "Ship with notes"', $code === 0 && str_contains($out, 'Ship with notes'), $out);
+put("$runDir/reports/qa.json", json_encode(['role' => 'qa-acme-booking', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'blocker', 'title' => 'Breaks <script>alert(1)</script>', 'file' => 'b.php', 'line' => 9, 'evidence' => 'steps']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+$html = (string) file_get_contents("$runDir/report.html");
+check('an open blocker gives "Fix first"', $code === 0 && str_contains($out, 'Fix first') && str_contains($html, 'Fix first'), $out);
+check('the page lists the open findings with file and line', str_contains($html, 'b.php:9') && str_contains($html, 'A small thing'));
+check('text from a report is escaped in the page', str_contains($html, '&lt;script&gt;alert(1)') && !str_contains($html, '<script>alert(1)'));
+check('the page shows what was and was not checked', str_contains($html, 'the diff') && str_contains($html, 'the browser'));
+check('the decision is saved in run.json', (json_decode((string) file_get_contents("$runDir/run.json"), true)['decision'] ?? null) === 'Fix first');
+put("$runDir/reports/qa.json", json_encode(['role' => 'qa-acme-booking', 'verdict' => 'pass', 'summary' => 's', 'findings' => [['severity' => 'blocker', 'title' => 'Was broken', 'status' => 'fixed']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a fixed blocker no longer blocks; the open minor still gives "Ship with notes"', $code === 0 && str_contains($out, 'Ship with notes'), $out);
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'maybe', 'findings' => []]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a report with a verdict outside pass, notes, fail is refused, naming the file', $code === 1 && str_contains($out, 'odd.json') && str_contains($out, 'verdict'), $out);
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'pass', 'findings' => [['severity' => 'huge', 'title' => 't']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a finding with an unknown severity is refused', $code === 1 && str_contains($out, 'severity'), $out);
+[$code, $out] = muster($core, $ws, 'report', 'no-such-run');
+check('report for a run that does not exist exits 2', $code === 2, $out);
+
+echo "gaps found on the first real task\n";
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+$cfg['setup'] = ['acme-booking' => ['echo one > .prepared', 'echo two']];
+$cfg['checks']['acme-booking'] = [['name' => 'hang', 'run' => 'sleep 6', 'timeout' => 1], ['name' => 'ok', 'run' => 'echo fine']];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'prepare', 'acme-booking');
+check('prepare runs the repo\'s setup commands inside the repo, in order', $code === 0 && is_file("$ws/repos/acme-booking/.prepared") && str_contains((string) @file_get_contents("$ws/runs/prepare/acme-booking.log"), 'two') && substr_count($out, 'PASS') === 2, $out);
+$cfg['setup']['acme-booking'] = ['echo first', 'echo broke; exit 4', 'echo never'];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'prepare', 'acme-booking');
+check('prepare stops at the first command that fails, shows its output and exits 1', $code === 1 && str_contains($out, 'broke') && !str_contains((string) file_get_contents("$ws/runs/prepare/acme-booking.log"), 'never'), $out);
+[$code, $out] = muster($core, $ws3, 'prepare');
+check('prepare with nothing configured says so and exits 0', $code === 0 && str_contains($out, 'no setup'), $out);
+$started = microtime(true);
+[$code, $out] = muster($core, $ws, 'check', 'acme-booking');
+check('a check that runs past its timeout is stopped and reported as timed out', $code === 1 && (bool) preg_match('/^TIME\s+hang\b.*\n?.*timed out after 1s/m', $out) && microtime(true) - $started < 5, $out);
+check('the checks after a timed-out one still run', (bool) preg_match('/^PASS\s+ok\b/m', $out), $out);
+
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'Stale bundle', 'file' => 'c.js', 'line' => 1, 'evidence' => 'grep']]]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('an open major finding gives "Fix first"', $code === 0 && str_contains($out, 'Fix first'), $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '1', 'accepted');
+check('accepting a finding without a reason is refused', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '1', 'ignored', '--reason', 'r');
+check('an unknown finding status is refused with the allowed ones', $code === 2 && str_contains($out, 'accepted') && str_contains($out, 'fixed'), $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '7', 'accepted', '--reason', 'r');
+check('a finding number that does not exist is refused', $code === 2, $out);
+[$code, $out] = muster($core, $ws, 'finding', 'my-task', 'x', '1', 'accepted', '--reason', 'The owner builds it <b>later</b>', '--by', 'owner');
+$odd = json_decode((string) file_get_contents("$runDir/reports/odd.json"), true);
+check('finding records the status, who decided, why and when, in the report file', $code === 0 && ($odd['findings'][0]['status'] ?? null) === 'accepted' && ($odd['findings'][0]['resolution']['by'] ?? null) === 'owner' && str_contains($odd['findings'][0]['resolution']['reason'] ?? '', 'builds it') && isset($odd['findings'][0]['resolution']['date']), $out);
+check('the reviewer\'s verdict in the file is left as it was', ($odd['verdict'] ?? null) === 'fail');
+check('an accepted finding no longer blocks: the decision becomes "Ship with notes"', str_contains($out, 'Ship with notes'), $out);
+$html = (string) file_get_contents("$runDir/report.html");
+check('the page shows the accepted finding with who accepted it and why, escaped', str_contains($html, 'accepted') && str_contains($html, 'owner') && str_contains($html, 'builds it &lt;b&gt;later'), '');
+put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'fail', 'summary' => 's', 'findings' => []]));
+[$code, $out] = muster($core, $ws, 'report', 'my-task');
+check('a "fail" verdict with no finding behind it still gives "Fix first"', $code === 0 && str_contains($out, 'Fix first'), $out);
+unlink("$runDir/reports/odd.json");
+
+[$code, $out] = muster($core, $ws, 'env', 'up', 'my-task');
+check('env up with no environment configured exits 1 and says the browser check is not tested', $code === 1 && (bool) preg_match('/not tested/i', $out), $out);
+$cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
+$cfg['env'] = ['up' => 'echo "starting for $MUSTER_RUN"; echo http://127.0.0.1:9/', 'down' => 'echo stopped'];
+file_put_contents("$ws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $ws, 'env', 'up', 'my-task');
+check('env up runs the project\'s own command with the run folder and prints its last line', $code === 0 && str_contains($out, 'http://127.0.0.1:9/') && str_contains((string) @file_get_contents("$runDir/env.log"), 'starting for ' . realpath($runDir)), $out);
+check('env up records the address in run.json', (json_decode((string) file_get_contents("$runDir/run.json"), true)['env']['address'] ?? null) === 'http://127.0.0.1:9/');
+[$code, $out] = muster($core, $ws, 'env', 'down', 'my-task');
+check('env down runs the project\'s down command', $code === 0 && str_contains((string) file_get_contents("$runDir/env.log"), 'stopped'), $out);
+
+put("$ws/repos/acme-booking/.gitignore", "package-lock.json\nyarn.lock\n");
+[$code, $out] = muster($core, $ws, 'scan');
+$scan = json_decode((string) file_get_contents("$ws/project/scan/acme-booking.json"), true);
+check('scan says which lock files are committed and which are ignored', in_array('pnpm-lock.yaml', $scan['locks']['committed'] ?? [], true) && in_array('package-lock.json', $scan['locks']['ignored'] ?? [], true) && !in_array('pnpm-lock.yaml', $scan['locks']['ignored'] ?? [], true), json_encode($scan['locks'] ?? null));
+
+echo "project files: decisions, done, handoff, merge gate, time zone, pages, task close\n";
+$gws = "$tmp/ws-gate";
+mkdir($gws);
+[$code, $out] = muster($core, $gws, 'init', '--name', 'gate', '--repo', $repoA);
+check('init writes the decision ledger, the definition of done and the handoff into project/', $code === 0 && is_file("$gws/project/decisions.md") && is_file("$gws/project/done.md") && is_file("$gws/project/handoff.md"), $out);
+$gcfg = fn () => json_decode((string) file_get_contents("$gws/project/muster.json"), true);
+$gset = function (array $more) use ($gws) {
+    $cfg = json_decode((string) file_get_contents("$gws/project/muster.json"), true);
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    if (empty($cfg['roles'])) {
+        $cfg['roles'] = new stdClass();
+    }
+    file_put_contents("$gws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+check('a new project\'s merge gate is a reviewed pull request', ($gcfg()['merge_gate'] ?? null) === 'reviewed-pr');
+unlink("$gws/project/done.md");
+[$code, $out] = muster($core, $gws, 'update');
+check('update says which project file is missing and does not create it', $code === 0 && str_contains($out, 'project/done.md') && !is_file("$gws/project/done.md"), $out);
+[$code, $out] = muster($core, $gws, 'template', 'done');
+check('template writes a missing project file from its template', $code === 0 && is_file("$gws/project/done.md"), $out);
+file_put_contents("$gws/project/done.md", "mine\n");
+[$code, $out] = muster($core, $gws, 'template', 'done');
+check('template never overwrites a project file that exists', $code !== 0 && trim((string) file_get_contents("$gws/project/done.md")) === 'mine', $out);
+
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'Prices are stored in minor units', '--status', 'locked', '--by', 'owner');
+check('decision add writes a numbered ruling with its date, status and who ruled', $code === 0 && (bool) preg_match('/^\| D1 \| \d{4}-\d{2}-\d{2} \| locked \| owner \| Prices are stored in minor units \|/m', (string) file_get_contents("$gws/project/decisions.md")), $out . file_get_contents("$gws/project/decisions.md"));
+muster($core, $gws, 'decision', 'add', 'Which payment provider comes first?', '--status', 'open', '--blocks', 'checkout work');
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'x', '--status', 'maybe');
+check('a decision status outside locked, provisional, open, rejected is refused', $code === 2 && str_contains($out, 'provisional'), $out);
+[$code, $out] = muster($core, $gws, 'decision', 'list', '--status', 'open');
+check('decision list --status open shows the open questions and what they block', $code === 0 && str_contains($out, 'D2') && str_contains($out, 'checkout work') && !str_contains($out, 'D1 '), $out);
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'Prices are stored as decimals after all', '--status', 'locked', '--by', 'owner', '--amends', 'D1');
+$ledger = (string) file_get_contents("$gws/project/decisions.md");
+check('a later ruling amends an earlier one by reference; the earlier line is left as written', $code === 0 && str_contains($ledger, 'amends D1') && str_contains($ledger, 'Prices are stored in minor units'), $ledger);
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'y', '--status', 'locked', '--amends', 'D9');
+check('amending a decision that does not exist is refused', $code === 2 && str_contains($out, 'D9'), $out);
+
+[$code, $out] = muster($core, $gws, 'gate');
+check('gate says what stands between a change and the shared branch: a reviewed pull request by default', $code === 0 && str_contains($out, 'reviewed-pr') && (bool) preg_match('/only the developer merges/i', $out), $out);
+$gset(['merge_gate' => 'self-merge-pr']);
+[$code, $outSelf] = muster($core, $gws, 'gate');
+$gset(['merge_gate' => 'direct']);
+[$code2, $outDirect] = muster($core, $gws, 'gate');
+check('each of the three merge gates gives different instructions', $code === 0 && $code2 === 0 && str_contains($outSelf, 'self-merge-pr') && str_contains($outDirect, 'direct') && (bool) preg_match('/no pull request/i', $outDirect) && $outSelf !== $outDirect && $outSelf !== $out, $outSelf . $outDirect);
+[, $openNote] = muster($core, $gws, 'gate');
+check('gate names the open decisions, because work that touches one must stop', str_contains($openNote, 'D2'), $openNote);
+$gset(['merge_gate' => 'whenever']);
+[$code, $out] = muster($core, $gws, 'gate');
+check('an unknown merge gate is refused with the three that exist', $code === 2 && str_contains($out, 'reviewed-pr') && str_contains($out, 'direct'), $out);
+$gset(['merge_gate' => 'reviewed-pr']);
+
+$gset(['timezone' => 'Pacific/Kiritimati']);
+muster($core, $gws, 'run', 'far-east');
+$gset(['timezone' => 'Pacific/Pago_Pago']);
+muster($core, $gws, 'run', 'far-west');
+$east = (new DateTime('now', new DateTimeZone('Pacific/Kiritimati')))->format('Y-m-d');
+$west = (new DateTime('now', new DateTimeZone('Pacific/Pago_Pago')))->format('Y-m-d');
+check('dates follow the project\'s time zone, not UTC', is_dir("$gws/runs/$east-far-east") && is_dir("$gws/runs/$west-far-west") && $east !== $west, implode(' ', scandir("$gws/runs")));
+$gset(['timezone' => 'Mars/Olympus']);
+[$code, $out] = muster($core, $gws, 'run', 'nowhere');
+check('a time zone that does not exist is refused', $code === 2 && str_contains($out, 'Mars/Olympus'), $out);
+$gset(['timezone' => 'Pacific/Pago_Pago']);
+
+put("$gws/runs/$west-far-west/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [],
+    'done' => [['line' => 'Acceptance criteria pass', 'met' => 'yes', 'evidence' => 'tests/a.php'], ['line' => 'A state change has its undo', 'met' => 'no', 'evidence' => 'none found']]]));
+[$code, $out] = muster($core, $gws, 'report', 'far-west');
+$html = (string) @file_get_contents("$gws/runs/$west-far-west/report.html");
+check('a definition-of-done line that is not met blocks: "Fix first"', $code === 0 && str_contains($out, 'Fix first') && str_contains($html, 'A state change has its undo'), $out);
+put("$gws/runs/$west-far-west/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [], 'done' => [['line' => 'x', 'met' => 'perhaps']]]));
+[$code, $out] = muster($core, $gws, 'report', 'far-west');
+check('a done line must be met yes, no or n/a', $code === 1 && str_contains($out, 'met'), $out);
+
+put("$gws/runs/$west-far-west/brief.md", "# Brief: far west\n\nA paragraph with `code` and **bold**.\n\n## Scope\n\n- one\n- two <script>alert(1)</script>\n\n| A | B |\n|---|---|\n| 1 | 2 |\n");
+[$code, $out] = muster($core, $gws, 'page', "runs/$west-far-west/brief.md");
+$page = (string) @file_get_contents("$gws/runs/$west-far-west/brief.html");
+check('page turns a Markdown file into a page beside it: headings, lists, tables', $code === 0 && str_contains($page, '<h1') && str_contains($page, '<li>one</li>') && str_contains($page, '<td>1</td>') && str_contains($page, '<strong>bold</strong>'), $out . substr($page, -700));
+check('page escapes HTML found in the Markdown', str_contains($page, '&lt;script&gt;') && !str_contains($page, '<script>alert'));
+[$code, $out] = muster($core, $gws, 'page', 'runs/env/secret.json');
+check('page refuses a file that is not Markdown', $code === 2, $out);
+[$code, $out] = muster($core, $gws, 'page', '../outside.md');
+check('page refuses a path outside the workspace', $code === 2, $out);
+
+put("$gws/runs/env/secret.json", '{"db_password":"not-for-serving"}');
+$gset(['serve_port' => 18391]);
+$server = proc_open(['php', "$core/bin/muster", 'serve'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $serverPipes, $gws);
+$up = false;
+for ($i = 0; $i < 50 && !$up; $i++) {
+    usleep(100000);
+    $up = (bool) @fsockopen('127.0.0.1', 18391, $errno, $error, 0.2);
+}
+$fetch = function (string $path): array {
+    $body = @file_get_contents('http://127.0.0.1:18391/' . $path, false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]));
+    return [isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) ? (int) $m[1] : 0, (string) $body];
+};
+[$status, $body] = $fetch("runs/$west-far-west/brief.html");
+check('serve gives a page of the workspace an address on this machine', $up && $status === 200 && str_contains($body, '<h1'), "status $status");
+[$s1] = $fetch('runs/env/secret.json');
+[$s2] = $fetch('project/muster.json');
+[$s3] = $fetch("runs/$west-far-west/brief.md");
+[$s4] = $fetch('AGENTS.md');
+check('serve does not serve sign-in details, config, raw files or anything outside runs/ and project/', $s1 === 404 && $s2 === 404 && $s3 === 404 && $s4 === 404, "$s1 $s2 $s3 $s4");
+[$code, $out] = muster($core, $gws, 'page', "runs/$west-far-west/brief.md");
+check('with the server running, page prints the address to click', $code === 0 && str_contains($out, 'http://127.0.0.1:18391/runs/') && !str_contains($out, 'run `muster serve`'), $out);
+$st = proc_get_status($server);
+run(['pkill', '-P', (string) $st['pid']]);
+proc_terminate($server);
+proc_close($server);
+
+touch("$gws/project/handoff.md", time() - 10 * 86400);
+[$code, $out] = muster($core, $gws, 'scan');
+check('scan warns when the handoff is days older than the newest commit', $code === 0 && (bool) preg_match('/handoff.*older/i', $out), $out);
+touch("$gws/project/handoff.md");
+[$code, $out] = muster($core, $gws, 'scan');
+check('scan is quiet about a fresh handoff', $code === 0 && !preg_match('/handoff.*older/i', $out), $out);
+
+[$code, $out] = muster($core, $gws, 'task', 'list');
+check('task list shows the open runs', $code === 0 && str_contains($out, 'far-east') && str_contains($out, 'far-west'), $out);
+[$code, $out] = muster($core, $gws, 'task', 'close', 'far-east');
+$closed = json_decode((string) file_get_contents("$gws/runs/$east-far-east/run.json"), true);
+check('task close marks the run closed and keeps its folder', $code === 0 && !empty($closed['closed']) && is_file("$gws/runs/$east-far-east/brief.md"), $out);
+[$code, $out] = muster($core, $gws, 'task', 'list');
+check('a closed run is no longer listed as open', $code === 0 && !str_contains($out, 'far-east') && str_contains($out, 'far-west'), $out);
+[$code, $out] = muster($core, $gws, 'task', 'close', 'no-such');
+check('task close for a run that does not exist exits 2', $code === 2, $out);
+
+echo "the check set: levels, a pass record per commit, honest outcomes\n";
+$cws = "$tmp/ws-checks";
+mkdir($cws);
+muster($core, $cws, 'init', '--name', 'chk', '--repo', $repoA);
+$crepo = "$cws/repos/acme-booking";
+$cset = function (array $gates, array $more = []) use ($cws) {
+    $cfg = json_decode((string) file_get_contents("$cws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$cws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$clog = fn (string $name): string => trim((string) @file_get_contents("$cws/runs/checks/acme-booking/$name.log"));
+$cset([
+    ['name' => 'lint', 'run' => 'echo lint-ran', 'level' => 'fast'],
+    ['name' => 'suite', 'run' => 'echo suite-ran', 'level' => 'full'],
+    ['name' => 'style', 'run' => 'echo style-all', 'level' => 'full', 'quick' => 'echo style-on {files}'],
+]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
+check('level fast runs the fast gates and names the others as skipped', $code === 0 && (bool) preg_match('/^PASS\s+lint\b/m', $out) && (bool) preg_match('/^SKIP\s+suite\b/m', $out) && (bool) preg_match('/^SKIP\s+style\b/m', $out), $out);
+check('each gate line carries its command', (bool) preg_match('/^PASS\s+lint\s+[\d.]+s\s+echo lint-ran$/m', $out), $out);
+check('the run ends with one overall line that names the repo, the level and the commit', (bool) preg_match('/^RESULT\s+acme-booking\s+fast:\s+pass\b.*\b[0-9a-f]{7}\b/m', $out), $out);
+put("$crepo/changed.php", "<?php\n");
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'quick');
+check('level quick runs a gate\'s changed-files form on the changed files only', $code === 0 && $clog('style') === 'style-on changed.php' && (bool) preg_match('/^SKIP\s+suite\b/m', $out) && (bool) preg_match('/^PASS\s+lint\b/m', $out), $out . $clog('style'));
+unlink("$crepo/changed.php");
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'quick');
+check('with no changed files, a changed-files gate is skipped and says why', $code === 0 && (bool) preg_match('/^SKIP\s+style\b.*no changed files/m', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'huge');
+check('an unknown level is refused with the three that exist', $code === 2 && str_contains($out, 'quick') && str_contains($out, 'fast') && str_contains($out, 'full'), $out);
+
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('before a full run, status says there is no full pass at HEAD and exits 1', $code === 1 && (bool) preg_match('/no (full )?pass/i', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+[, $sha] = git($crepo, 'rev-parse', '--short', 'HEAD');
+check('a plain run is level full and passes', $code === 0 && (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+pass/m', $out) && $clog('suite') === 'suite-ran' && $clog('style') === 'style-all', $out);
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('after it, status reports a full pass at the HEAD commit', $code === 0 && str_contains($out, trim($sha)) && str_contains($out, 'full'), $out);
+put("$crepo/more.php", "<?php\n");
+git($crepo, 'add', 'more.php');
+git($crepo, 'commit', '-q', '--no-verify', '-m', 'more');
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a new commit has no pass: the record is tied to the commit', $code === 1, $out);
+muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
+[$c1] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'fast');
+[$c2] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a fast pass counts as fast and not as full', $c1 === 0 && $c2 === 1);
+put("$crepo/dirty.php", "<?php\n");
+muster($core, $cws, 'check', 'acme-booking');
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a pass on a tree with uncommitted changes does not count for the commit', $code === 1 && (bool) preg_match('/uncommitted/i', $out), $out);
+unlink("$crepo/dirty.php");
+
+$cset([
+    ['name' => 'hang', 'run' => 'sleep 6', 'timeout' => 1],
+    ['name' => 'deps', 'run' => 'echo with-deps', 'needs' => 'test -f .installed', 'fix' => 'touch .installed'],
+    ['name' => 'new-gate', 'run' => 'echo not-yet; exit 1', 'pending' => true],
+    ['name' => 'ok', 'run' => "printf '%s%s\\n' al pha"],
+]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a gate past its limit ends as TIME, not as a plain failure', (bool) preg_match('/^TIME\s+hang\b/m', $out), $out);
+check('a gate whose precondition is not met ends as SETUP and names the command that fixes it', (bool) preg_match('/^SETUP\s+deps\b/m', $out) && str_contains($out, 'touch .installed') && $clog('deps') !== 'with-deps', $out);
+check('a pending gate is shown and does not fail the run by itself', (bool) preg_match('/^PEND\s+new-gate\b/m', $out), $out);
+check('the overall line counts each outcome and the run fails', $code === 1 && (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+fail\b.*1 passed.*1 timed out.*1 setup.*1 pending/m', $out), $out);
+check('a passing gate\'s output is not printed', $clog('ok') === 'alpha' && !str_contains($out, 'alpha'), $out);
+$cset([['name' => 'new-gate', 'run' => 'echo not-yet; exit 1', 'pending' => true], ['name' => 'ok', 'run' => 'true']]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a run whose only failure is a pending gate passes', $code === 0 && (bool) preg_match('/^RESULT.*:\s+pass/m', $out), $out);
+
+$cset([['name' => 'old-debt', 'run' => "printf 'ERROR a\\nERROR b\\nnote\\n'; exit 1", 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a gate at its baseline passes, and the line says the count', $code === 0 && (bool) preg_match('/^PASS\s+old-debt\b.*2 finding.*baseline 2/m', $out), $out);
+$cset([['name' => 'old-debt', 'run' => "printf 'ERROR a\\nERROR b\\nERROR c\\n'; exit 1", 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('one finding more than the baseline fails', $code === 1 && (bool) preg_match('/^FAIL\s+old-debt\b.*3 finding.*baseline 2/m', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', 'baseline', 'acme-booking', 'old-debt', '--match', '^ERROR');
+$stored = json_decode((string) file_get_contents("$cws/project/muster.json"), true)['checks']['acme-booking'][0]['baseline'] ?? [];
+check('check baseline stores the current count with the date and the commit in the project config', $code === 0 && ($stored['count'] ?? null) === 3 && ($stored['date'] ?? null) === date('Y-m-d') && strlen((string) ($stored['commit'] ?? '')) >= 7, $out . json_encode($stored));
+
+$cset([['name' => 'unit', 'run' => 'true'], ['name' => 'matrix', 'run' => 'true', 'where' => 'hosted'], ['name' => 'types', 'run' => 'true', 'where' => 'both']]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a hosted-only gate is not run locally and is named after the run', $code === 0 && (bool) preg_match('/^HOST\s+matrix\b/m', $out) && (bool) preg_match('/not covered locally.*matrix/is', $out) && (bool) preg_match('/^PASS\s+types\b/m', $out), $out);
+check('a local pass is not called a complete pass when hosted-only gates exist', (bool) preg_match('/^RESULT.*local pass/m', $out), $out);
+
+$cset([['name' => 'js', 'run' => 'npm run nope'], ['name' => 'php', 'run' => 'composer test'], ['name' => 'build', 'run' => 'pnpm build'], ['name' => 'raw', 'run' => 'php -l acme-booking.php']]);
+[$code, $out] = muster($core, $cws, 'check', 'verify');
+check('check verify flags a gate whose script is not in the repo, and leaves the others', $code === 1 && (bool) preg_match('/js\b.*nope/', $out) && !preg_match('/^\S*\s*php\b.*missing/m', $out) && !str_contains($out, 'raw'), $out);
+check('check verify knows a package script when it exists', !preg_match('/build\b.*missing/', $out), $out);
+[$code, $out] = muster($core, $cws, 'scan');
+check('scan runs the same check and warns', $code === 0 && (bool) preg_match('/warning.*js.*nope/i', $out), $out);
+
+$cset([['name' => 'lint', 'run' => 'true', 'level' => 'fast'], ['name' => 'suite', 'run' => 'true', 'level' => 'full']]);
+[$code, $out] = muster($core, $cws, 'run', 'big-task', '--repo', 'acme-booking', '--size', 'standard');
+$bigRun = json_decode((string) file_get_contents("$cws/runs/" . date('Y-m-d') . '-big-task/run.json'), true);
+check('run records the task\'s repos and size', $code === 0 && ($bigRun['repos'] ?? null) === ['acme-booking'] && ($bigRun['size'] ?? null) === 'standard', $out);
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
+check('the merge gate is refused for a task that is not small without a full pass at HEAD', $code === 1 && str_contains($out, 'acme-booking') && (bool) preg_match('/full/', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', '--task', 'big-task');
+check('check --task runs the level the task needs in each of its repos and prints one line per repo', $code === 0 && (bool) preg_match('/^TASK\s+big-task\b.*pass/m', $out) && (bool) preg_match('/acme-booking\s+full\s+pass/', $out), $out);
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
+check('after the full pass, the merge gate is open for that task', $code === 0, $out);
+muster($core, $cws, 'run', 'tiny-task', '--repo', 'acme-booking', '--size', 'small');
+put("$crepo/tiny.php", "<?php\n");
+git($crepo, 'add', 'tiny.php');
+git($crepo, 'commit', '-q', '--no-verify', '-m', 'tiny');
+[$c1] = muster($core, $cws, 'gate', '--task', 'tiny-task');
+muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
+[$c2] = muster($core, $cws, 'gate', '--task', 'tiny-task');
+check('a small task needs a fast pass, not a full one', $c1 === 1 && $c2 === 0);
+muster($core, $cws, 'run', 'risky-task', '--repo', 'acme-booking', '--size', 'small', '--risky');
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'risky-task');
+check('a small task in a risky area still needs the full pass', $code === 1 && str_contains($out, 'full'), $out);
+
+echo "vigilant mode: follow the project's workflow, change nothing tracked in its repos\n";
+$vws = "$tmp/ws-vigilant";
+mkdir($vws);
+[$code, $out] = muster($core, $vws, 'init', '--name', 'vig', '--repo', $repoA, '--mode', 'watchful');
+check('an unknown mode is refused with the two that exist', $code === 2 && str_contains($out, 'setup') && str_contains($out, 'vigilant') && !is_file("$vws/project/muster.json"), $out);
+[$code, $out] = muster($core, $vws, 'init', '--name', 'vig', '--repo', $repoA, '--mode', 'vigilant');
+$vcfg = json_decode((string) @file_get_contents("$vws/project/muster.json"), true);
+$vrepo = "$vws/repos/acme-booking";
+check('init --mode vigilant records the mode in the project config', $code === 0 && ($vcfg['mode'] ?? null) === 'vigilant', $out);
+check('a workspace made without the flag is in setup mode', (json_decode((string) file_get_contents("$cws/project/muster.json"), true)['mode'] ?? 'setup') === 'setup');
+[, $vstatus] = git($vrepo, 'status', '--porcelain');
+check('after a vigilant init the project repo has nothing changed', trim($vstatus) === '', $vstatus);
+check('vigilant init writes the workflow profile to fill in', is_file("$vws/project/workflow.md") && str_contains((string) file_get_contents("$vws/project/workflow.md"), 'Merge gate'));
+check('vigilant init writes no decision, done or handoff file of its own', !is_file("$vws/project/decisions.md") && !is_file("$vws/project/done.md") && !is_file("$vws/project/handoff.md"));
+check('the merge gate of a vigilant workspace is the project\'s own', ($vcfg['merge_gate'] ?? null) === 'project');
+check('the loop skills are not handed to the coding tool in vigilant mode', !is_dir("$vws/.claude/skills/run-task") && !is_dir("$vws/.claude/skills/plan-task") && !is_dir("$vws/.claude/skills/build-task") && !is_dir("$vws/.claude/skills/setup"));
+check('the follow-project skill and the outside benefits are handed', is_file("$vws/.claude/skills/follow-project/SKILL.md") && is_file("$vws/.claude/skills/read-project/SKILL.md") && is_file("$vws/.claude/skills/security-audit/SKILL.md") && is_file("$vws/.claude/skills/review-task/SKILL.md"));
+check('a setup workspace does not get the follow-project skill', !is_dir("$cws/.claude/skills/follow-project") && is_dir("$cws/.claude/skills/run-task"));
+$vagents = (string) file_get_contents("$vws/AGENTS.md");
+check('the instructions block states the vigilant rules and names the workflow profile', str_contains($vagents, 'vigilant') && str_contains($vagents, 'project/workflow.md') && !str_contains($vagents, 'plan-task'), $vagents);
+[$code, $out] = muster($core, $vws, 'update');
+check('update does not ask for the project files a vigilant workspace leaves to the project', $code === 0 && !str_contains($out, 'decisions.md') && !str_contains($out, 'handoff.md'), $out);
+[$code, $out] = muster($core, $vws, 'status');
+check('status names the mode', $code === 0 && (bool) preg_match('/^Mode:\s+vigilant/m', $out), $out);
+[$code, $out] = muster($core, $vws, 'gate');
+check('gate says the project\'s own workflow is the gate and points at the profile', $code === 0 && str_contains($out, 'project/workflow.md') && !str_contains($out, 'reviewed-pr'), $out);
+
+[$code, $out] = muster($core, $vws, 'workflow');
+check('workflow lists the profile\'s sections and exits 1 while any is unfilled', $code === 1 && str_contains($out, 'Commit rules') && (bool) preg_match('/unfilled/i', $out), $out);
+$profile = (string) file_get_contents("$vws/project/workflow.md");
+$filled = preg_replace('/^<[^>\n]*>$/m', 'Not found.', $profile);
+$filled = preg_replace('/(## Commit rules\n\n)Not found\./', "$1- Conventional commits, one change each (`CLAUDE.md:12`).", (string) $filled);
+put("$vws/project/workflow.md", (string) $filled);
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a profile where every section is filled or says not found passes, and counts both', $code === 0 && (bool) preg_match('/1 found/', $out) && (bool) preg_match('/\d+ not found/', $out), $out);
+put("$vws/project/workflow.md", str_replace('(`CLAUDE.md:12`)', '', (string) $filled));
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a filled section with no source is named: every line of the profile needs where it came from', $code === 1 && (bool) preg_match('/Commit rules.*no source/i', $out), $out);
+check('workflow quotes the line that has no source', (bool) preg_match('/Conventional commits, one change each/', $out), $out);
+put("$vws/project/workflow.md", str_replace('- Conventional commits, one change each (`CLAUDE.md:12`).', "- Format is type: subject. `CLAUDE.md:20,83-92`\n- The last ten commits follow it. `git log --oneline -10`\n- No commit template: Not found.", (string) $filled));
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a list of lines, a command that was run, and a stated "Not found" each count as a source', $code === 0, $out);
+put("$vws/project/workflow.md", (string) $filled);
+
+[$code, $out] = muster($core, $vws, 'scan');
+check('scan in a vigilant workspace is quiet about a complete profile', $code === 0 && !str_contains($out, 'workflow profile'), $out);
+put("$vws/project/workflow.md", $profile);
+[$code, $out] = muster($core, $vws, 'scan');
+check('scan warns about each unfilled section of the profile', $code === 0 && (bool) preg_match('/warning\s+workflow profile.*Merge gate.*unfilled/', $out), $out);
+put("$vws/project/workflow.md", (string) $filled);
+[$code, $out] = muster($core, $vws, 'mode');
+check('mode prints the current mode and what it found in the repos, with a recommendation', $code === 0 && (bool) preg_match('/^Mode:\s+vigilant/m', $out) && str_contains($out, 'CLAUDE.md') && (bool) preg_match('/^Recommended:\s+setup/m', $out), $out);
+put("$vrepo/docs/DECISIONS.md", "# Decisions\n");
+put("$vrepo/CONTRIBUTING.md", "# Contributing\n");
+git($vrepo, 'add', '-A');
+git($vrepo, 'commit', '-q', '--no-verify', '-m', 'docs');
+[$code, $out] = muster($core, $vws, 'mode');
+check('a repo with instruction files, a decision record, check commands and a documented gate gets vigilant recommended', (bool) preg_match('/^Recommended:\s+vigilant/m', $out) && str_contains($out, 'docs/DECISIONS.md') && str_contains($out, 'CONTRIBUTING.md'), $out);
+[$code, $out] = muster($core, $vws, 'mode', 'watchful');
+check('mode refuses a mode that does not exist', $code === 2, $out);
+[$code, $out] = muster($core, $cws, 'mode', 'vigilant');
+check('mode vigilant switches a workspace by the developer\'s command and regenerates', $code === 0 && !is_dir("$cws/.claude/skills/run-task") && is_dir("$cws/.claude/skills/follow-project"), $out);
+check('switching to vigilant keeps the project files that were already there', is_file("$cws/project/decisions.md"));
+[$code, $out] = muster($core, $cws, 'mode', 'setup');
+check('mode setup switches back', $code === 0 && is_dir("$cws/.claude/skills/run-task") && !is_dir("$cws/.claude/skills/follow-project"), $out);
+
+$vset = function (array $gates) use ($vws) {
+    $cfg = json_decode((string) file_get_contents("$vws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$vws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$vset([['name' => 'lint', 'run' => 'true']]);
+[$code, $out] = muster($core, $vws, 'check', 'acme-booking');
+check('a command that changes nothing tracked runs as usual in vigilant mode', $code === 0 && !preg_match('/^VIGILANT/m', $out), $out);
+$vset([['name' => 'fixer', 'run' => 'echo "// formatted" >> acme-booking.php']]);
+[$code, $out] = muster($core, $vws, 'check', 'acme-booking');
+check('a Muster command that changes a tracked file in a repo is reported and exits 3', $code === 3 && (bool) preg_match('/^VIGILANT\b.*acme-booking/m', $out) && str_contains($out, 'acme-booking.php'), $out);
+git($vrepo, 'checkout', '-q', '--', 'acme-booking.php');
+put("$vrepo/acme-booking.php", file_get_contents("$vrepo/acme-booking.php") . "// the developer's own edit\n");
+$vset([['name' => 'lint', 'run' => 'true']]);
+[$code, $out] = muster($core, $vws, 'check', 'acme-booking');
+check('a change that was there before the command is the developer\'s and is not reported', $code === 0 && !preg_match('/^VIGILANT/m', $out), $out);
+git($vrepo, 'checkout', '-q', '--', 'acme-booking.php');
+$cfgC = json_decode((string) file_get_contents("$cws/project/muster.json"), true);
+$cfgC['checks'] = ['acme-booking' => [['name' => 'fixer', 'run' => 'echo "// formatted" >> acme-booking.php']]];
+$cfgC['roles'] = new stdClass();
+file_put_contents("$cws/project/muster.json", json_encode($cfgC, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('setup mode does not run that watch', $code !== 3 && !preg_match('/^VIGILANT/m', $out), $out);
+git($crepo, 'checkout', '-q', '--', 'acme-booking.php');
+
+[$code, $out] = muster($core, $vws, 'context', '--repo', 'acme-booking');
+check('context names what a task in a repo needs: the card, the profile, the rules and the gates', $code === 0 && str_contains($out, 'project/cards/acme-booking.md') && str_contains($out, 'project/workflow.md') && str_contains($out, 'project/rules.md') && (bool) preg_match('/lint\s+.*true/', $out), $out);
+check('context says when a card has not been written yet', (bool) preg_match('/acme-booking\.md.*(not written|missing)/i', $out), $out);
+check('context lists the repo\'s own instruction files, to be read first', str_contains($out, 'repos/acme-booking/CLAUDE.md'), $out);
+[$code, $out] = muster($core, $vws, 'context', '--repo', 'nope');
+check('context refuses a repo the project does not have', $code === 2, $out);
+
+if (run(['sh', '-c', 'command -v gitleaks'])[0] === 0) {
+    [$code, $out] = muster($core, $vws, 'secrets', 'guard');
+    check('in vigilant mode the commit guard is offered, not installed', $code === 0 && !is_file("$vrepo/.git/hooks/pre-commit") && str_contains($out, '--yes'), $out);
+    [$code, $out] = muster($core, $vws, 'secrets', 'guard', '--yes');
+    $added = json_decode((string) @file_get_contents("$vws/project/local-additions.json"), true);
+    check('with the developer\'s yes it is installed and recorded as a local addition', $code === 0 && is_file("$vrepo/.git/hooks/pre-commit") && ($added[0]['repo'] ?? null) === 'acme-booking' && str_contains((string) ($added[0]['path'] ?? ''), 'pre-commit'), $out . json_encode($added));
+    [, $vstatus] = git($vrepo, 'status', '--porcelain');
+    check('the guard changes no tracked file', trim($vstatus) === '', $vstatus);
+    [$code, $out] = muster($core, $vws, 'secrets', 'unguard');
+    check('unguard removes what Muster added and clears the record', $code === 0 && !is_file("$vrepo/.git/hooks/pre-commit") && json_decode((string) file_get_contents("$vws/project/local-additions.json"), true) === [], $out);
+} else {
+    echo "  skip  the commit guard tests in vigilant mode (gitleaks is not installed)\n";
+}
+rm_dir($vws);
+check('with the workspace folder gone, the project\'s source repo is untouched', trim(git($repoA, 'status', '--porcelain')[1]) === '');
+
+echo "working habits: verify before fixing, review then disprove, invariants, routers, cards against the repo\n";
+$pws = "$tmp/ws-habits";
+mkdir($pws);
+muster($core, $pws, 'init', '--name', 'habits', '--repo', $repoA);
+$prepo = "$pws/repos/acme-booking";
+$pcfg = function (array $more) use ($pws) {
+    $cfg = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$pcfg(['checks' => ['acme-booking' => [['name' => 'lint', 'run' => 'true']]]]);
+check('init writes the invariants file into project/', is_file("$pws/project/invariants.md"));
+
+// A fix: the report is checked against the code first, and the fix carries a test seen failing.
+[$code, $out] = muster($core, $pws, 'run', 'late-fee', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+$prun = "$pws/runs/" . date('Y-m-d') . '-late-fee';
+check('run records the type of the task', $code === 0 && (json_decode((string) file_get_contents("$prun/run.json"), true)['type'] ?? null) === 'fix', $out);
+[$code, $out] = muster($core, $pws, 'run', 'odd-type', '--type', 'vibes');
+check('an unknown task type is refused', $code === 2 && str_contains($out, 'fix') && str_contains($out, 'feature'), $out);
+muster($core, $pws, 'check', 'acme-booking', '--level', 'fast');
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
+check('the gate is closed for a fix whose report was never checked against the code', $code === 1 && (bool) preg_match('/verif/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'add', 'Late fee is charged twice', 'maybe');
+check('a verification needs one of the four results', $code === 2 && str_contains($out, 'confirmed') && str_contains($out, 'not-reproduced'), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'add', 'Late fee is charged twice', 'confirmed');
+check('a verification needs its evidence', $code === 2 && str_contains($out, '--evidence'), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'add', 'Late fee is charged twice', 'narrower', '--evidence', 'Only when the invoice is reopened: fees.php:41');
+$vfile = (string) @file_get_contents("$prun/verification.md");
+check('verify add writes a row to verification.md in the run folder', $code === 0 && str_contains($vfile, 'Late fee is charged twice') && str_contains($vfile, 'narrower') && str_contains($vfile, 'fees.php:41'), $out . $vfile);
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
+check('a confirmed report still needs the test that was seen failing', $code === 1 && (bool) preg_match('/failing/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'failing', 'FAIL tests/FeeTest.php:22 expected 1 charge, got 2');
+check('verify failing records the failing line', $code === 0 && str_contains((string) file_get_contents("$prun/verification.md"), 'expected 1 charge, got 2'), $out);
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
+check('with the verification and the failing line the gate is open', $code === 0, $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee');
+check('verify with no action lists what was recorded', $code === 0 && str_contains($out, 'narrower') && str_contains($out, 'expected 1 charge'), $out);
+muster($core, $pws, 'run', 'ghost-bug', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+muster($core, $pws, 'verify', 'ghost-bug', 'add', 'Calendar is blank', 'not-reproduced', '--evidence', 'Loaded with 3 bookings on main at HEAD: renders');
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'ghost-bug');
+check('a report that did not reproduce needs no failing test: there is nothing to fix', $code === 0 && (bool) preg_match('/not.reproduced|nothing to fix/i', $out), $out);
+muster($core, $pws, 'run', 'css-typo', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+muster($core, $pws, 'verify', 'css-typo', 'add', 'Button is 2px off', 'confirmed', '--evidence', 'style.css:10');
+[$code, $out] = muster($core, $pws, 'verify', 'css-typo', 'untestable');
+check('untestable needs its reason', $code === 2, $out);
+muster($core, $pws, 'verify', 'css-typo', 'untestable', 'Spacing only: shown by a screenshot');
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'css-typo');
+check('a fix marked untestable with a reason passes the gate, and the gate says so', $code === 0 && (bool) preg_match('/untestable/i', $out), $out);
+
+// Review, then disprove.
+$rv = ['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'findings' => [
+    ['severity' => 'major', 'title' => 'Fee rounds down', 'file' => 'fees.php', 'line' => 3, 'evidence' => 'run it'],
+    ['severity' => 'major', 'title' => 'Nonce missing', 'file' => 'ajax.php', 'line' => 9, 'evidence' => 'curl'],
+]];
+put("$prun/reports/review.json", json_encode($rv));
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--reason', 'Rounding is done later in fees.php:80');
+check('a verdict on a finding needs who gave it', $code === 2 && str_contains($out, '--by'), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--reason', 'Rounding is done later in fees.php:80', '--by', 'review');
+check('a finding is not verified by the role that wrote it', $code === 2 && (bool) preg_match('/did not write|another/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--by', 'verify');
+check('a verdict needs its reason', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--reason', 'Rounding is done later in fees.php:80', '--by', 'verify');
+$rvNow = json_decode((string) file_get_contents("$prun/reports/review.json"), true);
+check('a refuted finding keeps its place in the report with the verdict, who and why', $code === 0 && count($rvNow['findings']) === 2 && ($rvNow['findings'][0]['verified']['verdict'] ?? null) === 'refuted' && ($rvNow['findings'][0]['verified']['by'] ?? null) === 'verify', $out);
+check('one open major finding still gives "Fix first"', str_contains($out, 'Fix first'), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '2', 'refuted', '--reason', 'check_ajax_referer is called in ajax.php:4', '--by', 'verify');
+check('when every serious finding is refuted the decision is no longer "Fix first"', $code === 0 && !str_contains($out, 'Fix first') && str_contains($out, 'Ship with notes'), $out);
+check('the report page shows the refuted findings, so nobody reports them again', str_contains((string) file_get_contents("$prun/report.html"), 'refuted') && str_contains((string) file_get_contents("$prun/report.html"), 'Fee rounds down'));
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '2', 'confirmed', '--reason', 'Reproduced with curl', '--by', 'verify');
+check('a confirmed finding blocks again', $code === 0 && str_contains($out, 'Fix first'), $out);
+
+// Private security records.
+[$code, $out] = muster($core, $pws, 'audit', 'record', 'late-fee', 'Order export readable by any subscriber');
+$rec = "$prun/security/finding-01.md";
+check('audit record creates a private finding file in the run folder with the seven parts', $code === 0 && is_file($rec) && count(array_filter(['## Where', '## How to reproduce', '## What an attacker needs first', '## What they gain', '## Severity', '## The fix', '## The test that guards it'], fn ($h) => str_contains((string) file_get_contents($rec), $h))) === 7, $out);
+[$code, $out] = muster($core, $pws, 'audit', 'records', 'late-fee');
+check('audit records names a record with a part still unfilled and exits 1', $code === 1 && str_contains($out, 'finding-01') && (bool) preg_match('/unfilled/i', $out), $out);
+put($rec, preg_replace('/^<[^>\n]*>$/m', 'Written.', (string) file_get_contents($rec)));
+[$code, $out] = muster($core, $pws, 'audit', 'records', 'late-fee');
+check('a complete record passes', $code === 0, $out);
+
+// Invariants.
+put("$pws/project/invariants.md", "# Invariants\n\n| Promise | Test | Paths |\n|---|---|---|\n| A paid booking is never deleted | `composer test -- --filter PaidBookingTest` | `src/Booking/**`, `*.php` |\n| Prices never go below zero | `npm test -- price` | `assets/price/**` |\n");
+put("$prepo/extra.php", "<?php\n");
+[$code, $out] = muster($core, $pws, 'invariants', '--repo', 'acme-booking');
+check('invariants names the guard test for each promise whose paths the change touches', $code === 0 && str_contains($out, 'PaidBookingTest') && str_contains($out, 'extra.php') && !str_contains($out, 'npm test -- price'), $out);
+unlink("$prepo/extra.php");
+[$code, $out] = muster($core, $pws, 'invariants', '--repo', 'acme-booking');
+check('with nothing changed, no invariant is touched', $code === 0 && !str_contains($out, 'PaidBookingTest'), $out);
+[$code, $out] = muster($core, $pws, 'invariants');
+check('invariants with no repo lists every promise with its test', $code === 0 && str_contains($out, 'A paid booking is never deleted') && str_contains($out, 'npm test -- price'), $out);
+
+// Cards and routers against the repo.
+put("$pws/project/cards/acme-booking.md", "# acme-booking\n\nMain file `acme-booking.php`. CI in `.github/workflows/ci.yml`, see `.github/workflows/ci.yml:1` and `.github/workflows/ci.yml:1-4,9`. Old helper in `.github/workflows/release.yml`.\nBranch `origin/dev`. Run `composer lint` and `npm run storybook`.\n");
+put("$pws/project/routers/build.md", "# Build, test, release\n\n- Card: [acme-booking](../cards/acme-booking.md)\n- Gone: [old plan](../plans/2020.md)\n- Rules: `project/rules.md`, and `project/nope.md`\n");
+[$code, $out] = muster($core, $pws, 'scan');
+check('scan reports a path a card names that the repo no longer has', $code === 0 && (bool) preg_match('/warning\s+card acme-booking.*release\.yml/', $out) && !preg_match('/warning\s+card.*ci\.yml/', $out) && !preg_match('/warning\s+card.*origin\/dev/', $out), $out);
+check('scan reports a script a card names that the repo no longer has', (bool) preg_match('/warning\s+card acme-booking.*storybook/', $out) && !preg_match('/warning\s+card.*composer lint/', $out), $out);
+check('scan reports a router link that does not resolve, and leaves the ones that do', (bool) preg_match('/warning\s+router build\.md.*plans\/2020\.md/', $out) && (bool) preg_match('/warning\s+router build\.md.*project\/nope\.md/', $out) && !preg_match('/warning\s+router.*cards\/acme-booking\.md/', $out) && !preg_match('/warning\s+router.*rules\.md/', $out), $out);
+put("$pws/project/routers/long.md", "# Long\n" . str_repeat("- line\n", 40));
+[$code, $out] = muster($core, $pws, 'scan');
+check('scan says when a router has grown past a map', (bool) preg_match('/warning\s+router long\.md.*\b41 lines/', $out), $out);
+
+// Two audiences: what is internal must not ship.
+put("$prepo/.distignore", "/tests\n/docs/internal\n");
+$pcfg(['internal' => ['acme-booking' => ['docs/internal', 'notes']]]);
+[$code, $out] = muster($core, $pws, 'scan');
+check('scan warns when an internal path is not covered by the distribution ignore file', (bool) preg_match('/warning\s+acme-booking.*\bnotes\b.*\.distignore/', $out) && !preg_match('/warning\s+acme-booking.*docs\/internal.*\.distignore/', $out), $out);
+unlink("$prepo/.distignore");
+
+// Class-level fixes.
+foreach (['a.php', 'b.php', 'c.php'] as $f) {
+    [$code, $out] = muster($core, $pws, 'pattern', 'add', 'missing-nonce', "No nonce check in $f", '--kind', 'defect');
+}
+check('the third defect of one kind proposes a guard, not another instance fix', $code === 0 && (bool) preg_match('/guard/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('pattern suggest lists the known instances and proposes a guard task for the class', $code === 0 && str_contains($out, 'a.php') && str_contains($out, 'c.php') && (bool) preg_match('/guard/i', $out) && !str_contains($out, 'pattern skill missing-nonce'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'x-y', 'thing', '--kind', 'feeling');
+check('an unknown kind of pattern is refused', $code === 2, $out);
+rm_dir($pws);
+
+echo "propose: setup lines and gates from a repo's own files, Node services included\n";
+$nodeRemote = "$tmp/remotes/acme-notify";
+put("$nodeRemote/package.json", json_encode(['name' => 'acme-notify', 'engines' => ['node' => '>=20.11'], 'scripts' => ['start' => 'node server.js', 'dev' => 'nodemon server.js', 'lint' => 'eslint .', 'typecheck' => 'tsc --noEmit', 'test' => 'vitest run', 'test:e2e' => 'playwright test', 'build' => 'tsc'], 'dependencies' => ['express' => '^5'], 'devDependencies' => ['typescript' => '^5']]));
+put("$nodeRemote/package-lock.json", "{}\n");
+put("$nodeRemote/server.js", "require('http').createServer((q, s) => s.end('ok')).listen(3000);\n");
+git($nodeRemote, 'init', '-q', '-b', 'main');
+git($nodeRemote, 'add', '-A');
+git($nodeRemote, 'commit', '-q', '-m', 'init');
+$nws = "$tmp/ws-propose";
+mkdir($nws);
+muster($core, $nws, 'init', '--name', 'prop', '--repo', $repoA, '--repo', $nodeRemote);
+$before = (string) file_get_contents("$nws/project/muster.json");
+[$code, $out] = muster($core, $nws, 'propose', 'acme-booking');
+check('propose reads the install command from the lock file that is there', $code === 0 && (bool) preg_match('/pnpm install --frozen-lockfile\s+.*pnpm-lock\.yaml/', $out) && (bool) preg_match('/composer install\b/', $out), $out);
+check('propose turns the repo\'s own scripts into gates, with the package manager the repo uses', (bool) preg_match('/^\s*lint\s+fast\s+composer lint\b/m', $out) && (bool) preg_match('/^\s*php-test\s+fast\s+composer test\b/m', $out) && (bool) preg_match('/^\s*js-test\s+fast\s+pnpm test\b/m', $out), $out);
+check('a build is proposed at level full', (bool) preg_match('/^\s*build\s+full\s+pnpm build\b/m', $out), $out);
+check('propose writes nothing by itself', (string) file_get_contents("$nws/project/muster.json") === $before && (bool) preg_match('/--write/', $out), $out);
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify');
+check('a Node service is named as one, with its start command and where its Node version comes from', $code === 0 && (bool) preg_match('/node service/i', $out) && str_contains($out, 'node server.js') && (bool) preg_match('/>=20\.11.*engines/', $out), $out);
+check('a package-lock.json gives npm ci, and npm scripts run through npm run', (bool) preg_match('/npm ci\b/', $out) && (bool) preg_match('/^\s*lint\s+fast\s+npm run lint\b/m', $out) && (bool) preg_match('/^\s*typecheck\s+fast\s+npm run typecheck\b/m', $out) && (bool) preg_match('/^\s*test\s+fast\s+npm test\b/m', $out), $out);
+check('a browser suite is named and left out: it is not a gate', (bool) preg_match('/not proposed.*test:e2e/is', $out) && !preg_match('/^\s*test:e2e\s+(fast|full)/m', $out), $out);
+check('scripts that only serve or watch are not gates', !preg_match('/^\s*(dev|start)\s+(fast|full)/m', $out), $out);
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify', '--write');
+$ncfg = json_decode((string) file_get_contents("$nws/project/muster.json"), true);
+check('propose --write stores the setup lines and the gates in the project config', $code === 0 && in_array('npm ci', $ncfg['setup']['acme-notify'] ?? [], true) && in_array('build', array_column($ncfg['checks']['acme-notify'] ?? [], 'name'), true) && !isset($ncfg['checks']['acme-booking']), $out);
+[$code, $out] = muster($core, $nws, 'check', 'verify');
+check('every proposed gate names a script the repo has', $code === 0, $out);
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify', '--write');
+check('propose --write does not replace gates that are already configured', $code === 1 && (bool) preg_match('/already/i', $out) && json_decode((string) file_get_contents("$nws/project/muster.json"), true) == $ncfg, $out);
+[$code, $out] = muster($core, $nws, 'propose', 'nope');
+check('propose refuses a repo the project does not have', $code === 2, $out);
+rm_dir($nws);
+
+echo "pattern log and skill use\n";
+$pws = "$tmp/ws-pat";
+mkdir($pws);
+muster($core, $pws, 'init', '--name', 'pat', '--repo', $repoA, '--no-clone');
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'Raised the version in the header, package.json and readme', '--repo', 'acme-booking');
+$lines = array_values(array_filter(explode("\n", (string) @file_get_contents("$pws/project/patterns.jsonl"))));
+$first = json_decode($lines[0] ?? '', true);
+check('pattern add writes one line to project/patterns.jsonl with the key, what was done, the repo and the date', $code === 0 && count($lines) === 1 && ($first['key'] ?? null) === 'bump-plugin-version' && str_contains($first['what'] ?? '', 'Raised the version') && ($first['repo'] ?? null) === 'acme-booking' && ($first['date'] ?? null) === date('Y-m-d'), $out);
+check('pattern add says how many times the pattern has been logged, against the threshold', str_contains($out, '1 of 3'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'Bad Key', 'x');
+check('a pattern key that is not lower-case words and dashes is refused', $code === 2, $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version');
+check('a pattern without a description of what was done is refused', $code === 2, $out);
+muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'Same three files again, for 1.2.4');
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('nothing is suggested below the threshold', $code === 0 && !str_contains($out, 'bump-plugin-version'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'And again for 1.2.5, plus the changelog line');
+check('at the threshold, pattern add says a skill can be suggested', $code === 0 && str_contains($out, '3 of 3') && (bool) preg_match('/suggest/i', $out), $out);
+muster($core, $pws, 'pattern', 'add', 'rename-hook', 'Renamed a hook in two repos');
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('pattern suggest lists a pattern at the threshold with what was done each time', $code === 0 && str_contains($out, 'bump-plugin-version') && str_contains($out, 'for 1.2.4') && str_contains($out, 'for 1.2.5') && !str_contains($out, 'rename-hook'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'list');
+check('pattern list shows every pattern with its count', $code === 0 && (bool) preg_match('/bump-plugin-version\s+3\b/', $out) && (bool) preg_match('/rename-hook\s+1\b/', $out), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'skill', 'rename-hook');
+check('a skill draft is refused for a pattern below the threshold', $code === 2 && str_contains($out, 'rename-hook'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'skill', 'bump-plugin-version');
+$draft = (string) @file_get_contents("$pws/project/skills/bump-plugin-version/SKILL.md");
+check('pattern skill writes a draft skill in project/skills from the logged entries', $code === 0 && (bool) preg_match('/^name: bump-plugin-version$/m', $draft) && str_contains($draft, 'for 1.2.4') && str_contains($draft, 'DRAFT'), $out . $draft);
+check('the draft is not handed to the coding tools until the developer runs update', !file_exists("$pws/.claude/skills/bump-plugin-version"));
+file_put_contents("$pws/project/skills/bump-plugin-version/SKILL.md", "---\nname: bump-plugin-version\ndescription: mine\n---\nedited\n");
+[$code, $out] = muster($core, $pws, 'pattern', 'skill', 'bump-plugin-version');
+check('pattern skill does not overwrite a skill that exists', $code !== 0 && str_contains((string) file_get_contents("$pws/project/skills/bump-plugin-version/SKILL.md"), 'edited'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('a pattern that has its skill is no longer suggested', $code === 0 && !str_contains($out, 'bump-plugin-version'), $out);
+foreach (['one', 'two', 'three'] as $n) {
+    muster($core, $pws, 'pattern', 'add', 'chase-flaky-test', "Reran the suite, $n");
+}
+[$code, $out] = muster($core, $pws, 'pattern', 'dismiss', 'chase-flaky-test');
+check('dismissing a pattern needs a reason', $code === 2 && str_contains($out, '--reason'), $out);
+muster($core, $pws, 'pattern', 'dismiss', 'chase-flaky-test', '--reason', 'Not a procedure; the test needs fixing');
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+[, $list] = muster($core, $pws, 'pattern', 'list');
+check('a dismissed pattern is not suggested again, and the list says why', !str_contains($out, 'chase-flaky-test') && (bool) preg_match('/chase-flaky-test.*dismissed.*needs fixing/', $list), $out . $list);
+$cfg = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+$cfg['pattern_threshold'] = 1;
+$cfg['roles'] = new stdClass();
+file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('the threshold comes from the project config when it is set', $code === 0 && str_contains($out, 'rename-hook'), $out);
+
+[$code, $out] = muster($core, $pws, 'skill', 'used', 'read-project');
+muster($core, $pws, 'skill', 'used', 'read-project');
+check('skill used records a use of a skill', $code === 0 && count(array_filter(explode("\n", (string) @file_get_contents("$pws/project/skill-use.jsonl")))) === 2, $out);
+[$code, $out] = muster($core, $pws, 'skill', 'used', 'no-such-skill');
+check('a use of a skill that does not exist is refused', $code === 2, $out);
+[$code, $out] = muster($core, $pws, 'skill', 'list');
+check('skill list shows each skill with where it comes from and how often it was used', $code === 0 && (bool) preg_match('/read-project\s+core\s+2\b/', $out) && (bool) preg_match('/bump-plugin-version\s+project\s+0\b/', $out) && (bool) preg_match('/setup\s+core\s+0\b.*never/', $out), $out);
+$cfg['skills_off'] = ['blog-post'];
+file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+check('before it is switched off, the core skill is in the workspace', is_dir("$pws/.claude/skills/blog-post"));
+[$code, $out] = muster($core, $pws, 'update');
+check('a core skill listed under skills_off is removed from the workspace by update', $code === 0 && !file_exists("$pws/.claude/skills/blog-post") && is_dir("$pws/.claude/skills/read-project") && is_dir("$pws/.claude/skills/bump-plugin-version"), $out);
+[$code, $out] = muster($core, $pws, 'skill', 'list');
+check('skill list marks a switched-off skill', (bool) preg_match('/blog-post\s+core\s+\d+\b.*off/', $out), $out);
+
+echo "env: the built-in test environment, without Docker\n";
+$ews = "$tmp/ws-env";
+mkdir($ews);
+muster($core, $ews, 'init', '--name', 'envproj', '--repo', $repoA);
+$setEnv = function (array $env, array $more = []) use ($ews) {
+    $cfg = json_decode((string) file_get_contents("$ews/project/muster.json"), true);
+    $cfg['env'] = $env;
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    if (empty($cfg['roles'])) {
+        $cfg['roles'] = new stdClass();
+    }
+    file_put_contents("$ews/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$envBase = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.1', '8.3'], 'database' => 'mariadb:11.4', 'multisite' => false,
+    'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'after_install' => ['plugin activate acme-booking'], 'ports' => '18300-18309', 'max_sites' => 3];
+$setEnv($envBase);
+muster($core, $ews, 'run', 'env-task');
+$envRun = "$ews/runs/" . date('Y-m-d') . '-env-task';
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.1/compose.yml");
+check('env up --dry-run writes a Compose file for the first PHP version and starts nothing', $code === 0 && $compose !== '' && str_contains($out, 'dry run'), $out);
+check('the site uses the official image at the versions written in the config', str_contains($compose, 'image: wordpress:6.8.3-php8.1-apache'), $compose);
+check('the site is bound to this machine only, on the first port of the range', str_contains($compose, '"127.0.0.1:18300:80"'), $compose);
+check('the repo is mounted as a plugin', (bool) preg_match('#repos/acme-booking:/var/www/html/wp-content/plugins/acme-booking#', $compose), $compose);
+check('containers and volumes carry Muster\'s labels', str_contains($compose, 'muster.workspace') && str_contains($compose, 'muster.run'), $compose);
+$secret = json_decode((string) @file_get_contents("$ews/runs/env/secret.json"), true);
+check('a database password is generated for the workspace and kept under runs/', strlen((string) ($secret['db_password'] ?? '')) >= 24 && str_contains($compose, $secret['db_password']));
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--all-php', '--dry-run');
+$compose83 = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('--all-php plans one site per PHP version, each on its own port', $code === 0 && str_contains($compose83, 'wordpress:6.8.3-php8.3-apache') && str_contains($compose83, '"127.0.0.1:18301:80"'), $out . $compose83);
+$busy = stream_socket_server('tcp://127.0.0.1:18300');
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a port that is in use is skipped', $code === 0 && str_contains((string) file_get_contents("$envRun/env/php8.1/compose.yml"), '"127.0.0.1:18301:80"'), $out);
+fclose($busy);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--php', '8.4', '--dry-run');
+check('a PHP version that is not in the config is refused with the ones that are', $code === 2 && str_contains($out, '8.1') && str_contains($out, '8.3'), $out);
+$setEnv(['wordpress' => 'latest'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('"latest" is refused: the version must be written out', $code === 2 && (bool) preg_match('/written out|exact version/i', $out), $out);
+$setEnv(['php' => ['8.0', '8.1']] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a PHP version below 8.1 is refused', $code === 2 && str_contains($out, '8.1'), $out);
+$setEnv(['mount' => [['repo' => 'nope', 'as' => 'plugin']]] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a mount that names a repo outside the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
+$setEnv(['stack' => 'rails'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('an unknown stack is refused with the known ones', $code === 2 && str_contains($out, 'wordpress'), $out);
+$setEnv(['multisite' => 'subdomain'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a subdomain multisite is reached on a .localhost name', $code === 0 && (bool) preg_match('#http://[a-z0-9-]+\.localhost:\d+#', $out), $out);
+$setEnv(['mail' => true] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('with mail on, the plan names the pinned mail catcher image', $code === 0 && (bool) preg_match('#axllent/mailpit:v\d+\.\d+\.\d+#', $out), $out);
+put("$ews/project/env/Dockerfile", "ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nRUN echo ok > /muster-built\n");
+$setEnv(['dockerfile' => 'project/env/Dockerfile'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) file_get_contents("$envRun/env/php8.1/compose.yml");
+check('a project\'s own Dockerfile is built on top of the official image named in the config', $code === 0 && str_contains($compose, 'build:') && str_contains($compose, 'BASE_IMAGE: "wordpress:6.8.3-php8.1-apache"') && str_contains($compose, 'project/env/Dockerfile'), $out . $compose);
+put("$ews/project/env/Other", "FROM ubuntu:24.04\n");
+$setEnv(['dockerfile' => 'project/env/Other'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Dockerfile that does not start from the official image is refused', $code === 2 && str_contains($out, 'BASE_IMAGE'), $out);
+$setEnv(['dockerfile' => 'project/env/Missing'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Dockerfile that does not exist is refused', $code === 2 && str_contains($out, 'project/env/Missing'), $out);
+$laravelEnv = ['stack' => 'laravel', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'app' => 'acme-booking', 'after_install' => ['php artisan migrate --force'], 'ports' => '18300-18309'];
+$setEnv($laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('a Laravel plan mounts the app, serves it on a local port and gives it the database settings', $code === 0 && str_contains($compose, 'PHP_VERSION: "8.3"') && str_contains($compose, '"127.0.0.1:18300:8000"') && (bool) preg_match('#repos/acme-booking:/app#', $compose) && str_contains($compose, 'DB_HOST') && str_contains($compose, 'artisan serve'), $out . $compose);
+$setEnv(['environment' => ['DB_WRITE_HOST' => '{db_host}', 'DB_READ_HOST' => '{db_host}', 'QUEUE_CONNECTION' => 'sync', 'APP_URL_COPY' => '{address}/x']] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('a project\'s own settings are passed to the app, with the database host and the address filled in', $code === 0 && (bool) preg_match('/DB_WRITE_HOST: "muster-[0-9a-f]+-db"/', $compose) && str_contains($compose, 'QUEUE_CONNECTION: "sync"') && (bool) preg_match('#APP_URL_COPY: "http://127\.0\.0\.1:\d+/x"#', $compose), $out . $compose);
+$setEnv(['environment' => ['bad name' => 'x']] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a setting whose name is not a variable name is refused', $code === 2 && str_contains($out, 'bad name'), $out);
+$setEnv(['environment' => ['X' => '{db_pass}']] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('an unknown placeholder in a setting is refused with the ones that exist', $code === 2 && str_contains($out, '{db_host}') && str_contains($out, '{db_password}'), $out);
+$setEnv(['app' => 'nope'] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Laravel app that names a repo outside the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
+$setEnv($envBase, ['checks' => ['acme-booking' => [['name' => 'syntax', 'run' => 'php -l acme-booking.php', 'php' => true], ['name' => 'js', 'run' => 'echo js']]]]);
+[$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.3', '--dry-run');
+check('check --php plans a PHP-only check inside the official PHP image', $code === 0 && str_contains($out, 'php:8.3-cli') && str_contains($out, 'php -l acme-booking.php'), $out);
+check('check --php skips a check that is not marked as PHP-only', (bool) preg_match('/^SKIP\s+js\b/m', $out), $out);
+[$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.0', '--dry-run');
+check('check --php below 8.1 is refused', $code === 2, $out);
+[$code, $out] = muster($core, $ews, 'env', 'doctor');
+check('env doctor reports on Docker, the port range and .localhost names', (bool) preg_match('/Docker/i', $out) && str_contains($out, '18300') && str_contains($out, '.localhost'), $out);
+
+echo "env: with Docker\n";
+// MUSTER_TESTS_NO_DOCKER=1 skips the tests that start containers, for a quick run while working.
+[$dockerOk] = getenv('MUSTER_TESTS_NO_DOCKER') ? [1] : run(['docker', 'info']);
+if ($dockerOk !== 0) {
+    echo "  SKIP  these tests need Docker running\n";
+} else {
+    $get = function (string $url): int {
+        $ctx = stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0]]);
+        @file_get_contents($url, false, $ctx);
+        return isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) ? (int) $m[1] : 0;
+    };
+    $wsid = json_decode((string) file_get_contents("$ews/runs/env/secret.json"), true)['workspace_id'];
+    $labelled = function (string $what, string $extra = '') use ($wsid): string {
+        $args = $what === 'container' ? ['docker', 'ps', '-a', '-q'] : ['docker', $what, 'ls', '-q'];
+        [, $out] = run(array_merge($args, ['--filter', "label=muster.workspace=$wsid"], $extra !== '' ? ['--filter', "label=$extra"] : []));
+        return trim($out);
+    };
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $addr = $m[0] ?? '';
+    check('env up starts a site and prints its address', $code === 0 && $addr !== '', $out);
+    check('the site answers', $get("$addr/wp-login.php") === 200, "GET $addr/wp-login.php");
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'plugin', 'list', '--status=active', '--field=name');
+    check('env wp runs WP-CLI in the site, and the mounted plugin is active', $code === 0 && str_contains($out, 'acme-booking'), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'get', 'siteurl');
+    check('the site knows its own address', $code === 0 && trim($out) === $addr, $out);
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'eval', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('the site runs the first PHP version of the config', $code === 0 && trim($out) === '8.1', $out);
+    [$code, $out] = muster($core, $ews, 'env', 'login', 'env-task', '--role', 'editor');
+    $access = json_decode((string) @file_get_contents("$envRun/env/access.json"), true);
+    $pass = (string) ($access['users']['editor']['password'] ?? '');
+    check('env login creates a user for the role and writes its details to the run folder', $code === 0 && strlen($pass) >= 16 && ($access['address'] ?? null) === $addr, $out);
+    check('env login does not print the password', $pass !== '' && !str_contains($out, $pass), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'user', 'get', $access['users']['editor']['user'] ?? 'x', '--field=roles');
+    check('the user has the role asked for', $code === 0 && trim($out) === 'editor', $out);
+    [$code, $out] = muster($core, $ews, 'env', 'list');
+    check('env list shows the site with its run and address', $code === 0 && str_contains($out, 'env-task') && str_contains($out, $addr), $out);
+    muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'update', 'muster_probe', '1');
+    [$code, $out] = muster($core, $ews, 'env', 'reset', 'env-task');
+    [$probe] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'get', 'muster_probe');
+    [, $active] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'plugin', 'list', '--status=active', '--field=name');
+    check('env reset returns the site to its state right after up', $code === 0 && $probe !== 0 && str_contains($active, 'acme-booking') && $get("$addr/wp-login.php") === 200, $out);
+    [$code, $out] = muster($core, $ews, 'env', 'logs', 'env-task');
+    check('env logs prints the site\'s log', $code === 0 && trim($out) !== '', $out);
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--php', '8.3');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $addr83 = $m[0] ?? '';
+    [, $ver] = muster($core, $ews, 'env', 'wp', 'env-task', '--php', '8.3', '--', 'eval', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('a second PHP version runs beside the first, on its own port', $code === 0 && $addr83 !== '' && $addr83 !== $addr && trim($ver) === '8.3' && $get("$addr/wp-login.php") === 200, $out . $ver);
+    [$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.3');
+    check('check --php runs a PHP-only check inside that PHP version\'s image', $code === 0 && (bool) preg_match('/^PASS\s+syntax\b/m', $out) && str_contains((string) @file_get_contents("$ews/runs/checks/acme-booking/syntax-php8.3.log"), 'No syntax errors'), $out);
+
+    $setEnv(['multisite' => 'subdirectory'] + $envBase, ['checks' => []]);
+    muster($core, $ews, 'run', 'ms-task');
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'ms-task');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $msAddr = $m[0] ?? '';
+    [$c2, $o2] = muster($core, $ews, 'env', 'wp', 'ms-task', '--', 'site', 'create', '--slug=two');
+    [, $sites] = muster($core, $ews, 'env', 'wp', 'ms-task', '--', 'site', 'list', '--field=url');
+    check('a subdirectory multisite starts, and a second site can be created', $code === 0 && $c2 === 0 && str_contains($sites, '/two/'), $out . $o2 . $sites);
+    check('the second site answers at its own path', $get("$msAddr/two/") === 200, "GET $msAddr/two/");
+    muster($core, $ews, 'run', 'fourth-task');
+    [$code, $out] = muster($core, $ews, 'env', 'up', 'fourth-task');
+    check('a site beyond max_sites is refused, naming the ones that are running', $code === 1 && str_contains($out, 'max_sites') && str_contains($out, 'env-task'), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'down', 'env-task');
+    check('env down removes every site of that run and leaves the others', $code === 0 && $labelled('container', 'muster.run=' . basename($envRun)) === '' && $get("$msAddr/wp-login.php") === 200, $out);
+    [$code, $out] = muster($core, $ews, 'env', 'down', '--all');
+    check('env down --all leaves no container, volume or network behind', $code === 0 && $labelled('container') === '' && $labelled('volume') === '' && $labelled('network') === '', $out . ' c=' . $labelled('container') . ' v=' . $labelled('volume') . ' n=' . $labelled('network'));
+}
+
+
+echo "env extras: with Docker\n";
+if ($dockerOk !== 0) {
+    echo "  SKIP  these tests need Docker running\n";
+} else {
+    $xws = "$tmp/ws-envx";
+    mkdir($xws);
+    muster($core, $xws, 'init', '--name', 'envx', '--repo', $repoA);
+    put("$xws/project/env/Dockerfile", "ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nRUN echo ok > /muster-built\n");
+    $cfg = json_decode((string) file_get_contents("$xws/project/muster.json"), true);
+    $cfg['roles'] = new stdClass();
+    $cfg['env'] = ['mail' => true, 'dockerfile' => 'project/env/Dockerfile', 'ports' => '18320-18329'] + $envBase;
+    file_put_contents("$xws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    muster($core, $xws, 'run', 'm1');
+    [$code, $out] = muster($core, $xws, 'env', 'up', 'm1');
+    $xid = json_decode((string) file_get_contents("$xws/runs/env/secret.json"), true)['workspace_id'];
+    [, $container] = run(['docker', 'ps', '-q', '--filter', "label=muster.workspace=$xid", '--filter', 'label=muster.kind=site']);
+    [, $built] = run(['docker', 'exec', trim($container), 'cat', '/muster-built']);
+    check('a site starts from the project\'s own Dockerfile', $code === 0 && trim($built) === 'ok', $out . $built);
+    [$c1, $sent] = muster($core, $xws, 'env', 'wp', 'm1', '--', 'eval', 'var_export(wp_mail("someone@example.test", "Muster hello", "Body"));');
+    [$c2, $mail] = muster($core, $xws, 'env', 'mail', 'm1');
+    check('mail sent by the site is caught, and env mail lists it', $c1 === 0 && str_contains($sent, 'true') && $c2 === 0 && str_contains($mail, 'Muster hello') && str_contains($mail, 'someone@example.test'), $sent . $mail);
+    [$code, $out] = muster($core, $xws, 'env', 'down', '--all');
+    [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$xid"]);
+    check('env down --all removes the mail catcher too', $code === 0 && trim($left) === '', $out);
+
+    // A stand-in for a Laravel app: an `artisan` that serves and migrates, and a page that reads the database.
+    $app = "$tmp/remotes/acme-app";
+    put("$app/artisan", "#!/usr/bin/env php\n<?php\n\$c = \$argv[1] ?? '';\n\$pdo = fn () => new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'));\nif (\$c === 'serve') { \$h = '0.0.0.0'; \$p = '8000'; foreach (\$argv as \$a) { if (str_starts_with(\$a, '--host=')) \$h = substr(\$a, 7); if (str_starts_with(\$a, '--port=')) \$p = substr(\$a, 7); } passthru('php -S ' . \$h . ':' . \$p . ' -t ' . __DIR__ . '/public'); }\nif (\$c === 'migrate') { \$db = \$pdo(); \$db->exec('CREATE TABLE IF NOT EXISTS notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)'); \$db->exec(\"INSERT INTO notes (body) VALUES ('first')\"); echo \"migrated\\n\"; }\n");
+    put("$app/public/index.php", "<?php\n\$db = new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'));\necho 'notes: ' . \$db->query('SELECT COUNT(*) FROM notes')->fetchColumn() . ' env: ' . getenv('APP_ENV') . ' url: ' . getenv('APP_URL');\n");
+    put("$app/composer.json", json_encode(['name' => 'acme/app', 'require' => ['php' => '>=8.2']]));
+    git($app, 'init', '-q', '-b', 'main');
+    git($app, 'add', '-A');
+    git($app, 'commit', '-q', '-m', 'init');
+    $lws = "$tmp/ws-lara";
+    mkdir($lws);
+    muster($core, $lws, 'init', '--name', 'lara', '--repo', $app);
+    $cfg = json_decode((string) file_get_contents("$lws/project/muster.json"), true);
+    $cfg['roles'] = new stdClass();
+    $cfg['env'] = ['stack' => 'laravel', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'app' => 'acme-app', 'after_install' => ['php artisan migrate --force'], 'ports' => '18330-18339'];
+    file_put_contents("$lws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    muster($core, $lws, 'run', 'l1');
+    [$code, $out] = muster($core, $lws, 'env', 'up', 'l1');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $laddr = $m[0] ?? '';
+    $page = $laddr !== '' ? (string) @file_get_contents($laddr . '/') : '';
+    check('a Laravel-style app starts, runs its migration and serves a page that reads the database', $code === 0 && str_contains($page, 'notes: 1'), $out . ' page=' . $page);
+    check('the app is given production settings and its own address', str_contains($page, 'env: production') && str_contains($page, "url: $laddr"), $page);
+    [$code, $out] = muster($core, $lws, 'env', 'exec', 'l1', '--', 'php', '-r', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('env exec runs a command in the app, on the PHP version of the config', $code === 0 && trim($out) === '8.3', $out);
+    [$code, $out] = muster($core, $lws, 'env', 'reset', 'l1');
+    check('env reset empties the database and runs the setup lines again', $code === 0 && str_contains((string) @file_get_contents($laddr . '/'), 'notes: 1'), $out);
+    [$code, $out] = muster($core, $lws, 'env', 'wp', 'l1', '--', 'core', 'version');
+    check('env wp is refused for a stack that is not WordPress', $code === 2, $out);
+    [$code, $out] = muster($core, $lws, 'env', 'down', '--all');
+    $lid = json_decode((string) file_get_contents("$lws/runs/env/secret.json"), true)['workspace_id'];
+    [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$lid"]);
+    check('env down --all removes the Laravel site and its database', $code === 0 && trim($left) === '', $out);
+}
+
+echo "secrets\n";
+[$hasGitleaks] = run(['gitleaks', 'version']);
+if ($hasGitleaks !== 0) {
+    echo "  SKIP  the secrets tests need gitleaks on the path\n";
+} else {
+    // Built at run time so that no secret-shaped string is ever committed to this repo.
+    $fake = 'ghp_' . substr(str_replace(['+', '/', '='], '', base64_encode(hash('sha256', 'muster-test', true) . hash('sha256', 'x', true))), 0, 36);
+    $sws = "$tmp/ws-sec";
+    mkdir($sws);
+    $repoB = fixture_repo('acme-shop');
+    $repoC = fixture_repo('acme-site');
+    muster($core, $sws, 'init', '--name', 'sec', '--repo', $repoA, '--repo', $repoB, '--repo', $repoC);
+    $rA = "$sws/repos/acme-booking";
+    $rB = "$sws/repos/acme-shop";
+    $rC = "$sws/repos/acme-site";
+
+    [$code, $out] = muster($core, $sws, 'secrets', 'status');
+    check('secrets status names the scanner, its version and the pinned version', $code === 0 && str_contains($out, 'gitleaks') && (bool) preg_match('/\d+\.\d+\.\d+/', $out) && str_contains($out, 'pinned'), $out);
+    check('secrets status says the guard is not installed yet', (bool) preg_match('/acme-booking\s+.*not installed/', $out), $out);
+
+    put("$rB/.git/hooks/pre-commit", "#!/bin/sh\n# someone else's hook\nexit 0\n");
+    git($rC, 'config', 'core.hooksPath', '.husky');
+    [$code, $out] = muster($core, $sws, 'secrets', 'guard');
+    $hook = (string) @file_get_contents("$rA/.git/hooks/pre-commit");
+    check('secrets guard installs a pre-commit hook in a repo', $code === 0 && str_contains($hook, 'muster-secrets-guard') && is_executable("$rA/.git/hooks/pre-commit"), $out);
+    check('the hook calls gitleaks directly and does not need Muster', str_contains($hook, 'gitleaks') && !str_contains($hook, 'muster ') && !str_contains($hook, $core));
+    check('secrets guard covers the workspace folder too', str_contains((string) @file_get_contents("$sws/.git/hooks/pre-commit"), 'muster-secrets-guard'));
+    check('a pre-commit hook that is not Muster\'s is left alone and reported', str_contains((string) file_get_contents("$rB/.git/hooks/pre-commit"), "someone else's hook") && (bool) preg_match('/acme-shop.*(other|existing) hook/i', $out), $out);
+    check('a repo with its own hooks folder is skipped, with the line to add', !file_exists("$rC/.git/hooks/pre-commit") && (bool) preg_match('/acme-site.*core\.hooksPath/', $out) && str_contains($out, 'gitleaks git --pre-commit'), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'guard');
+    check('secrets guard run again reports the hook as already installed', $code === 0 && (bool) preg_match('/acme-booking.*already/', $out), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'status');
+    check('secrets status shows the guard per repo: installed, other hook, own hooks folder', (bool) preg_match('/acme-booking\s+.*installed/', $out) && !preg_match('/acme-booking\s+.*not installed/', $out) && (bool) preg_match('/acme-shop\s+.*not installed/', $out) && (bool) preg_match('/acme-site\s+.*core\.hooksPath/', $out), $out);
+
+    put("$rA/config.php", "<?php\n\$token = '$fake';\n");
+    git($rA, 'add', 'config.php');
+    [$code, $out] = git($rA, 'commit', '-m', 'add config');
+    check('a commit that adds a secret is refused', $code !== 0 && str_contains($out, 'commit refused'), $out);
+    check('the refusal names the file and does not print the secret', str_contains($out, 'config.php') && !str_contains($out, $fake) && !str_contains($out, substr($fake, 4, 20)), $out);
+    [, $log] = git($rA, 'log', '--oneline');
+    check('nothing was committed', !str_contains($log, 'add config'), $log);
+    git($rA, 'reset', '-q', 'HEAD', 'config.php');
+    unlink("$rA/config.php");
+    put("$rA/notes.txt", "nothing secret here\n");
+    git($rA, 'add', 'notes.txt');
+    [$code, $out] = git($rA, 'commit', '-m', 'add notes');
+    check('a commit without a secret goes through', $code === 0, $out);
+
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan');
+    check('secrets scan on clean repos exits 0 and reports each repo', $code === 0 && (bool) preg_match('/^CLEAN\s+acme-booking\b/m', $out) && (bool) preg_match('/^CLEAN\s+acme-shop\b/m', $out), $out);
+    put("$rB/settings.php", "<?php\n\$token = '$fake';\n");
+    git($rB, 'add', 'settings.php');
+    git($rB, 'commit', '-q', '--no-verify', '-m', 'settings');
+    git($rB, 'rm', '-q', 'settings.php');
+    git($rB, 'commit', '-q', '--no-verify', '-m', 'remove settings');
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan');
+    check('secrets scan finds a secret in history even after the file was deleted, and exits 1', $code === 1 && (bool) preg_match('/^LEAK\s+acme-shop\b/m', $out), $out);
+    check('the scan names the file and the commit', str_contains($out, 'settings.php') && (bool) preg_match('/\b[0-9a-f]{7,}\b/', $out), $out);
+    $reportFile = "$sws/runs/security/secrets-acme-shop.json";
+    check('the scan writes a report file, and neither it nor the output holds the secret', is_file($reportFile) && !str_contains((string) file_get_contents($reportFile), substr($fake, 4, 20)) && !str_contains($out, substr($fake, 4, 20)), $out);
+    check('the other repos are still reported clean', (bool) preg_match('/^CLEAN\s+acme-booking\b/m', $out), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan', 'acme-booking');
+    check('secrets scan <repo> scans only that repo', $code === 0 && !str_contains($out, 'acme-shop'), $out);
+    [$code, $out] = muster($core, $sws, 'secrets', 'scan', 'nope');
+    check('secrets scan for a repo that is not in the project exits 2', $code === 2, $out);
+}
+
+echo "audit\n";
+$expected = json_decode((string) file_get_contents("$root/security/fixture/expected.json"), true);
+$fixtureDir = "$root/security/fixture/acme-notes";
+$stale = [];
+foreach ($expected['planted'] as $p) {
+    $line = explode("\n", (string) file_get_contents("$fixtureDir/{$p['file']}"))[$p['line'] - 1] ?? '';
+    if (!str_contains($line, $p['match'])) {
+        $stale[] = $p['id'];
+    }
+}
+check('every planted item in expected.json still points at its line in the fixture', $stale === [], implode(', ', $stale));
+$byRules = array_values(array_filter($expected['planted'], fn ($p) => $p['found_by'] === 'rules'));
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'acme-booking', '--dir-repo', "$core/security/fixture/acme-notes");
+$leads = json_decode((string) @file_get_contents("$ws/runs/security/leads-acme-booking.json"), true);
+check('audit leads exits 0 and writes runs/security/leads-<repo>.json', $code === 0 && is_array($leads) && isset($leads['leads']), $out);
+$missed = [];
+foreach ($byRules as $p) {
+    $hit = array_filter($leads['leads'] ?? [], fn ($l) => $l['file'] === $p['file'] && $l['line'] === $p['line'] && $l['rule'] === $p['rule']);
+    if (!$hit) {
+        $missed[] = "{$p['id']} ({$p['rule']} at {$p['file']}:{$p['line']})";
+    }
+}
+check('every planted item marked for the rules is found, at its line, by its rule', $missed === [], implode("\n", $missed));
+$onSafe = array_filter($leads['leads'] ?? [], fn ($l) => in_array($l['file'], $expected['safe_files'], true));
+check('the safe files produce no leads', $onSafe === [], json_encode(array_values($onSafe)));
+check('each lead has a rule, a file, a line, the line\'s text and what to check', isset($leads['leads'][0]['rule'], $leads['leads'][0]['file'], $leads['leads'][0]['line'], $leads['leads'][0]['text'], $leads['leads'][0]['check']));
+check('audit leads prints a count per rule and says leads are not findings', str_contains($out, 'sqli-concat') && (bool) preg_match('/not findings/i', $out), $out);
+put("$tmp/elsewhere/vendor/lib/x.php", "<?php eval(\$_GET['x']);\n");
+put("$tmp/elsewhere/node_modules/y/y.js", "eval(location.hash);\n");
+put("$tmp/elsewhere/build/app.min.js", "eval(location.hash);\n");
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+check('vendor, node_modules and build output are not scanned', $code === 0 && count(json_decode((string) file_get_contents("$ws/runs/security/leads-acme-booking.json"), true)['leads']) === 0, $out);
+put("$tmp/elsewhere/tests/DbTest.php", "<?php\n\$wpdb->query(\"DROP TABLE {\$t}\");\n");
+put("$tmp/elsewhere/src/Db.php", "<?php\n\$wpdb->query(\"DELETE FROM {\$t}\");\n");
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+$areas = array_column(json_decode((string) file_get_contents("$ws/runs/security/leads-acme-booking.json"), true)['leads'], 'area', 'file');
+check('a lead in a tests folder is marked as test code, and one in src as product code', ($areas['tests/DbTest.php'] ?? null) === 'test' && ($areas['src/Db.php'] ?? null) === 'product', json_encode($areas));
+check('audit leads counts product code and test code apart', (bool) preg_match('/1 in product code/', $out) && (bool) preg_match('/1 in tests/', $out), $out);
+[$code, $out] = muster($core, $tmp, 'audit', 'score');
+$nRules = count($byRules);
+$nAll = count($expected['planted']);
+check('audit score runs without a workspace and reports the rules\' share of the planted items', $code === 0 && str_contains($out, "$nRules of $nRules") && str_contains($out, (string) $nAll), $out);
+check('audit score says how many planted items are left for the reviewer', str_contains($out, (string) ($nAll - $nRules)) && (bool) preg_match('/reviewer|audit skill/i', $out), $out);
+$hard = json_decode((string) file_get_contents("$root/security/fixture-hard/expected.json"), true);
+$staleHard = [];
+foreach ($hard['planted'] as $p) {
+    $line = explode("\n", (string) file_get_contents("$root/security/fixture-hard/acme-desk/{$p['file']}"))[$p['line'] - 1] ?? '';
+    if (!str_contains($line, $p['match'])) {
+        $staleHard[] = $p['id'];
+    }
+}
+check('the harder fixture: every planted item still points at its line', $staleHard === [], implode(', ', $staleHard));
+$hardRules = count(array_filter($hard['planted'], fn ($p) => $p['found_by'] === 'rules'));
+$hardAll = count($hard['planted']);
+check('the harder fixture leaves most planted items to the reviewer', $hardAll - $hardRules > $hardRules);
+check('audit score reports the harder fixture too: its rule share and what is left for the reviewer', str_contains($out, 'acme-desk') && str_contains($out, "$hardRules of $hardRules") && str_contains($out, ($hardAll - $hardRules) . " of $hardAll"), $out);
+[$code, $out] = muster($core, $ws, 'audit', 'deps', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
+check('audit deps on a folder with no lock file says there is nothing to audit', $code === 0 && (bool) preg_match('/nothing to audit/i', $out), $out);
+[$code, $out] = muster($core, $ws, 'audit', 'leads', 'nope');
+check('audit leads for a repo that is not in the project exits 2', $code === 2, $out);
 
 echo "blog-post skill: the post checker\n";
 $checker = "$root/skills/blog-post/scripts/check-post.php";

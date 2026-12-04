@@ -1,0 +1,410 @@
+<?php
+/**
+ * The check set: one command runs a repo's own checks ("gates"), prints one line per gate and one overall
+ * line, keeps each gate's output in a log file, and records the result against the commit it ran on.
+ *
+ * Levels:   quick  fast gates, and any gate that has a changed-files form, on the changed files only
+ *           fast   lint, types, unit tests: every commit
+ *           full   everything, before a change reaches the shared branch
+ *
+ * Outcomes, never folded into one: pass, fail, timeout, setup (a precondition was not met), pending (a
+ * gate that has never passed yet: shown, and it does not fail the run). A gate marked with a baseline
+ * fails only when it finds more than the stored count. A hosted-only gate is not run and is named.
+ *
+ * It never runs browser tests, never changes a project's hosted checks, and never hides a gate.
+ */
+declare(strict_types=1);
+
+namespace Muster;
+
+const CHECK_LEVELS = ['quick' => 0, 'fast' => 1, 'full' => 2];
+const DEFAULT_GATE_LIMIT = 1800;
+
+function gate_level(array $gate): string
+{
+    $level = $gate['level'] ?? (!empty($gate['slow']) ? 'full' : 'fast');
+    return isset(CHECK_LEVELS[$level]) && $level !== 'quick' ? $level : 'fast';
+}
+
+/** The files changed in a checkout: uncommitted ones, and those that differ from the base branch. */
+function changed_files(string $cwd, array $config): array
+{
+    $files = [];
+    [, $status] = run(['git', 'status', '--porcelain'], $cwd);
+    foreach (array_filter(explode("\n", $status)) as $line) {
+        $path = substr($line, 3);
+        $files[] = str_contains($path, ' -> ') ? substr($path, strpos($path, ' -> ') + 4) : $path;
+    }
+    [$code, $diff] = run(['git', 'diff', '--name-only', (string) ($config['base_branch'] ?? 'origin/dev') . '...HEAD'], $cwd);
+    if ($code === 0) {
+        $files = array_merge($files, array_filter(explode("\n", $diff)));
+    }
+    return array_values(array_unique(array_filter(array_map(fn ($f) => trim($f, '" '), $files), fn ($f) => is_file("$cwd/$f"))));
+}
+
+function head_state(string $cwd): array
+{
+    [$code, $sha] = run(['git', 'rev-parse', 'HEAD'], $cwd);
+    [, $branch] = run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], $cwd);
+    [, $status] = run(['git', 'status', '--porcelain'], $cwd);
+    return ['commit' => $code === 0 ? $sha : null, 'short' => $code === 0 ? substr($sha, 0, 7) : 'no commit', 'branch' => $branch, 'dirty' => $status !== ''];
+}
+
+/** A mark of a repo's gate list. A pass recorded under another list says nothing about today's gates. */
+function gates_mark(array $config, string $repo): string
+{
+    return substr(md5((string) json_encode($config['checks'][$repo] ?? [])), 0, 12);
+}
+
+function check_records(string $ws, string $repo): array
+{
+    return read_jsonl("$ws/runs/checks/$repo/records.jsonl");
+}
+
+/**
+ * The best level that passed at the checkout's HEAD commit on a clean tree, or null. $why says, in words,
+ * what is missing.
+ */
+function pass_at_head(string $ws, array $config, string $repo, string $cwd, ?string &$why = null): ?string
+{
+    $mark = gates_mark($config, $repo);
+    $otherGates = false;
+    $head = head_state($cwd);
+    if ($head['commit'] === null) {
+        $why = 'the repo has no commit';
+        return null;
+    }
+    $best = null;
+    $onDirty = false;
+    foreach (check_records($ws, $repo) as $record) {
+        if (($record['commit'] ?? null) !== $head['commit'] || ($record['result'] ?? null) !== 'pass' || !empty($record['php'])) {
+            continue;
+        }
+        if (!empty($record['dirty'])) {
+            $onDirty = true;
+            continue;
+        }
+        if (($record['gates_mark'] ?? null) !== $mark) {
+            $otherGates = true;
+            continue;
+        }
+        if ($best === null || CHECK_LEVELS[$record['level']] > CHECK_LEVELS[$best]) {
+            $best = $record['level'];
+        }
+    }
+    if ($head['dirty']) {
+        $why = "the checkout has uncommitted changes, so no pass counts for {$head['short']} until they are committed and the checks run again";
+        return null;
+    }
+    $why = $best === null
+        ? ($otherGates ? "the pass at {$head['short']} ran before the repo's gates changed in project/muster.json, so it does not count"
+            : ($onDirty ? "the only pass at {$head['short']} ran with uncommitted changes in the tree, so it does not count" : "no pass is recorded at {$head['short']}"))
+        : "best pass at {$head['short']} is $best";
+    return $best;
+}
+
+/** Run one repo's gates at a level. Prints the lines and returns the record. */
+function run_gates(string $ws, array $config, string $repo, string $level, array $opts, ?string $runDir, bool $labelWithRepo): array
+{
+    $cwd = $opts['dir-repo'] ?? ("$ws/" . repo_entry($config, $repo)['path']);
+    $php = $opts['__php'] ?? null;
+    $dry = !empty($opts['dry-run']);
+    $started = date('c');
+    $counts = ['pass' => 0, 'fail' => 0, 'timeout' => 0, 'setup' => 0, 'pending' => 0, 'skipped' => 0, 'hosted' => 0];
+    $gates = [];
+    $hostedOnly = [];
+    $files = null;
+    $line = fn (string $tag, string $label, ?float $seconds, string $rest): string => $seconds === null
+        ? sprintf('%-5s %-22s %s', $tag, $label, $rest)
+        : sprintf('%-5s %-22s %6.1fs  %s', $tag, $label, $seconds, $rest);
+
+    foreach ($config['checks'][$repo] ?? [] as $gate) {
+        $name = (string) ($gate['name'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9._-]+$/', $name) || empty($gate['run'])) {
+            stop("a check for $repo needs a \"name\" (letters, digits, dot, dash, underscore) and a \"run\" command", 2);
+        }
+        $label = ($labelWithRepo ? "$repo/$name" : $name) . ($php !== null && !empty($opts['__many_php']) ? "@$php" : '');
+        $command = (string) $gate['run'];
+        $outcome = null;
+
+        if (($gate['where'] ?? 'local') === 'hosted') {
+            out($line('HOST', $label, null, '(runs only in the hosted checks, not here)'));
+            $hostedOnly[] = $name;
+            $counts['hosted']++;
+            $gates[] = ['name' => $name, 'outcome' => 'hosted'];
+            continue;
+        }
+        if ($php !== null && empty($gate['php'])) {
+            out($line('SKIP', $label, null, '(not marked "php": true, so it does not run inside a PHP image)'));
+            $counts['skipped']++;
+            $gates[] = ['name' => $name, 'outcome' => 'skipped'];
+            continue;
+        }
+        $gateLevel = gate_level($gate);
+        if ($level === 'quick') {
+            if (!empty($gate['quick'])) {
+                $command = (string) $gate['quick'];
+                if (str_contains($command, '{files}')) {
+                    $files ??= is_dir($cwd) ? changed_files($cwd, $config) : [];
+                    if (!$files) {
+                        out($line('SKIP', $label, null, '(no changed files)'));
+                        $counts['skipped']++;
+                        $gates[] = ['name' => $name, 'outcome' => 'skipped'];
+                        continue;
+                    }
+                    $command = str_replace('{files}', implode(' ', array_map('escapeshellarg', $files)), $command);
+                }
+            } elseif ($gateLevel === 'full') {
+                out($line('SKIP', $label, null, '(full level, and it has no quick form)'));
+                $counts['skipped']++;
+                $gates[] = ['name' => $name, 'outcome' => 'skipped'];
+                continue;
+            }
+        } elseif (CHECK_LEVELS[$gateLevel] > CHECK_LEVELS[$level]) {
+            out($line('SKIP', $label, null, "($gateLevel level)"));
+            $counts['skipped']++;
+            $gates[] = ['name' => $name, 'outcome' => 'skipped'];
+            continue;
+        }
+
+        $suffix = $php !== null ? "-php$php" : '';
+        $log = $runDir !== null ? "$runDir/logs/$repo-$name$suffix.log" : "$ws/runs/checks/$repo/$name$suffix.log";
+        if (!is_dir(dirname($log))) {
+            mkdir(dirname($log), 0777, true);
+        }
+        $relLog = substr($log, strlen($ws) + 1);
+        $shown = str_replace("\n", ' ', $command);
+        if ($php !== null) {
+            // The repo is mounted into the official PHP image for that version; nothing else is in it.
+            $command = 'docker run --rm -v ' . escapeshellarg((string) realpath($cwd) . ':/app') . ' -w /app ' . escapeshellarg("php:$php-cli") . ' sh -c ' . escapeshellarg($command);
+            $shown = $command;
+        }
+        if ($dry) {
+            out($line('PLAN', $label, null, $shown));
+            continue;
+        }
+        if (!is_dir($cwd)) {
+            file_put_contents($log, "folder not found: $cwd\n");
+            out($line('SETUP', $label, null, "folder not found: $cwd. Clone the repo, or name the folder with --dir-repo."));
+            $counts['setup']++;
+            $gates[] = ['name' => $name, 'outcome' => 'setup'];
+            continue;
+        }
+        if (!empty($gate['needs']) && run(['sh', '-c', (string) $gate['needs']], $cwd, 120)[0] !== 0) {
+            file_put_contents($log, "precondition not met: {$gate['needs']}\n");
+            out($line('SETUP', $label, null, "precondition not met: {$gate['needs']}"));
+            out('      Fix it with: ' . ($gate['fix'] ?? "muster prepare $repo"));
+            $counts['setup']++;
+            $gates[] = ['name' => $name, 'outcome' => 'setup'];
+            continue;
+        }
+
+        $start = microtime(true);
+        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
+        $seconds = microtime(true) - $start;
+        $note = '';
+        if ($code === 124) {
+            $outcome = 'timeout';
+        } elseif (isset($gate['baseline']['match'])) {
+            // A gate that is already red on the base branch: it fails only when it finds more than before.
+            $found = preg_match_all('~' . str_replace('~', '\~', (string) $gate['baseline']['match']) . '~m', (string) file_get_contents($log));
+            $allowed = (int) ($gate['baseline']['count'] ?? 0);
+            $outcome = $found <= $allowed ? 'pass' : 'fail';
+            $note = "  ($found finding" . ($found === 1 ? '' : 's') . ", baseline $allowed)";
+        } else {
+            $outcome = $code === 0 ? 'pass' : 'fail';
+        }
+        if (!empty($gate['pending'])) {
+            out($line('PEND', $label, $seconds, $shown . ($outcome === 'pass' ? '  (it passed: it can stop being pending)' : '  (has never passed on the base branch; it does not fail the run)')));
+            $counts['pending']++;
+            $gates[] = ['name' => $name, 'outcome' => 'pending', 'ran' => $outcome, 'seconds' => round($seconds, 1)];
+            continue;
+        }
+        $counts[$outcome]++;
+        $gates[] = ['name' => $name, 'outcome' => $outcome, 'seconds' => round($seconds, 1)];
+        out($line(['pass' => 'PASS', 'fail' => 'FAIL', 'timeout' => 'TIME'][$outcome], $label, $seconds, $shown . $note));
+        if ($outcome !== 'pass') {
+            out('      ' . implode("\n      ", array_slice(explode("\n", rtrim((string) file_get_contents($log))), -15)));
+            out("      log: $relLog");
+        }
+    }
+
+    $head = is_dir($cwd) ? head_state($cwd) : ['commit' => null, 'short' => 'no checkout', 'branch' => '', 'dirty' => false];
+    $result = $counts['fail'] + $counts['timeout'] + $counts['setup'] === 0 ? 'pass' : 'fail';
+    $record = ['repo' => $repo, 'branch' => $head['branch'], 'commit' => $head['commit'], 'dirty' => $head['dirty'], 'level' => $level, 'php' => $php,
+        'result' => $result, 'gates_mark' => gates_mark($config, $repo), 'gates' => $gates, 'hosted_only' => $hostedOnly, 'started' => $started, 'ended' => date('c')];
+    if ($dry) {
+        return $record;
+    }
+    $parts = [];
+    foreach (['pass' => 'passed', 'fail' => 'failed', 'timeout' => 'timed out', 'setup' => 'setup', 'pending' => 'pending', 'skipped' => 'skipped', 'hosted' => 'hosted only'] as $key => $word) {
+        if ($counts[$key] > 0) {
+            $parts[] = "{$counts[$key]} $word";
+        }
+    }
+    $word = $result === 'pass' && $hostedOnly ? 'local pass' : $result;
+    out(sprintf('RESULT %s %s: %s  (%s)  at %s%s', $repo, $level . ($php !== null ? " on PHP $php" : ''), $word, implode(', ', $parts) ?: 'no gates ran', $head['short'], $head['dirty'] ? ', with uncommitted changes' : ''));
+    if ($hostedOnly) {
+        out('       Not covered locally, they run only in the hosted checks: ' . implode(', ', $hostedOnly) . '. This is not a complete pass until they pass there.');
+    }
+    append_jsonl("$ws/runs/checks/$repo/records.jsonl", $record);
+    return $record;
+}
+
+/** Gates whose command names a script the repo no longer has. */
+function verify_gates(string $ws, array $config, ?string $only = null): array
+{
+    $problems = [];
+    foreach ($config['checks'] ?? [] as $repo => $gates) {
+        $dir = "$ws/" . (repo_entry($config, (string) $repo)['path'] ?? "repos/$repo");
+        if (($only !== null && $only !== $repo) || !is_dir($dir)) {
+            continue;
+        }
+        $package = array_keys(read_json("$dir/package.json")['scripts'] ?? []);
+        $composer = array_keys(read_json("$dir/composer.json")['scripts'] ?? []);
+        $make = is_file("$dir/Makefile") ? (string) file_get_contents("$dir/Makefile") : '';
+        $composerOwn = ['install', 'update', 'audit', 'validate', 'dump-autoload', 'dumpautoload', 'require', 'remove', 'exec', 'run-script', 'outdated', 'show', 'check-platform-reqs', 'diagnose'];
+        $packageOwn = ['install', 'ci', 'audit', 'exec', 'dlx', 'add', 'remove', 'update', 'test', 'run', 'start', 'publish', 'pack', 'version', 'outdated', 'why', 'store', 'i'];
+        foreach ($gates as $gate) {
+            foreach ([(string) ($gate['run'] ?? ''), is_string($gate['quick'] ?? null) ? $gate['quick'] : ''] as $command) {
+                if (preg_match('/\b(?:npm|pnpm|yarn)\s+run\s+([\w:.-]+)/', $command, $m) || (preg_match('/\b(?:pnpm|yarn)\s+([\w:.-]+)/', $command, $m) && !in_array($m[1], $packageOwn, true))) {
+                    if (!in_array($m[1], $package, true)) {
+                        $problems[] = "$repo: gate {$gate['name']} runs the package script \"{$m[1]}\", which is missing from package.json";
+                    }
+                } elseif (preg_match('/\bcomposer\s+(?:run(?:-script)?\s+)?([\w:.-]+)/', $command, $m) && !in_array($m[1], $composerOwn, true)) {
+                    if (!in_array($m[1], $composer, true)) {
+                        $problems[] = "$repo: gate {$gate['name']} runs the Composer script \"{$m[1]}\", which is missing from composer.json";
+                    }
+                } elseif (preg_match('/\bmake\s+([\w.-]+)/', $command, $m) && !preg_match('/^' . preg_quote($m[1], '/') . '\s*:/m', $make)) {
+                    $problems[] = "$repo: gate {$gate['name']} runs `make {$m[1]}`, and the Makefile has no such target";
+                }
+            }
+        }
+    }
+    return $problems;
+}
+
+/** The level a task must have passed at before its merge gate. */
+function needed_level(array $run): string
+{
+    return in_array($run['size'] ?? 'standard', ['trivial', 'small'], true) && empty($run['risky']) ? 'fast' : 'full';
+}
+
+function cmd_check(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $checks = $config['checks'] ?? [];
+    $args = $opts['_'] ?? [];
+    $known = fn (?string $repo): string => $repo !== null && repo_entry($config, $repo) !== null ? $repo
+        : stop(($repo ?? 'that') . ' is not a repo of this project. Repos: ' . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+
+    if (($args[0] ?? null) === 'verify') {
+        $problems = verify_gates($ws, $config, isset($args[1]) ? $known($args[1]) : null);
+        foreach ($problems as $problem) {
+            out($problem);
+        }
+        out($problems ? count($problems) . ' gate(s) name a script that is gone. Fix the gate in project/muster.json, or restore the script.' : 'Every configured gate names a script the repo still has.');
+        return $problems ? 1 : 0;
+    }
+
+    if (($args[0] ?? null) === 'status') {
+        $repo = $known($args[1] ?? null);
+        $need = (string) ($opts['level'] ?? 'quick');
+        if (!isset(CHECK_LEVELS[$need])) {
+            stop('unknown level: ' . $need . '. Levels: ' . implode(', ', array_keys(CHECK_LEVELS)), 2);
+        }
+        $best = pass_at_head($ws, $config, $repo, "$ws/" . repo_entry($config, $repo)['path'], $why);
+        $ok = $best !== null && CHECK_LEVELS[$best] >= CHECK_LEVELS[$need];
+        out(($ok ? 'PASS     ' : 'NO PASS  ') . "$repo  needs $need: " . ($ok ? $why : ($best === null ? "no pass: $why" : "no $need pass: $why")));
+        return $ok ? 0 : 1;
+    }
+
+    if (($args[0] ?? null) === 'baseline') {
+        $repo = $known($args[1] ?? null);
+        $gateName = $args[2] ?? stop('which gate? muster check baseline <repo> <gate> [--match "<pattern that counts one finding per line>"]', 2);
+        foreach ($config['checks'][$repo] ?? [] as $i => $gate) {
+            if (($gate['name'] ?? null) !== $gateName) {
+                continue;
+            }
+            $match = (string) ($opts['match'] ?? $gate['baseline']['match'] ?? stop('say how a finding is counted: --match "<pattern>", one match per finding in the gate\'s output', 2));
+            $cwd = "$ws/" . repo_entry($config, $repo)['path'];
+            $log = "$ws/runs/checks/$repo/$gateName.log";
+            if (!is_dir(dirname($log))) {
+                mkdir(dirname($log), 0777, true);
+            }
+            run_logged((string) $gate['run'], $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
+            $count = (int) preg_match_all('~' . str_replace('~', '\~', $match) . '~m', (string) file_get_contents($log));
+            $config['checks'][$repo][$i]['baseline'] = ['count' => $count, 'match' => $match, 'date' => date('Y-m-d'), 'commit' => head_state($cwd)['short']];
+            save_config($ws, $config);
+            out("baseline $repo/$gateName: $count finding" . ($count === 1 ? '' : 's') . ' recorded in project/muster.json. The gate now fails only when it finds more. Lowering the number is an ordinary change to that file.');
+            return 0;
+        }
+        stop("$repo has no gate called $gateName", 2);
+    }
+
+    $level = !empty($opts['quick']) ? 'quick' : (string) ($opts['level'] ?? 'full');
+    if (!isset(CHECK_LEVELS[$level])) {
+        stop('unknown level: ' . $level . '. Levels: ' . implode(', ', array_keys(CHECK_LEVELS)), 2);
+    }
+    $runDir = null;
+    $task = null;
+    if (isset($opts['task'])) {
+        $runDir = find_run($ws, (string) $opts['task']) ?? stop("no run called {$opts['task']}. Create it with: muster run {$opts['task']} --repo <repo>", 2);
+        $task = read_json("$runDir/run.json");
+        if (empty($task['repos'])) {
+            stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo> [--repo <repo>]", 2);
+        }
+        if (!isset($opts['level']) && empty($opts['quick'])) {
+            $level = needed_level($task);
+        }
+    } elseif (isset($opts['run'])) {
+        $runDir = find_run($ws, (string) $opts['run']) ?? stop("no run called {$opts['run']}. Create it with: muster run {$opts['run']}", 2);
+    }
+
+    $only = $task === null ? ($args[0] ?? null) : null;
+    if ($only !== null) {
+        $known($only);
+    }
+    $repos = $task !== null ? array_map($known, $task['repos']) : ($only !== null ? [$only] : array_keys($checks));
+    $repos = array_values(array_filter($repos, fn ($r) => !empty($checks[$r])));
+    if (!$repos) {
+        out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup skill proposes them from the repo cards.');
+        return 0;
+    }
+    if (isset($opts['dir-repo']) && count($repos) !== 1) {
+        stop('--dir-repo needs one repo: muster check <repo> --dir-repo <folder>', 2);
+    }
+
+    $phpVersions = [null];
+    if (isset($opts['php'])) {
+        $phpVersions = [check_php_version((string) $opts['php'])];
+    } elseif (!empty($opts['all-php'])) {
+        $phpVersions = array_map(fn ($v) => check_php_version((string) $v), (array) ($config['env']['php'] ?? []));
+        if (!$phpVersions) {
+            stop('--all-php needs the PHP versions listed in "env" in project/muster.json', 2);
+        }
+    }
+
+    $failed = false;
+    $perRepo = [];
+    foreach ($repos as $repo) {
+        foreach ($phpVersions as $php) {
+            $record = run_gates($ws, $config, $repo, $level, $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
+            $failed = $failed || $record['result'] !== 'pass';
+            $perRepo[$repo] = ($perRepo[$repo] ?? true) && $record['result'] === 'pass';
+        }
+    }
+    if (!empty($opts['dry-run'])) {
+        out('This was a dry run: nothing was run.');
+        return 0;
+    }
+    if ($task !== null) {
+        out('');
+        foreach ($perRepo as $repo => $ok) {
+            out(sprintf('       %-24s %-6s %s', $repo, $level, $ok ? 'pass' : 'fail'));
+        }
+        out('TASK   ' . (string) $opts['task'] . ": $level " . ($failed ? 'fail' : 'pass') . ' in ' . count($perRepo) . ' repo' . (count($perRepo) === 1 ? '' : 's'));
+    }
+    return $failed ? 1 : 0;
+}

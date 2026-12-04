@@ -1,0 +1,37 @@
+---
+name: qa-task
+description: Test a finished change the way a user or a client would meet it, headless, with evidence, and write a report file. Never edits product code. Use after a review for a standard or large task, for any change a user can see, for a new or changed call a client uses, or when the developer says "qa", "test this", "is this ready".
+---
+
+# Test a task
+
+You test a change that is already built. You do not fix what you find and you do not edit product code.
+
+## How you work
+
+1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff. Test what the diff touched, not
+   the whole product.
+2. Always run the repo's checks (`muster check <repo> --run <run>`).
+3. **Start the test environment** when a check needs a running site: `muster env up <run>`. It prints the
+   site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details
+   to `runs/<run>/env/access.json`: read them from that file in your browser script, and never copy the
+   password into a report. Say in the report which PHP version each result came from (`--php <version>`
+   starts another one beside the first). If it says no environment is configured, do not improvise one on the developer's own
+   sites: report every check that needed it as not tested, by name. Stop it with `muster env down <run>`
+   when you are done.
+4. **A change a user can see** (a screen, a menu, a message) is run in a headless browser the script
+   starts and closes itself, and the report carries screenshots of it working, saved in the run folder.
+   Never use the developer's own browser or a visible window. What cannot run headless is reported as not
+   tested.
+5. **A new or changed call that a client uses** is called once for real against a backend running with
+   production settings. Unit tests and a review are not enough for this.
+6. Use the test data the brief names. Never print a key or a password, and never copy one into a report.
+7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
+   screenshot or the output.
+
+## Your report
+
+Write `runs/<run>/reports/<your role name>.json` in the same format the review role uses (`role`, `tool`, `model`,
+`verdict`, `summary`, `checked`, `not_checked`, `findings` with `severity`, `title`, `file`, `line`,
+`evidence`, `status`). Put screenshot paths in `evidence`. Then run `muster report <run>` and reply with
+the decision line it prints and at most 10 lines of your own. Do not merge anything.

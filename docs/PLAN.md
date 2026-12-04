@@ -1,7 +1,14 @@
 # Muster: the plan
 
 Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`, `self-update`, and the
-`setup` and `read-project` skills) and so is the `blog-post` skill. Nothing else below is built yet.
+`setup` and `read-project` skills), and so are the `blog-post` skill and milestone 2 (the `role`, `check`,
+`run` and `report` commands, the role templates, and the `plan-task`, `build-task`, `review-task`,
+`qa-task` and `run-task` skills). Milestone 2 has run on fixtures only, not yet on a real task.
+Milestone 3 is built too (the `secrets` and `audit` commands, the rule set, the fixture and the
+`security-audit` skill); what was measured is under "Security: what was measured". Milestone 7, the built-in test environment, is built for WordPress
+(`docs/ENV.md`), with a mail catcher, a project's own Dockerfile and a first Laravel recipe. Milestone 4
+is built (the `pattern` and `skill` commands and the `suggest-skill` skill), tested on fixtures; no real
+pattern has reached its threshold yet, which is its condition for done. Milestones 5 and 6 are not built.
 
 ## What Muster is
 
@@ -185,6 +192,55 @@ Rules that go with them:
 No tool can promise a product with no security risk. What Muster can show is the detection rate on the
 fixture and that each change passed the four layers.
 
+## The first real task: what it showed
+
+On 2026-11-30 two issues of the first test project's plugin went through the loop. One turned out to be
+already shipped; the other became a reviewed pull request. That run is what proves milestone 2, and it
+showed five gaps, each now closed in the core:
+
+| Gap | What happened | What closes it |
+|---|---|---|
+| An issue that was already shipped | It took a full fact-collecting run to find that the feature had been released weeks earlier | `plan-task` starts by looking for the work in the history, the changelog and the code |
+| Built files the repo commits | The repo commits its bundle and ignores its lock files; a rebuild pulled in a different library version, and a half-done build was the review's one serious finding | The brief has a "Built files" section, `scan` reports committed and ignored lock files, the card has "Build output", and `build-task` and `review-task` say what to do |
+| An accepted finding | The owner accepted a finding, and the only way to change the decision was to edit the reviewer's verdict by hand | `muster finding ... accepted --reason`, and the decision follows the findings; the page lists accepted findings apart |
+| No test site | The rule that a visible change gets a browser screenshot could not be met | `muster env up|down` runs the project's own environment commands; with none configured the check is reported as not tested, by name |
+| Repo setup | The commit hook failed until dependencies were installed, and no skill said to install them | `"setup"` per repo and `muster prepare <repo>` |
+
+Also added: a timeout per check, so one hung command cannot stall a task.
+
+When the gaps were closed, Muster did not provide a test site itself: `env` only ran what a project
+configured. The design for a built-in one is `docs/ENV.md` (milestone 7), and it
+was built next, ahead of milestones 4 to 6, because a visible change cannot be proven without it. With it,
+the browser check that was missing on the first real task was run on a site Muster started.
+
+## Security: what was measured
+
+Measured on 2026-11-30. The fixture is `security/fixture/acme-notes`: a small WordPress plugin with 15
+planted vulnerabilities and two files of safe look-alike code. The answers are in
+`security/fixture/expected.json`.
+
+| What | Result | How |
+|---|---|---|
+| Commit guard | A commit that adds a secret is refused, the file is named, the value is not printed | `tests/run.php`, with a token-shaped string built at run time |
+| History scan | A secret committed and then deleted is still found | `tests/run.php` |
+| Pattern rules | 13 of the 13 planted items they are meant to find; 0 leads on the safe files; 1 lead on a line that is not planted | `muster audit score` |
+| Audit skill, one blind run | 15 of 15 planted items found, 0 findings on the safe files, 0 findings that were not planted | One model run (Claude Opus) given only the skill and a copy of the fixture without the answer file; scored by hand against `expected.json` |
+| Pattern rules on the harder fixture | 3 of the 3 planted items they are meant to find, 0 leads on safe code. The other 9 of its 12 have no line a pattern can match. | `muster audit score` |
+| Audit skill on the harder fixture, one blind run | All 12 planted problems identified, none invented, no safe code reported. Ten as findings; the upload and the file download as notes, because the fixture then never created the nonce those two handlers check. That was a flaw in the fixture and is fixed; the run has not been repeated on the fixed fixture. | One model run (Claude Opus), same conditions; scored by hand against `security/fixture-hard/expected.json` |
+
+What these numbers do not show:
+
+- The rules were written with the fixture in view. 13 of 13 shows that they work, not how many real
+  problems they would find in other code.
+- Each audit score is one run of one model. It is not a rate, and two fixtures are not a benchmark. The
+  first fixture's planted functions are mostly not called from anywhere, which the audit noticed and
+  graded as notes. The harder fixture (`security/fixture-hard/acme-desk`) has reachable problems spread
+  over several files and safe look-alike code beside them.
+- On the first real project the rules gave 96 leads in product code across three repos, and the history
+  scan gave 16 matches in test files, docs and an example file. None of those has been judged yet.
+- The dependency audit has been run only on a folder with no lock file.
+- The second opinion from a different model family waits for milestone 5.
+
 ## Distribution and updates
 
 - Muster is distributed as this git repo. The first version installs by cloning it into a home folder.
@@ -243,5 +299,6 @@ Each one ends with something run on a real project, not with files written.
 | 4 | The pattern log, skill suggestion, usage counts | A repeated pattern on the test project produces one approved skill |
 | 5 | The Codex runner for review and audit | One real diff is reviewed by Codex into the report format and the fixes are made from that file |
 | 6 | The Node template, a second project shape, `muster update` and `self-update` | A second project is set up, and a core update reaches the first without touching `project/` |
+| 7 | A built-in test environment: a light WordPress site per task from official images, with multisite and PHP 8.1 and newer side by side; design in `docs/ENV.md` | The browser check that could not be run on the first real task is run on a site Muster started, and `env down --all` leaves nothing behind |
 
 The repo goes public after the first version has been read through by its owner.

@@ -19,9 +19,42 @@ const COMMANDS = [
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
+    'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--effort <level>], role remove <name>, role list',
+    'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
+    'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red',
+    'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--type fix|change|feature|refactor] [--risky]',
+    'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
+    'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
+    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
+    'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
+    'propose' => 'setup lines and gates for a repo, read from its own lock files and scripts, Node services included: propose <repo> [--write]',
+    'verify' => 'a fix: record that the report was checked against the code, and the test seen failing first: verify <slug> add "<report>" <confirmed|narrower|not-reproduced|owner-call> --evidence "<proof>"; verify <slug> failing "<line>"; verify <slug> untestable "<reason>"',
+    'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
+    'mode' => 'the workspace\'s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it',
+    'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source',
+    'context' => 'what to read before working in the named repos, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
+    'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions; gate --task <slug> also says whether the task\'s repos have the pass they need at HEAD, and exits 1 when not',
+    'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
+    'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
+    'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
+    'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
+    'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
+    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
+    'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
+    'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture; audit record <slug> "<title>": a private finding file in the run folder; audit records <slug>: which records have a part unfilled',
     'self-update' => 'update the installed Muster core',
     'version' => 'print the installed version',
 ];
+
+require_once __DIR__ . '/work.php';
+require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/env.php';
+require_once __DIR__ . '/learn.php';
+require_once __DIR__ . '/project.php';
+require_once __DIR__ . '/checks.php';
+require_once __DIR__ . '/vigilant.php';
+require_once __DIR__ . '/habits.php';
+require_once __DIR__ . '/propose.php';
 
 class Stop extends \Exception
 {
@@ -42,15 +75,38 @@ function stop(string $message, int $code = 1): never
     throw new Stop($message, $code);
 }
 
-/** Run a program without a shell. Returns [exit code, combined output]. */
-function run(array $cmd, ?string $cwd = null): array
+/**
+ * Run a program without a shell. Returns [exit code, combined output]. With $timeout seconds, a program
+ * that runs longer is stopped and the exit code is 124, so one hung command cannot hang Muster.
+ */
+function run(array $cmd, ?string $cwd = null, int $timeout = 0): array
 {
     $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $cwd);
     if (!is_resource($p)) {
         return [127, 'could not start ' . $cmd[0]];
     }
-    $output = stream_get_contents($pipes[1]);
-    return [proc_close($p), trim((string) $output)];
+    if ($timeout <= 0) {
+        $output = stream_get_contents($pipes[1]);
+        return [proc_close($p), trim((string) $output)];
+    }
+    stream_set_blocking($pipes[1], false);
+    $output = '';
+    $until = microtime(true) + $timeout;
+    while (true) {
+        $output .= (string) stream_get_contents($pipes[1]);
+        $status = proc_get_status($p);
+        if (!$status['running']) {
+            $output .= (string) stream_get_contents($pipes[1]);
+            proc_close($p);
+            return [(int) $status['exitcode'], trim($output)];
+        }
+        if (microtime(true) > $until) {
+            proc_terminate($p, 9);
+            proc_close($p);
+            return [124, trim($output . "\n" . $cmd[0] . " did not finish in {$timeout} seconds and was stopped")];
+        }
+        usleep(50000);
+    }
 }
 
 function version(): array
@@ -67,12 +123,18 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool'];
-    $flags = ['no-clone', 'force', 'check', 'help'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
+        if ($a === '--') {
+            // Everything after a bare "--" is passed on untouched (for example to WP-CLI).
+            $opts['--'] = array_slice($args, $i + 1);
+            break;
+        }
         if (!str_starts_with($a, '--')) {
-            stop("unexpected argument: $a", 2);
+            $opts['_'][] = $a;
+            continue;
         }
         $key = substr($a, 2);
         if (str_contains($key, '=')) {
@@ -101,7 +163,24 @@ function workspace_dir(array $opts, bool $mustExist = true): string
     if ($mustExist && !is_file("$real/project/muster.json")) {
         stop("$real is not a Muster workspace (no project/muster.json). Run `muster init` first.");
     }
+    use_timezone(read_json("$real/project/muster.json")['timezone'] ?? null);
     return $real;
+}
+
+/**
+ * Every date and time Muster shows is local: the project's "timezone" when it has one, else the machine's
+ * TZ, else UTC. A stored timestamp carries its offset.
+ */
+function use_timezone(?string $configured): void
+{
+    $zone = $configured ?? (getenv('TZ') ?: 'UTC');
+    if (!in_array($zone, \DateTimeZone::listIdentifiers(), true) && $zone !== 'UTC') {
+        if ($configured !== null) {
+            stop("unknown \"timezone\" in project/muster.json: $configured. Use a name such as Asia/Dhaka or Europe/Berlin.", 2);
+        }
+        $zone = 'UTC';
+    }
+    date_default_timezone_set($zone);
 }
 
 function read_json(string $path): array
@@ -160,18 +239,19 @@ function files_in(string $dir, string $prefix = ''): array
     return $files;
 }
 
-/** Skill folders by name. A project skill replaces a core skill with the same name. */
+/**
+ * The skill folders handed to the coding tools, by name. A project skill replaces a core skill with the
+ * same name. A skill the project switched off ("skills_off") and a draft from the pattern log are left out.
+ */
 function skill_sources(string $ws): array
 {
     $skills = [];
-    foreach ([core_dir() . '/skills', "$ws/project/skills"] as $root) {
-        foreach (is_dir($root) ? scandir($root) : [] as $name) {
-            if ($name[0] !== '.' && is_file("$root/$name/SKILL.md")) {
-                $skills[$name] = "$root/$name";
-            }
+    foreach (all_skills($ws) as $name => $skill) {
+        $forMode = $skill['source'] === 'core' ? (SKILL_MODES[$name] ?? null) : null;
+        if (!$skill['off'] && !$skill['draft'] && ($forMode === null || $forMode === mode_of(read_json("$ws/project/muster.json")))) {
+            $skills[$name] = $skill['dir'];
         }
     }
-    ksort($skills);
     return $skills;
 }
 
@@ -185,21 +265,24 @@ function desired_files(string $ws, array $tools): array
                 $desired[TOOLS[$tool] . "/$name/$rel"] = (string) file_get_contents($abs);
             }
         }
+        if ($tool === 'claude') {
+            $desired += role_files($ws);
+        }
     }
     ksort($desired);
     return $desired;
 }
 
-function agents_block(): string
+function agents_block(string $mode = 'setup'): string
 {
-    $body = trim((string) file_get_contents(core_dir() . '/templates/workspace/AGENTS.block.md'));
+    $body = trim((string) file_get_contents(core_dir() . '/templates/workspace/' . ($mode === 'vigilant' ? 'AGENTS.vigilant.md' : 'AGENTS.block.md')));
     return BLOCK_BEGIN . "\n" . $body . "\n" . BLOCK_END;
 }
 
 /** AGENTS.md with the Muster block in place; everything outside the block is the developer's. */
-function agents_with_block(?string $current): string
+function agents_with_block(?string $current, string $mode = 'setup'): string
 {
-    $block = agents_block();
+    $block = agents_block($mode);
     if ($current === null) {
         return $block . "\n\n" . (string) file_get_contents(core_dir() . '/templates/workspace/AGENTS.project.md');
     }
@@ -270,7 +353,7 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
 
     $agentsPath = "$ws/AGENTS.md";
     $current = is_file($agentsPath) ? (string) file_get_contents($agentsPath) : null;
-    $next = agents_with_block($current);
+    $next = agents_with_block($current, mode_of(read_json("$ws/project/muster.json")));
     if ($next !== $current) {
         $report[] = ($current === null ? 'added    ' : 'updated  ') . 'AGENTS.md (the Muster block)';
         if (!$check) {
@@ -314,6 +397,7 @@ function cmd_init(array $opts): int
         }
     }
     $tools = array_values(array_unique($tools));
+    $mode = check_mode((string) ($opts['mode'] ?? 'setup'));
 
     $links = [];
     foreach (['website', 'blog', 'docs'] as $kind) {
@@ -335,8 +419,18 @@ function cmd_init(array $opts): int
         'repos' => array_values($entries),
         'links' => $links,
         'tools' => $tools,
+        'mode' => $mode,
+        'merge_gate' => $mode === 'vigilant' ? 'project' : 'reviewed-pr',
         'roles' => new \stdClass(),
     ]);
+    if ($mode === 'vigilant') {
+        write_file("$ws/project/workflow.md", (string) file_get_contents(core_dir() . '/templates/workspace/project/workflow.md'));
+    }
+    foreach (missing_project_files($ws) as $name => $rel) {
+        if ($name !== 'rules') {
+            write_file("$ws/$rel", (string) file_get_contents(template_path($name)));
+        }
+    }
     foreach (['cards', 'skills'] as $d) {
         write_file("$ws/project/$d/.gitkeep", '');
     }
@@ -375,7 +469,9 @@ function cmd_init(array $opts): int
     if ($missing) {
         out('Not given, left empty in project/muster.json: ' . implode(', ', $missing) . ' link');
     }
-    out('Next: open your coding tool in this folder and run the setup skill.');
+    out($mode === 'vigilant'
+        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: open your coding tool here and run the read-project skill; it fills project/workflow.md.'
+        : 'Next: open your coding tool in this folder and run the setup skill.');
     return 0;
 }
 
@@ -387,6 +483,9 @@ function cmd_update(array $opts): int
     $report = sync_generated($ws, $config['tools'] ?? ['claude'], $check, !empty($opts['force']));
     foreach ($report as $line) {
         out($line);
+    }
+    foreach (missing_project_files($ws) as $name => $rel) {
+        out("missing  $rel (yours to keep; create it with: muster template $name)");
     }
     $v = version();
     out($report ? '' : 'Nothing to change.');
@@ -402,6 +501,7 @@ function cmd_status(array $opts): int
     $v = version();
     out("Project:   " . ($config['name'] ?? '?'));
     out("Workspace: generated from Muster " . ($lock['muster']['version'] ?? '?') . "; installed core is {$v['version']}");
+    out('Mode:      ' . mode_of($config));
     out("Tools:     " . implode(', ', $config['tools'] ?? []));
     foreach ($config['repos'] ?? [] as $repo) {
         out("Repo:      {$repo['name']} " . (is_dir("$ws/{$repo['path']}") ? "({$repo['path']})" : '(not cloned)'));
@@ -441,8 +541,25 @@ function main(array $argv): int
 {
     $command = $argv[1] ?? 'help';
     try {
+        use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose'], true)) {
+            stop("unexpected argument: {$opts['_'][0]}", 2);
+        }
+        $watch = in_array($command, ['init', 'mode', 'help', 'version'], true) ? null : watch_start($opts);
         switch ($command) {
+            case 'mode':
+                return cmd_mode($opts);
+            case 'verify':
+                return cmd_verify($opts);
+            case 'propose':
+                return cmd_propose($opts);
+            case 'invariants':
+                return cmd_invariants($opts);
+            case 'workflow':
+                return cmd_workflow($opts);
+            case 'context':
+                return cmd_context($opts);
             case 'init':
                 return cmd_init($opts);
             case 'update':
@@ -452,6 +569,40 @@ function main(array $argv): int
                 return cmd_scan($opts);
             case 'status':
                 return cmd_status($opts);
+            case 'role':
+                return cmd_role($opts);
+            case 'check':
+                return cmd_check($opts);
+            case 'run':
+                return cmd_run($opts);
+            case 'report':
+                return cmd_report($opts);
+            case 'prepare':
+                return cmd_prepare($opts);
+            case 'finding':
+                return cmd_finding($opts);
+            case 'env':
+                return cmd_env($opts);
+            case 'template':
+                return cmd_template($opts);
+            case 'decision':
+                return cmd_decision($opts);
+            case 'gate':
+                return cmd_gate($opts);
+            case 'page':
+                return cmd_page($opts);
+            case 'serve':
+                return cmd_serve($opts);
+            case 'task':
+                return cmd_task($opts);
+            case 'pattern':
+                return cmd_pattern($opts);
+            case 'skill':
+                return cmd_skill($opts);
+            case 'secrets':
+                return cmd_secrets($opts);
+            case 'audit':
+                return cmd_audit($opts);
             case 'self-update':
                 return cmd_self_update();
             case 'version':
@@ -469,5 +620,9 @@ function main(array $argv): int
     } catch (Stop $e) {
         fwrite(STDERR, 'muster: ' . $e->getMessage() . "\n");
         return $e->getCode() ?: 1;
+    } finally {
+        if (($watch ?? null) !== null && watch_end($watch, $command)) {
+            return 3;
+        }
     }
 }

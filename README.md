@@ -9,11 +9,16 @@ documentation. Muster gathers all of it in one workspace and gives the developer
 build, review and check work across them.
 
 **Status: early.** The `muster` command can create a workspace, scan its repos and keep it updated, and
-the `setup` and `read-project` skills exist. The plan, build, review and security parts are not built yet.
+the skills for setup, reading a project, planning, building, reviewing, testing and blog posts exist, with
+roles, a checks runner, a report page, a secrets guard and scan, a security audit, and a built-in test
+site per task (WordPress with multisite and PHP 8.1 and newer side by side, and a first Laravel recipe;
+needs Docker), and a log of repeated work that suggests new skills. The second-model runner is not
+built yet.
 
 ## Install
 
-Muster needs PHP 8.1 or newer and git.
+Muster needs PHP 8.1 or newer and git. The secrets guard needs gitleaks, and the built-in test site needs
+Docker; everything else works without them.
 
 ```
 git clone <this repo's link> ~/.muster

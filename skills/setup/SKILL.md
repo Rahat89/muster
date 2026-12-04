@@ -43,7 +43,42 @@ section, a scan fact). Propose only what the evidence supports:
 - **Roles**, role first: `build-<repo>`, `qa-<repo>`, `review`. Only the roles this project needs. Offer
   the plain names as the default and ask once whether the developer wants aliases.
 - **Checks per repo**: the lint, type, test and build commands from each card's "Commands" table, exactly
-  as the repo defines them.
+  as the repo defines them. Start from `muster propose <repo>`: it reads the repo's lock files and scripts
+  and prints the setup lines and gates, for PHP, JavaScript and Node services alike. Compare it with the
+  card, show the developer, then `muster propose <repo> --write`. Each one is a gate: `"name"`, `"run"`, and what you can show from the repo:
+  - `"level"`: `fast` (lint, types, unit tests: every commit) or `full` (builds, slow suites: before the
+    shared branch). `"quick"`: the same check on changed files only, with `{files}` where the paths go.
+  - `"timeout"` in seconds, from a timed run, not a guess. `"needs"`: a command that proves the
+    precondition (installed packages, a running service), with `"fix"`: the command that meets it.
+  - `"where"`: `hosted` for a gate that can only run in the project's hosted checks (a version matrix, a
+    browser grid), `both` for one that runs in both. Read the hosted checks' files to fill this in; never
+    leave a hosted gate out, and never change the hosted checks.
+  - A gate that is already red on the base branch: run `muster check baseline <repo> <gate> --match
+    "<pattern for one finding>"` and show the developer the count. A gate that has never passed:
+    propose `"pending": true` and let the developer decide. Neither is yours to set quietly.
+  Finish with `muster check verify`: it names every gate whose script the repo does not have.
+- **Invariants** (`project/invariants.md`): ask the developer for the promises the product must never
+  break, and for each find the test that guards it and the paths that trigger it. A promise with no test
+  is written down as unguarded, and a task to add the test is proposed. Do not invent promises.
+- **Internal paths per repo** (`"internal"` in `project/muster.json`): folders that hold plans, notes or
+  decisions and must not ship. `muster scan` warns when the repo's `.distignore` does not cover one.
+- **Setup commands per repo** (`"setup"` in `project/muster.json`): the install steps from the card, in
+  order, so `muster prepare <repo>` can make a fresh clone ready for its checks and commit hooks.
+- **A test environment** (`"env"` in `project/muster.json`). For a WordPress project propose the built-in
+  one: `"stack": "wordpress"`, with the WordPress, PHP and database versions written out (take them from
+  the plugin header and the repo card; PHP 8.1 or newer, never `latest`), the repos to mount, the
+  multisite mode, and the WP-CLI lines to run after install. Run `muster env doctor` and show its output.
+  A project with its own way of starting a site gives an `up` and a `down` command in `"env"` and that
+  form wins. If neither is possible, say so: browser checks will be reported as not tested.
+- **The merge gate** (`"merge_gate"` in `project/muster.json`): `reviewed-pr`, `self-merge-pr` or `direct`.
+  Read it from the repos (instruction files, a contributing guide, the hosted checks' triggers, recent
+  history) and say what you found, with the source. Do not default a project that commits directly to
+  pull requests.
+- **The time zone** (`"timezone"`), so every date Muster shows is the developer's local date.
+- **The definition of done** (`project/done.md`): about six lines, taken from what the repos already
+  demand. Replace the starting lines; do not just keep them.
+- **The first decisions** (`project/decisions.md`): rulings the repos state as fixed, each added with
+  `muster decision add` and its source, and anything the repos leave open that work will hit, as `open`.
 - **The loop** for a task: plan, build, review, and which checks run at each size of task.
 - **Content work.** If the project has a blog or documentation, say whether the repo that builds it has
   its own writing skill (the card's "Blog and documentation" section). If it has, that skill stays in

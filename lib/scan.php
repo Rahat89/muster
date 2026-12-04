@@ -155,6 +155,18 @@ function scan_repo(string $repo): array
     $facts['docs'] = first_existing($repo, ['README.md', 'readme.txt', 'CHANGELOG.md', 'changelog.txt', 'CONTRIBUTING.md', 'docs']);
     $facts['env_example'] = first_existing($repo, ['.env.example', '.env.sample', '.env.dist']);
 
+    // Whether a build is repeatable: a lock file that is committed pins versions, one that is ignored does not.
+    $facts['locks'] = ['committed' => [], 'ignored' => []];
+    foreach (['composer.lock', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'] as $lock) {
+        [$tracked] = run(['git', 'ls-files', '--error-unmatch', $lock], $repo);
+        [$ignored] = run(['git', 'check-ignore', '-q', $lock], $repo);
+        if ($tracked === 0) {
+            $facts['locks']['committed'][] = $lock;
+        } elseif ($ignored === 0) {
+            $facts['locks']['ignored'][] = $lock;
+        }
+    }
+
     return $facts;
 }
 
@@ -162,15 +174,43 @@ function cmd_scan(array $opts): int
 {
     $ws = workspace_dir($opts);
     $config = read_json("$ws/project/muster.json");
+    $newest = 0;
+    $newestRepo = '';
     foreach ($config['repos'] ?? [] as $repo) {
         $path = "$ws/{$repo['path']}";
         if (!is_dir($path)) {
             out("skipped  {$repo['name']}: not cloned at {$repo['path']}");
             continue;
         }
-        $facts = ['repo' => $repo['name'], 'scanned' => gmdate('Y-m-d\TH:i:s\Z')] + scan_repo($path);
+        $facts = ['repo' => $repo['name'], 'scanned' => date('c')] + scan_repo($path);
         write_json("$ws/project/scan/{$repo['name']}.json", $facts);
         out("scanned  {$repo['name']}: " . (implode(', ', array_keys($facts['stacks'])) ?: 'no known stack found') . " -> project/scan/{$repo['name']}.json");
+        [$code, $stamp] = run(['git', 'log', '-1', '--format=%ct'], $path);
+        if ($code === 0 && (int) $stamp > $newest) {
+            $newest = (int) $stamp;
+            $newestRepo = $repo['name'];
+        }
+    }
+    foreach (verify_gates($ws, $config) as $problem) {
+        out("warning  $problem");
+    }
+    foreach (habit_warnings($ws, $config) as $warning) {
+        out("warning  $warning");
+    }
+    if (mode_of($config) === 'vigilant') {
+        foreach (is_file("$ws/project/workflow.md") ? workflow_state($ws) : ['project/workflow.md' => 'missing'] as $section => $state) {
+            if (in_array($state, ['unfilled', 'no source', 'missing'], true)) {
+                out("warning  workflow profile: \"$section\" is $state (muster workflow)");
+            }
+        }
+    }
+    $handoff = "$ws/project/handoff.md";
+    $allowed = (int) ($config['handoff_stale_days'] ?? 3);
+    if (is_file($handoff) && $newest > 0) {
+        $days = intdiv($newest - (int) filemtime($handoff), 86400);
+        if ($days > $allowed) {
+            out("warning  project/handoff.md is $days days older than the newest commit (in $newestRepo). A stale handoff is a defect: update it, or the next session starts from an old state.");
+        }
     }
     return 0;
 }
