@@ -195,8 +195,9 @@ function node_pg_up(array $settings, array &$pg): void
     } elseif ($state !== 'running') {
         docker('start', $pg['name']);
     }
+    // Over TCP, not the socket: while the image sets itself up, a temporary server answers on the socket only and then stops.
     $pg['port'] = preg_match('/:(\d+)\s*$/m', docker('port', $pg['name'], '5432/tcp')[1], $m) ? (int) $m[1] : 0;
-    if ($pg['port'] === 0 || !wait_until(fn () => docker('exec', $pg['name'], 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', 'select 1')[0] === 0, 90)) {
+    if ($pg['port'] === 0 || !wait_until(fn () => docker('exec', $pg['name'], 'psql', '-h', '127.0.0.1', '-U', 'muster', '-d', 'postgres', '-Atc', 'select 1')[0] === 0, 90)) {
         stop("the task's Postgres did not become ready in 90 seconds. See: docker logs {$pg['name']}");
     }
 }
@@ -297,8 +298,8 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
         if ($settings['database'] !== null) {
             node_pg_up($settings, $pg);
             foreach ([$database, $database . '_test'] as $name) {
-                if (!str_contains(docker('exec', $pg['name'], 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', "select 1 from pg_database where datname='$name'")[1], '1')
-                    && docker('exec', $pg['name'], 'createdb', '-U', 'muster', $name)[0] !== 0) {
+                if (!str_contains(docker('exec', $pg['name'], 'psql', '-h', '127.0.0.1', '-U', 'muster', '-d', 'postgres', '-Atc', "select 1 from pg_database where datname='$name'")[1], '1')
+                    && docker('exec', $pg['name'], 'createdb', '-h', '127.0.0.1', '-U', 'muster', $name)[0] !== 0) {
                     stop("the database $name could not be created. See: docker logs {$pg['name']}");
                 }
             }
