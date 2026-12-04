@@ -25,7 +25,7 @@ it. You change no code.
 6. Check that what is committed is what runs. If the repo commits built files, compare them with the
    source: search the committed bundle for a string the change added and one it removed. A source change
    with a stale bundle means a tester sees the old behaviour.
-7. Run the repo's checks (`muster check <repo> --quick --run <run>`). Read the failures.
+7. Run the repo's checks (`muster check <repo> --level fast --run <run>`). Read the failures.
 8. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
 

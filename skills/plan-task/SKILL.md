@@ -13,6 +13,11 @@ cannot ask, so a question that reaches it is a planning miss. The result is one 
 Pick a short slug for the task and run `muster run <slug>`. It creates `runs/<date>-<slug>/` with
 `brief.md` to fill in. Everything about this task goes in that folder from now on.
 
+Once the scope and the size are known, record them: `muster run <slug> --repo <repo> [--repo <repo>]
+--size trivial|small|standard|large`, with `--risky` when the task touches payments, sign-in, licensing,
+a migration or a privileged action. The checks and the merge gate read these: a trivial or small task
+needs a `fast` pass in each repo, anything else and anything risky needs a `full` one.
+
 ## 2. Scope
 
 - If the developer named the scope (repos, folders, files), use it as a hard boundary. Do not read or

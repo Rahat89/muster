@@ -43,7 +43,18 @@ section, a scan fact). Propose only what the evidence supports:
 - **Roles**, role first: `build-<repo>`, `qa-<repo>`, `review`. Only the roles this project needs. Offer
   the plain names as the default and ask once whether the developer wants aliases.
 - **Checks per repo**: the lint, type, test and build commands from each card's "Commands" table, exactly
-  as the repo defines them.
+  as the repo defines them. Each one is a gate: `"name"`, `"run"`, and what you can show from the repo:
+  - `"level"`: `fast` (lint, types, unit tests: every commit) or `full` (builds, slow suites: before the
+    shared branch). `"quick"`: the same check on changed files only, with `{files}` where the paths go.
+  - `"timeout"` in seconds, from a timed run, not a guess. `"needs"`: a command that proves the
+    precondition (installed packages, a running service), with `"fix"`: the command that meets it.
+  - `"where"`: `hosted` for a gate that can only run in the project's hosted checks (a version matrix, a
+    browser grid), `both` for one that runs in both. Read the hosted checks' files to fill this in; never
+    leave a hosted gate out, and never change the hosted checks.
+  - A gate that is already red on the base branch: run `muster check baseline <repo> <gate> --match
+    "<pattern for one finding>"` and show the developer the count. A gate that has never passed:
+    propose `"pending": true` and let the developer decide. Neither is yours to set quietly.
+  Finish with `muster check verify`: it names every gate whose script the repo does not have.
 - **Setup commands per repo** (`"setup"` in `project/muster.json`): the install steps from the card, in
   order, so `muster prepare <repo>` can make a fresh clone ready for its checks and commit hooks.
 - **A test environment** (`"env"` in `project/muster.json`). For a WordPress project propose the built-in

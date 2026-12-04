@@ -273,7 +273,7 @@ check('a project without Claude Code saves the role and writes no Claude Code fi
 echo "check\n";
 $cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
 $cfg['checks'] = ['acme-booking' => [
-    ['name' => 'ok', 'run' => 'echo fine'],
+    ['name' => 'ok', 'run' => "printf '%s%s\\n' fi ne"],
     ['name' => 'where', 'run' => 'pwd'],
     ['name' => 'bad', 'run' => 'echo boom; exit 3'],
     ['name' => 'slow', 'run' => 'echo slowfull', 'slow' => true, 'quick' => 'echo slowquick'],
@@ -354,7 +354,7 @@ check('prepare stops at the first command that fails, shows its output and exits
 check('prepare with nothing configured says so and exits 0', $code === 0 && str_contains($out, 'no setup'), $out);
 $started = microtime(true);
 [$code, $out] = muster($core, $ws, 'check', 'acme-booking');
-check('a check that runs past its timeout is stopped and reported as failed', $code === 1 && (bool) preg_match('/^FAIL\s+hang\b.*\n?.*timed out after 1s/m', $out) && microtime(true) - $started < 5, $out);
+check('a check that runs past its timeout is stopped and reported as timed out', $code === 1 && (bool) preg_match('/^TIME\s+hang\b.*\n?.*timed out after 1s/m', $out) && microtime(true) - $started < 5, $out);
 check('the checks after a timed-out one still run', (bool) preg_match('/^PASS\s+ok\b/m', $out), $out);
 
 put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'Stale bundle', 'file' => 'c.js', 'line' => 1, 'evidence' => 'grep']]]));
@@ -520,6 +520,121 @@ check('task close marks the run closed and keeps its folder', $code === 0 && !em
 check('a closed run is no longer listed as open', $code === 0 && !str_contains($out, 'far-east') && str_contains($out, 'far-west'), $out);
 [$code, $out] = muster($core, $gws, 'task', 'close', 'no-such');
 check('task close for a run that does not exist exits 2', $code === 2, $out);
+
+echo "the check set: levels, a pass record per commit, honest outcomes\n";
+$cws = "$tmp/ws-checks";
+mkdir($cws);
+muster($core, $cws, 'init', '--name', 'chk', '--repo', $repoA);
+$crepo = "$cws/repos/acme-booking";
+$cset = function (array $gates, array $more = []) use ($cws) {
+    $cfg = json_decode((string) file_get_contents("$cws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$cws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$clog = fn (string $name): string => trim((string) @file_get_contents("$cws/runs/checks/acme-booking/$name.log"));
+$cset([
+    ['name' => 'lint', 'run' => 'echo lint-ran', 'level' => 'fast'],
+    ['name' => 'suite', 'run' => 'echo suite-ran', 'level' => 'full'],
+    ['name' => 'style', 'run' => 'echo style-all', 'level' => 'full', 'quick' => 'echo style-on {files}'],
+]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
+check('level fast runs the fast gates and names the others as skipped', $code === 0 && (bool) preg_match('/^PASS\s+lint\b/m', $out) && (bool) preg_match('/^SKIP\s+suite\b/m', $out) && (bool) preg_match('/^SKIP\s+style\b/m', $out), $out);
+check('each gate line carries its command', (bool) preg_match('/^PASS\s+lint\s+[\d.]+s\s+echo lint-ran$/m', $out), $out);
+check('the run ends with one overall line that names the repo, the level and the commit', (bool) preg_match('/^RESULT\s+acme-booking\s+fast:\s+pass\b.*\b[0-9a-f]{7}\b/m', $out), $out);
+put("$crepo/changed.php", "<?php\n");
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'quick');
+check('level quick runs a gate\'s changed-files form on the changed files only', $code === 0 && $clog('style') === 'style-on changed.php' && (bool) preg_match('/^SKIP\s+suite\b/m', $out) && (bool) preg_match('/^PASS\s+lint\b/m', $out), $out . $clog('style'));
+unlink("$crepo/changed.php");
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'quick');
+check('with no changed files, a changed-files gate is skipped and says why', $code === 0 && (bool) preg_match('/^SKIP\s+style\b.*no changed files/m', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking', '--level', 'huge');
+check('an unknown level is refused with the three that exist', $code === 2 && str_contains($out, 'quick') && str_contains($out, 'fast') && str_contains($out, 'full'), $out);
+
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('before a full run, status says there is no full pass at HEAD and exits 1', $code === 1 && (bool) preg_match('/no (full )?pass/i', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+[, $sha] = git($crepo, 'rev-parse', '--short', 'HEAD');
+check('a plain run is level full and passes', $code === 0 && (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+pass/m', $out) && $clog('suite') === 'suite-ran' && $clog('style') === 'style-all', $out);
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('after it, status reports a full pass at the HEAD commit', $code === 0 && str_contains($out, trim($sha)) && str_contains($out, 'full'), $out);
+put("$crepo/more.php", "<?php\n");
+git($crepo, 'add', 'more.php');
+git($crepo, 'commit', '-q', '--no-verify', '-m', 'more');
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a new commit has no pass: the record is tied to the commit', $code === 1, $out);
+muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
+[$c1] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'fast');
+[$c2] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a fast pass counts as fast and not as full', $c1 === 0 && $c2 === 1);
+put("$crepo/dirty.php", "<?php\n");
+muster($core, $cws, 'check', 'acme-booking');
+[$code, $out] = muster($core, $cws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a pass on a tree with uncommitted changes does not count for the commit', $code === 1 && (bool) preg_match('/uncommitted/i', $out), $out);
+unlink("$crepo/dirty.php");
+
+$cset([
+    ['name' => 'hang', 'run' => 'sleep 6', 'timeout' => 1],
+    ['name' => 'deps', 'run' => 'echo with-deps', 'needs' => 'test -f .installed', 'fix' => 'touch .installed'],
+    ['name' => 'new-gate', 'run' => 'echo not-yet; exit 1', 'pending' => true],
+    ['name' => 'ok', 'run' => "printf '%s%s\\n' al pha"],
+]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a gate past its limit ends as TIME, not as a plain failure', (bool) preg_match('/^TIME\s+hang\b/m', $out), $out);
+check('a gate whose precondition is not met ends as SETUP and names the command that fixes it', (bool) preg_match('/^SETUP\s+deps\b/m', $out) && str_contains($out, 'touch .installed') && $clog('deps') !== 'with-deps', $out);
+check('a pending gate is shown and does not fail the run by itself', (bool) preg_match('/^PEND\s+new-gate\b/m', $out), $out);
+check('the overall line counts each outcome and the run fails', $code === 1 && (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+fail\b.*1 passed.*1 timed out.*1 setup.*1 pending/m', $out), $out);
+check('a passing gate\'s output is not printed', $clog('ok') === 'alpha' && !str_contains($out, 'alpha'), $out);
+$cset([['name' => 'new-gate', 'run' => 'echo not-yet; exit 1', 'pending' => true], ['name' => 'ok', 'run' => 'true']]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a run whose only failure is a pending gate passes', $code === 0 && (bool) preg_match('/^RESULT.*:\s+pass/m', $out), $out);
+
+$cset([['name' => 'old-debt', 'run' => "printf 'ERROR a\\nERROR b\\nnote\\n'; exit 1", 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a gate at its baseline passes, and the line says the count', $code === 0 && (bool) preg_match('/^PASS\s+old-debt\b.*2 finding.*baseline 2/m', $out), $out);
+$cset([['name' => 'old-debt', 'run' => "printf 'ERROR a\\nERROR b\\nERROR c\\n'; exit 1", 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('one finding more than the baseline fails', $code === 1 && (bool) preg_match('/^FAIL\s+old-debt\b.*3 finding.*baseline 2/m', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', 'baseline', 'acme-booking', 'old-debt', '--match', '^ERROR');
+$stored = json_decode((string) file_get_contents("$cws/project/muster.json"), true)['checks']['acme-booking'][0]['baseline'] ?? [];
+check('check baseline stores the current count with the date and the commit in the project config', $code === 0 && ($stored['count'] ?? null) === 3 && ($stored['date'] ?? null) === date('Y-m-d') && strlen((string) ($stored['commit'] ?? '')) >= 7, $out . json_encode($stored));
+
+$cset([['name' => 'unit', 'run' => 'true'], ['name' => 'matrix', 'run' => 'true', 'where' => 'hosted'], ['name' => 'types', 'run' => 'true', 'where' => 'both']]);
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('a hosted-only gate is not run locally and is named after the run', $code === 0 && (bool) preg_match('/^HOST\s+matrix\b/m', $out) && (bool) preg_match('/not covered locally.*matrix/is', $out) && (bool) preg_match('/^PASS\s+types\b/m', $out), $out);
+check('a local pass is not called a complete pass when hosted-only gates exist', (bool) preg_match('/^RESULT.*local pass/m', $out), $out);
+
+$cset([['name' => 'js', 'run' => 'npm run nope'], ['name' => 'php', 'run' => 'composer test'], ['name' => 'build', 'run' => 'pnpm build'], ['name' => 'raw', 'run' => 'php -l acme-booking.php']]);
+[$code, $out] = muster($core, $cws, 'check', 'verify');
+check('check verify flags a gate whose script is not in the repo, and leaves the others', $code === 1 && (bool) preg_match('/js\b.*nope/', $out) && !preg_match('/^\S*\s*php\b.*missing/m', $out) && !str_contains($out, 'raw'), $out);
+check('check verify knows a package script when it exists', !preg_match('/build\b.*missing/', $out), $out);
+[$code, $out] = muster($core, $cws, 'scan');
+check('scan runs the same check and warns', $code === 0 && (bool) preg_match('/warning.*js.*nope/i', $out), $out);
+
+$cset([['name' => 'lint', 'run' => 'true', 'level' => 'fast'], ['name' => 'suite', 'run' => 'true', 'level' => 'full']]);
+[$code, $out] = muster($core, $cws, 'run', 'big-task', '--repo', 'acme-booking', '--size', 'standard');
+$bigRun = json_decode((string) file_get_contents("$cws/runs/" . date('Y-m-d') . '-big-task/run.json'), true);
+check('run records the task\'s repos and size', $code === 0 && ($bigRun['repos'] ?? null) === ['acme-booking'] && ($bigRun['size'] ?? null) === 'standard', $out);
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
+check('the merge gate is refused for a task that is not small without a full pass at HEAD', $code === 1 && str_contains($out, 'acme-booking') && (bool) preg_match('/full/', $out), $out);
+[$code, $out] = muster($core, $cws, 'check', '--task', 'big-task');
+check('check --task runs the level the task needs in each of its repos and prints one line per repo', $code === 0 && (bool) preg_match('/^TASK\s+big-task\b.*pass/m', $out) && (bool) preg_match('/acme-booking\s+full\s+pass/', $out), $out);
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
+check('after the full pass, the merge gate is open for that task', $code === 0, $out);
+muster($core, $cws, 'run', 'tiny-task', '--repo', 'acme-booking', '--size', 'small');
+put("$crepo/tiny.php", "<?php\n");
+git($crepo, 'add', 'tiny.php');
+git($crepo, 'commit', '-q', '--no-verify', '-m', 'tiny');
+[$c1] = muster($core, $cws, 'gate', '--task', 'tiny-task');
+muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
+[$c2] = muster($core, $cws, 'gate', '--task', 'tiny-task');
+check('a small task needs a fast pass, not a full one', $c1 === 1 && $c2 === 0);
+muster($core, $cws, 'run', 'risky-task', '--repo', 'acme-booking', '--size', 'small', '--risky');
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'risky-task');
+check('a small task in a risky area still needs the full pass', $code === 1 && str_contains($out, 'full'), $out);
 
 echo "pattern log and skill use\n";
 $pws = "$tmp/ws-pat";
