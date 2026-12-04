@@ -14,7 +14,10 @@ them. Muster gives you context and checks from outside the repos; it adds nothin
    is unknown. Never work from a guess about the branch model, the commit rules or the merge gate.
 2. `muster run <slug> --repo <repo> [--repo <repo>] --size <size>`, then `muster context --repo <repo>`
    for the same repos. Read what it lists, in its order, and no further than the task needs.
-3. Read the project's decision record and its current-state file where `project/workflow.md` names them.
+3. When another task is already in flight in the same repo, or the developer wants this one kept apart,
+   give it its own checkout: `muster work <slug> <repo> --branch <name>`, with the branch named by the
+   project's own rule. Work there, not in the repo's main checkout.
+4. Read the project's decision record and its current-state file where `project/workflow.md` names them.
    A task that touches an open decision stops until the developer rules.
 
 ## The task
