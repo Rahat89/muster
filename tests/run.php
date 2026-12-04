@@ -7,6 +7,9 @@
  */
 declare(strict_types=1);
 
+// The command shows local dates: the project's time zone, else the machine's TZ, else UTC. The tests do the same.
+date_default_timezone_set(in_array((string) getenv('TZ'), DateTimeZone::listIdentifiers(), true) ? (string) getenv('TZ') : 'UTC');
+
 $root = dirname(__DIR__);
 $tmp = sys_get_temp_dir() . '/muster-tests-' . getmypid();
 $results = ['pass' => 0, 'fail' => 0];
@@ -297,7 +300,7 @@ check('check with nothing configured says so and exits 0', $code === 0 && str_co
 
 echo "run and report\n";
 [$code, $out] = muster($core, $ws, 'run', 'my-task');
-$runDir = "$ws/runs/" . gmdate('Y-m-d') . '-my-task';
+$runDir = "$ws/runs/" . date('Y-m-d') . '-my-task';
 check('run creates a dated run folder with a brief, run.json and reports/', $code === 0 && is_file("$runDir/brief.md") && is_file("$runDir/run.json") && is_dir("$runDir/reports") && str_contains($out, 'my-task'), $out);
 file_put_contents("$runDir/brief.md", "my brief\n");
 [$code, $out] = muster($core, $ws, 'run', 'my-task');
@@ -391,6 +394,133 @@ put("$ws/repos/acme-booking/.gitignore", "package-lock.json\nyarn.lock\n");
 $scan = json_decode((string) file_get_contents("$ws/project/scan/acme-booking.json"), true);
 check('scan says which lock files are committed and which are ignored', in_array('pnpm-lock.yaml', $scan['locks']['committed'] ?? [], true) && in_array('package-lock.json', $scan['locks']['ignored'] ?? [], true) && !in_array('pnpm-lock.yaml', $scan['locks']['ignored'] ?? [], true), json_encode($scan['locks'] ?? null));
 
+echo "project files: decisions, done, handoff, merge gate, time zone, pages, task close\n";
+$gws = "$tmp/ws-gate";
+mkdir($gws);
+[$code, $out] = muster($core, $gws, 'init', '--name', 'gate', '--repo', $repoA);
+check('init writes the decision ledger, the definition of done and the handoff into project/', $code === 0 && is_file("$gws/project/decisions.md") && is_file("$gws/project/done.md") && is_file("$gws/project/handoff.md"), $out);
+$gcfg = fn () => json_decode((string) file_get_contents("$gws/project/muster.json"), true);
+$gset = function (array $more) use ($gws) {
+    $cfg = json_decode((string) file_get_contents("$gws/project/muster.json"), true);
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    if (empty($cfg['roles'])) {
+        $cfg['roles'] = new stdClass();
+    }
+    file_put_contents("$gws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+check('a new project\'s merge gate is a reviewed pull request', ($gcfg()['merge_gate'] ?? null) === 'reviewed-pr');
+unlink("$gws/project/done.md");
+[$code, $out] = muster($core, $gws, 'update');
+check('update says which project file is missing and does not create it', $code === 0 && str_contains($out, 'project/done.md') && !is_file("$gws/project/done.md"), $out);
+[$code, $out] = muster($core, $gws, 'template', 'done');
+check('template writes a missing project file from its template', $code === 0 && is_file("$gws/project/done.md"), $out);
+file_put_contents("$gws/project/done.md", "mine\n");
+[$code, $out] = muster($core, $gws, 'template', 'done');
+check('template never overwrites a project file that exists', $code !== 0 && trim((string) file_get_contents("$gws/project/done.md")) === 'mine', $out);
+
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'Prices are stored in minor units', '--status', 'locked', '--by', 'owner');
+check('decision add writes a numbered ruling with its date, status and who ruled', $code === 0 && (bool) preg_match('/^\| D1 \| \d{4}-\d{2}-\d{2} \| locked \| owner \| Prices are stored in minor units \|/m', (string) file_get_contents("$gws/project/decisions.md")), $out . file_get_contents("$gws/project/decisions.md"));
+muster($core, $gws, 'decision', 'add', 'Which payment provider comes first?', '--status', 'open', '--blocks', 'checkout work');
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'x', '--status', 'maybe');
+check('a decision status outside locked, provisional, open, rejected is refused', $code === 2 && str_contains($out, 'provisional'), $out);
+[$code, $out] = muster($core, $gws, 'decision', 'list', '--status', 'open');
+check('decision list --status open shows the open questions and what they block', $code === 0 && str_contains($out, 'D2') && str_contains($out, 'checkout work') && !str_contains($out, 'D1 '), $out);
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'Prices are stored as decimals after all', '--status', 'locked', '--by', 'owner', '--amends', 'D1');
+$ledger = (string) file_get_contents("$gws/project/decisions.md");
+check('a later ruling amends an earlier one by reference; the earlier line is left as written', $code === 0 && str_contains($ledger, 'amends D1') && str_contains($ledger, 'Prices are stored in minor units'), $ledger);
+[$code, $out] = muster($core, $gws, 'decision', 'add', 'y', '--status', 'locked', '--amends', 'D9');
+check('amending a decision that does not exist is refused', $code === 2 && str_contains($out, 'D9'), $out);
+
+[$code, $out] = muster($core, $gws, 'gate');
+check('gate says what stands between a change and the shared branch: a reviewed pull request by default', $code === 0 && str_contains($out, 'reviewed-pr') && (bool) preg_match('/only the developer merges/i', $out), $out);
+$gset(['merge_gate' => 'self-merge-pr']);
+[$code, $outSelf] = muster($core, $gws, 'gate');
+$gset(['merge_gate' => 'direct']);
+[$code2, $outDirect] = muster($core, $gws, 'gate');
+check('each of the three merge gates gives different instructions', $code === 0 && $code2 === 0 && str_contains($outSelf, 'self-merge-pr') && str_contains($outDirect, 'direct') && (bool) preg_match('/no pull request/i', $outDirect) && $outSelf !== $outDirect && $outSelf !== $out, $outSelf . $outDirect);
+[, $openNote] = muster($core, $gws, 'gate');
+check('gate names the open decisions, because work that touches one must stop', str_contains($openNote, 'D2'), $openNote);
+$gset(['merge_gate' => 'whenever']);
+[$code, $out] = muster($core, $gws, 'gate');
+check('an unknown merge gate is refused with the three that exist', $code === 2 && str_contains($out, 'reviewed-pr') && str_contains($out, 'direct'), $out);
+$gset(['merge_gate' => 'reviewed-pr']);
+
+$gset(['timezone' => 'Pacific/Kiritimati']);
+muster($core, $gws, 'run', 'far-east');
+$gset(['timezone' => 'Pacific/Pago_Pago']);
+muster($core, $gws, 'run', 'far-west');
+$east = (new DateTime('now', new DateTimeZone('Pacific/Kiritimati')))->format('Y-m-d');
+$west = (new DateTime('now', new DateTimeZone('Pacific/Pago_Pago')))->format('Y-m-d');
+check('dates follow the project\'s time zone, not UTC', is_dir("$gws/runs/$east-far-east") && is_dir("$gws/runs/$west-far-west") && $east !== $west, implode(' ', scandir("$gws/runs")));
+$gset(['timezone' => 'Mars/Olympus']);
+[$code, $out] = muster($core, $gws, 'run', 'nowhere');
+check('a time zone that does not exist is refused', $code === 2 && str_contains($out, 'Mars/Olympus'), $out);
+$gset(['timezone' => 'Pacific/Pago_Pago']);
+
+put("$gws/runs/$west-far-west/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [],
+    'done' => [['line' => 'Acceptance criteria pass', 'met' => 'yes', 'evidence' => 'tests/a.php'], ['line' => 'A state change has its undo', 'met' => 'no', 'evidence' => 'none found']]]));
+[$code, $out] = muster($core, $gws, 'report', 'far-west');
+$html = (string) @file_get_contents("$gws/runs/$west-far-west/report.html");
+check('a definition-of-done line that is not met blocks: "Fix first"', $code === 0 && str_contains($out, 'Fix first') && str_contains($html, 'A state change has its undo'), $out);
+put("$gws/runs/$west-far-west/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [], 'done' => [['line' => 'x', 'met' => 'perhaps']]]));
+[$code, $out] = muster($core, $gws, 'report', 'far-west');
+check('a done line must be met yes, no or n/a', $code === 1 && str_contains($out, 'met'), $out);
+
+put("$gws/runs/$west-far-west/brief.md", "# Brief: far west\n\nA paragraph with `code` and **bold**.\n\n## Scope\n\n- one\n- two <script>alert(1)</script>\n\n| A | B |\n|---|---|\n| 1 | 2 |\n");
+[$code, $out] = muster($core, $gws, 'page', "runs/$west-far-west/brief.md");
+$page = (string) @file_get_contents("$gws/runs/$west-far-west/brief.html");
+check('page turns a Markdown file into a page beside it: headings, lists, tables', $code === 0 && str_contains($page, '<h1') && str_contains($page, '<li>one</li>') && str_contains($page, '<td>1</td>') && str_contains($page, '<strong>bold</strong>'), $out . substr($page, -700));
+check('page escapes HTML found in the Markdown', str_contains($page, '&lt;script&gt;') && !str_contains($page, '<script>alert'));
+[$code, $out] = muster($core, $gws, 'page', 'runs/env/secret.json');
+check('page refuses a file that is not Markdown', $code === 2, $out);
+[$code, $out] = muster($core, $gws, 'page', '../outside.md');
+check('page refuses a path outside the workspace', $code === 2, $out);
+
+put("$gws/runs/env/secret.json", '{"db_password":"not-for-serving"}');
+$gset(['serve_port' => 18391]);
+$server = proc_open(['php', "$core/bin/muster", 'serve'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $serverPipes, $gws);
+$up = false;
+for ($i = 0; $i < 50 && !$up; $i++) {
+    usleep(100000);
+    $up = (bool) @fsockopen('127.0.0.1', 18391, $errno, $error, 0.2);
+}
+$fetch = function (string $path): array {
+    $body = @file_get_contents('http://127.0.0.1:18391/' . $path, false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]));
+    return [isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) ? (int) $m[1] : 0, (string) $body];
+};
+[$status, $body] = $fetch("runs/$west-far-west/brief.html");
+check('serve gives a page of the workspace an address on this machine', $up && $status === 200 && str_contains($body, '<h1'), "status $status");
+[$s1] = $fetch('runs/env/secret.json');
+[$s2] = $fetch('project/muster.json');
+[$s3] = $fetch("runs/$west-far-west/brief.md");
+[$s4] = $fetch('AGENTS.md');
+check('serve does not serve sign-in details, config, raw files or anything outside runs/ and project/', $s1 === 404 && $s2 === 404 && $s3 === 404 && $s4 === 404, "$s1 $s2 $s3 $s4");
+[$code, $out] = muster($core, $gws, 'page', "runs/$west-far-west/brief.md");
+check('with the server running, page prints the address to click', $code === 0 && str_contains($out, 'http://127.0.0.1:18391/runs/') && !str_contains($out, 'run `muster serve`'), $out);
+$st = proc_get_status($server);
+run(['pkill', '-P', (string) $st['pid']]);
+proc_terminate($server);
+proc_close($server);
+
+touch("$gws/project/handoff.md", time() - 10 * 86400);
+[$code, $out] = muster($core, $gws, 'scan');
+check('scan warns when the handoff is days older than the newest commit', $code === 0 && (bool) preg_match('/handoff.*older/i', $out), $out);
+touch("$gws/project/handoff.md");
+[$code, $out] = muster($core, $gws, 'scan');
+check('scan is quiet about a fresh handoff', $code === 0 && !preg_match('/handoff.*older/i', $out), $out);
+
+[$code, $out] = muster($core, $gws, 'task', 'list');
+check('task list shows the open runs', $code === 0 && str_contains($out, 'far-east') && str_contains($out, 'far-west'), $out);
+[$code, $out] = muster($core, $gws, 'task', 'close', 'far-east');
+$closed = json_decode((string) file_get_contents("$gws/runs/$east-far-east/run.json"), true);
+check('task close marks the run closed and keeps its folder', $code === 0 && !empty($closed['closed']) && is_file("$gws/runs/$east-far-east/brief.md"), $out);
+[$code, $out] = muster($core, $gws, 'task', 'list');
+check('a closed run is no longer listed as open', $code === 0 && !str_contains($out, 'far-east') && str_contains($out, 'far-west'), $out);
+[$code, $out] = muster($core, $gws, 'task', 'close', 'no-such');
+check('task close for a run that does not exist exits 2', $code === 2, $out);
+
 echo "pattern log and skill use\n";
 $pws = "$tmp/ws-pat";
 mkdir($pws);
@@ -398,7 +528,7 @@ muster($core, $pws, 'init', '--name', 'pat', '--repo', $repoA, '--no-clone');
 [$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'Raised the version in the header, package.json and readme', '--repo', 'acme-booking');
 $lines = array_values(array_filter(explode("\n", (string) @file_get_contents("$pws/project/patterns.jsonl"))));
 $first = json_decode($lines[0] ?? '', true);
-check('pattern add writes one line to project/patterns.jsonl with the key, what was done, the repo and the date', $code === 0 && count($lines) === 1 && ($first['key'] ?? null) === 'bump-plugin-version' && str_contains($first['what'] ?? '', 'Raised the version') && ($first['repo'] ?? null) === 'acme-booking' && ($first['date'] ?? null) === gmdate('Y-m-d'), $out);
+check('pattern add writes one line to project/patterns.jsonl with the key, what was done, the repo and the date', $code === 0 && count($lines) === 1 && ($first['key'] ?? null) === 'bump-plugin-version' && str_contains($first['what'] ?? '', 'Raised the version') && ($first['repo'] ?? null) === 'acme-booking' && ($first['date'] ?? null) === date('Y-m-d'), $out);
 check('pattern add says how many times the pattern has been logged, against the threshold', str_contains($out, '1 of 3'), $out);
 [$code, $out] = muster($core, $pws, 'pattern', 'add', 'Bad Key', 'x');
 check('a pattern key that is not lower-case words and dashes is refused', $code === 2, $out);
@@ -475,7 +605,7 @@ $envBase = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.1', '8.
     'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'after_install' => ['plugin activate acme-booking'], 'ports' => '18300-18309', 'max_sites' => 3];
 $setEnv($envBase);
 muster($core, $ews, 'run', 'env-task');
-$envRun = "$ews/runs/" . gmdate('Y-m-d') . '-env-task';
+$envRun = "$ews/runs/" . date('Y-m-d') . '-env-task';
 [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
 $compose = (string) @file_get_contents("$envRun/env/php8.1/compose.yml");
 check('env up --dry-run writes a Compose file for the first PHP version and starts nothing', $code === 0 && $compose !== '' && str_contains($out, 'dry run'), $out);
@@ -542,7 +672,8 @@ check('check --php below 8.1 is refused', $code === 2, $out);
 check('env doctor reports on Docker, the port range and .localhost names', (bool) preg_match('/Docker/i', $out) && str_contains($out, '18300') && str_contains($out, '.localhost'), $out);
 
 echo "env: with Docker\n";
-[$dockerOk] = run(['docker', 'info']);
+// MUSTER_TESTS_NO_DOCKER=1 skips the tests that start containers, for a quick run while working.
+[$dockerOk] = getenv('MUSTER_TESTS_NO_DOCKER') ? [1] : run(['docker', 'info']);
 if ($dockerOk !== 0) {
     echo "  SKIP  these tests need Docker running\n";
 } else {
