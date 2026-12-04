@@ -1320,8 +1320,11 @@ if ($dockerOk === 0 && run(['sh', '-c', 'command -v node'])[0] === 0) {
     [$code, $out] = muster($core, $sws, 'env', 'list');
     check('env list shows both sites with their addresses', $code === 0 && str_contains($out, $a1) && str_contains($out, $a2), $out);
     $sid = json_decode((string) file_get_contents("$sws/runs/env/secret.json"), true)['workspace_id'];
-    [, $dbs] = run(['docker', 'exec', "muster-$sid-pg", 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', 'select datname from pg_database']);
-    check('both databases and both scratch ones exist in one shared Postgres', count(array_intersect(['t_one', 't_one_test', 't_two', 't_two_test'], explode("\n", $dbs))) === 4, $dbs);
+    $psql = fn (string $task, string $sql): string => run(['docker', 'exec', "muster-$sid-pg-$task", 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', $sql])[1];
+    $dbs = $psql('t_one', 'select datname from pg_database') . "|" . $psql('t_two', 'select datname from pg_database');
+    check('each task has its own Postgres server, holding its database and its scratch one', (bool) preg_match('/t_one\n?.*t_one_test.*\|.*t_two\n?.*t_two_test/s', $dbs) && !str_contains(explode('|', $dbs)[0], 't_two') && !str_contains(explode('|', $dbs)[1], 't_one'), $dbs);
+    $psql('t_one', 'create role anon nologin');
+    check('a role made in one task\'s database server does not exist in the other task\'s (roles belong to the server, not to a database)', trim($psql('t_one', "select count(*) from pg_roles where rolname='anon'")) === '1' && trim($psql('t_two', "select count(*) from pg_roles where rolname='anon'")) === '0', $psql('t_two', 'select rolname from pg_roles'));
     [$code, $out] = muster($core, $sws, 'check', '--task', 't-two');
     check('the checks of a task with a site get that task\'s scratch database', (bool) preg_match('#/t_two_test$#', (string) file_get_contents("$sTwo/logs/acme-svc-testdb.log")), $out);
     [$code, $out] = muster($core, $sws, 'env', 'exec', 't-one', '--', 'sh', '-c', 'echo "$DATABASE_URL|$PWD"');
@@ -1331,11 +1334,12 @@ if ($dockerOk === 0 && run(['sh', '-c', 'command -v node'])[0] === 0) {
     [$code, $out] = muster($core, $sws, 'env', 'logs', 't-one');
     check('env logs shows the app\'s own log', $code === 0, $out);
     [$code, $out] = muster($core, $sws, 'env', 'down', 't-one');
-    [, $dbs] = run(['docker', 'exec', "muster-$sid-pg", 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', 'select datname from pg_database']);
-    check('env down stops that app and drops its databases, and leaves the other task alone', $code === 0 && @file_get_contents($a1 . '/healthz') === false && !in_array('t_one', explode("\n", $dbs), true) && in_array('t_two', explode("\n", $dbs), true) && @file_get_contents($a2 . '/healthz') === 'ok', $out . $dbs);
+    [, $gone] = run(['docker', 'ps', '-aq', '--filter', "name=^muster-$sid-pg-t_one$"]);
+    $dbs = $psql('t_two', 'select datname from pg_database');
+    check('env down stops that app and removes its database server, and leaves the other task alone', $code === 0 && @file_get_contents($a1 . '/healthz') === false && trim($gone) === '' && in_array('t_two', explode("\n", $dbs), true) && @file_get_contents($a2 . '/healthz') === 'ok', $out . $gone . $dbs);
     [$code, $out] = muster($core, $sws, 'env', 'down', '--all');
     [, $left] = run(['docker', 'ps', '-aq', '--filter', "label=muster.workspace=$sid"]);
-    check('env down --all stops every app and removes the shared Postgres', $code === 0 && trim($left) === '' && @file_get_contents($a2 . '/healthz') === false, $out . $left);
+    check('env down --all stops every app and removes every database server', $code === 0 && trim($left) === '' && @file_get_contents($a2 . '/healthz') === false, $out . $left);
 } else {
     echo "  skip  the built-in Node site with Docker (Docker is not running, or node is not installed)\n";
 }
