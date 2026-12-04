@@ -199,7 +199,15 @@ locally from the official `php:<version>-cli` image plus the MySQL driver and Co
 (`templates/env/laravel.Dockerfile`). It is served with the app's own `artisan serve`, given the shared
 database and production settings (`APP_ENV=production`, `APP_DEBUG=false`), and the project's setup lines
 (for example a migration) run inside it. `muster env exec <slug> -- <command>` runs a command in the app;
-`env wp` and `env login` are WordPress only. Node is after that.
+`env wp` and `env login` are WordPress only.
+
+An app that reads its settings under its own names gets them through `"environment"` in `"env"`: a map of
+variable names to values, where `{db_host}`, `{db_name}`, `{db_user}`, `{db_password}` and `{address}` are
+filled in for the site.
+
+**Node** has no built-in site. `muster propose <repo>` names a Node service, its start command and where
+its Node version comes from, and proposes its setup lines and gates; its test site comes from the
+project's own `up` and `down` commands.
 
 ## What it takes from the larger sandbox tool, and what it leaves
 
@@ -247,7 +255,8 @@ Added on 2026-11-30, by the test suite (`php tests/run.php`, 233 passed with Doc
 |---|---|
 | A site built from a project's own Dockerfile | Started; a file written by that Dockerfile is in the container |
 | Mail sent by a site with `"mail": true` | Caught, and listed by `muster env mail` |
-| The Laravel recipe | A stand-in app (an `artisan` that serves and migrates, a page that reads the database) started on PHP 8.3, ran its migration, served the page with production settings, and was reset and removed. **No real Laravel app has been started with it.** |
+| The Laravel recipe | A stand-in app (an `artisan` that serves and migrates, a page that reads the database) started on PHP 8.3, ran its migration, served the page with production settings, and was reset and removed. |
+| The Laravel recipe on a real app | A private Laravel 12 API (fresh clone, packages installed on the host because two of them come from private git repos) started on PHP 8.4, ran its 230 migrations, answered `/` with 302 under production settings, and was removed. Its repo had no changed file after. It needed `"environment"` in `"env"`: the app reads its database host from its own setting names. Redis, queues and mail were not set up, and no request beyond `/` was made. |
 
 ## Not verified
 
