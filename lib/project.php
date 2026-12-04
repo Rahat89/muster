@@ -12,6 +12,11 @@ namespace Muster;
 const PROJECT_TEMPLATES = ['decisions' => 'decisions.md', 'done' => 'done.md', 'handoff' => 'handoff.md', 'rules' => 'rules.md'];
 const DECISION_STATUSES = ['locked', 'provisional', 'open', 'rejected'];
 const MERGE_GATES = [
+    'project' => [
+        'The gate is the project\'s own, as project/workflow.md states it under "Merge gate", with the file and line it came from.',
+        'Follow it as written. Do not add a branch, a pull request or a review round the project does not use.',
+        'Where it needs a person (a merge, a release, a tag), only the developer does that, on their word for that change.',
+    ],
     'reviewed-pr' => [
         'A change reaches the shared branch through a pull request that someone other than its author has reviewed.',
         'Open the pull request once the checks and the review for the task\'s size are done, show it, and leave it open.',
@@ -40,8 +45,10 @@ function template_path(string $name): string
 function missing_project_files(string $ws): array
 {
     $missing = [];
+    // In vigilant mode the decision record, the definition of done and the handoff are the project's own.
+    $vigilant = mode_of(read_json("$ws/project/muster.json")) === 'vigilant';
     foreach (PROJECT_TEMPLATES as $name => $file) {
-        if (!is_file("$ws/project/$file")) {
+        if (!is_file("$ws/project/$file") && (!$vigilant || $name === 'rules')) {
             $missing[$name] = "project/$file";
         }
     }

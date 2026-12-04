@@ -676,6 +676,12 @@ put("$vws/project/workflow.md", str_replace('(`CLAUDE.md:12`)', '', (string) $fi
 check('a filled section with no source is named: every line of the profile needs where it came from', $code === 1 && (bool) preg_match('/Commit rules.*no source/i', $out), $out);
 put("$vws/project/workflow.md", (string) $filled);
 
+[$code, $out] = muster($core, $vws, 'scan');
+check('scan in a vigilant workspace is quiet about a complete profile', $code === 0 && !str_contains($out, 'workflow profile'), $out);
+put("$vws/project/workflow.md", $profile);
+[$code, $out] = muster($core, $vws, 'scan');
+check('scan warns about each unfilled section of the profile', $code === 0 && (bool) preg_match('/warning\s+workflow profile.*Merge gate.*unfilled/', $out), $out);
+put("$vws/project/workflow.md", (string) $filled);
 [$code, $out] = muster($core, $vws, 'mode');
 check('mode prints the current mode and what it found in the repos, with a recommendation', $code === 0 && (bool) preg_match('/^Mode:\s+vigilant/m', $out) && str_contains($out, 'CLAUDE.md') && (bool) preg_match('/^Recommended:\s+setup/m', $out), $out);
 put("$vrepo/docs/DECISIONS.md", "# Decisions\n");
