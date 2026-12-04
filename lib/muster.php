@@ -26,6 +26,12 @@ const COMMANDS = [
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
+    'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
+    'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions',
+    'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
+    'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
+    'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
+    'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
     'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>]: install the guard; secrets scan [<repo>]: scan full git history',
@@ -38,6 +44,7 @@ require_once __DIR__ . '/work.php';
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/env.php';
 require_once __DIR__ . '/learn.php';
+require_once __DIR__ . '/project.php';
 
 class Stop extends \Exception
 {
@@ -146,7 +153,24 @@ function workspace_dir(array $opts, bool $mustExist = true): string
     if ($mustExist && !is_file("$real/project/muster.json")) {
         stop("$real is not a Muster workspace (no project/muster.json). Run `muster init` first.");
     }
+    use_timezone(read_json("$real/project/muster.json")['timezone'] ?? null);
     return $real;
+}
+
+/**
+ * Every date and time Muster shows is local: the project's "timezone" when it has one, else the machine's
+ * TZ, else UTC. A stored timestamp carries its offset.
+ */
+function use_timezone(?string $configured): void
+{
+    $zone = $configured ?? (getenv('TZ') ?: 'UTC');
+    if (!in_array($zone, \DateTimeZone::listIdentifiers(), true) && $zone !== 'UTC') {
+        if ($configured !== null) {
+            stop("unknown \"timezone\" in project/muster.json: $configured. Use a name such as Asia/Dhaka or Europe/Berlin.", 2);
+        }
+        $zone = 'UTC';
+    }
+    date_default_timezone_set($zone);
 }
 
 function read_json(string $path): array
@@ -383,8 +407,14 @@ function cmd_init(array $opts): int
         'repos' => array_values($entries),
         'links' => $links,
         'tools' => $tools,
+        'merge_gate' => 'reviewed-pr',
         'roles' => new \stdClass(),
     ]);
+    foreach (missing_project_files($ws) as $name => $rel) {
+        if ($name !== 'rules') {
+            write_file("$ws/$rel", (string) file_get_contents(template_path($name)));
+        }
+    }
     foreach (['cards', 'skills'] as $d) {
         write_file("$ws/project/$d/.gitkeep", '');
     }
@@ -435,6 +465,9 @@ function cmd_update(array $opts): int
     $report = sync_generated($ws, $config['tools'] ?? ['claude'], $check, !empty($opts['force']));
     foreach ($report as $line) {
         out($line);
+    }
+    foreach (missing_project_files($ws) as $name => $rel) {
+        out("missing  $rel (yours to keep; create it with: muster template $name)");
     }
     $v = version();
     out($report ? '' : 'Nothing to change.');
@@ -489,8 +522,9 @@ function main(array $argv): int
 {
     $command = $argv[1] ?? 'help';
     try {
+        use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         switch ($command) {
@@ -517,6 +551,18 @@ function main(array $argv): int
                 return cmd_finding($opts);
             case 'env':
                 return cmd_env($opts);
+            case 'template':
+                return cmd_template($opts);
+            case 'decision':
+                return cmd_decision($opts);
+            case 'gate':
+                return cmd_gate($opts);
+            case 'page':
+                return cmd_page($opts);
+            case 'serve':
+                return cmd_serve($opts);
+            case 'task':
+                return cmd_task($opts);
             case 'pattern':
                 return cmd_pattern($opts);
             case 'skill':

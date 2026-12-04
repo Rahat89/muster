@@ -295,7 +295,7 @@ function cmd_audit(array $opts): int
     if ($action === 'leads') {
         $leads = find_leads($dir);
         usort($leads, fn ($a, $b) => [$a['area'], $a['file'], $a['line']] <=> [$b['area'], $b['file'], $b['line']]);
-        write_json("$outDir/leads-$repo.json", ['repo' => $repo, 'scanned' => gmdate('Y-m-d\TH:i:s\Z'), 'leads' => $leads]);
+        write_json("$outDir/leads-$repo.json", ['repo' => $repo, 'scanned' => date('c'), 'leads' => $leads]);
         $product = array_values(array_filter($leads, fn ($l) => $l['area'] === 'product'));
         $perRule = array_count_values(array_column($product, 'rule'));
         arsort($perRule);

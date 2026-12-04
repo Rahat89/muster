@@ -1,0 +1,331 @@
+<?php
+/**
+ * The project's own working files and what reads them: the decision ledger, the definition of done, the
+ * handoff, the merge gate, pages for the browser, and closing a task.
+ *
+ * All of these live under project/ or runs/ in the workspace. `muster update` never changes them.
+ */
+declare(strict_types=1);
+
+namespace Muster;
+
+const PROJECT_TEMPLATES = ['decisions' => 'decisions.md', 'done' => 'done.md', 'handoff' => 'handoff.md', 'rules' => 'rules.md'];
+const DECISION_STATUSES = ['locked', 'provisional', 'open', 'rejected'];
+const MERGE_GATES = [
+    'reviewed-pr' => [
+        'A change reaches the shared branch through a pull request that someone other than its author has reviewed.',
+        'Open the pull request once the checks and the review for the task\'s size are done, show it, and leave it open.',
+        'Only the developer merges, and only after saying so for that pull request. An earlier or general go-ahead does not count.',
+    ],
+    'self-merge-pr' => [
+        'A change reaches the shared branch through a pull request that is kept as the record of the change.',
+        'Its author may merge it once every check has passed at its head commit and the review has no open blocker or major finding.',
+        'Say in the pull request which checks passed and at which commit before merging. A failed or missing check means it stays open.',
+    ],
+    'direct' => [
+        'There is no pull request into the integration branch: a change is committed to it directly.',
+        'The gate is local: the full check set must have passed at the commit, and the review is done before the commit is made, as a file in the run folder.',
+        'Follow the project\'s own commit rules exactly. Releases go out through the project\'s release step, which is not part of a task.',
+    ],
+];
+
+function template_path(string $name): string
+{
+    $file = PROJECT_TEMPLATES[$name];
+    $inProject = core_dir() . "/templates/workspace/project/$file";
+    return is_file($inProject) ? $inProject : core_dir() . "/templates/workspace/$file";
+}
+
+/** Project files a workspace should have and does not: name => relative path. */
+function missing_project_files(string $ws): array
+{
+    $missing = [];
+    foreach (PROJECT_TEMPLATES as $name => $file) {
+        if (!is_file("$ws/project/$file")) {
+            $missing[$name] = "project/$file";
+        }
+    }
+    return $missing;
+}
+
+function cmd_template(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $name = $opts['_'][0] ?? stop('which file? One of: ' . implode(', ', array_keys(PROJECT_TEMPLATES)), 2);
+    if (!isset(PROJECT_TEMPLATES[$name])) {
+        stop("no template called $name. Known: " . implode(', ', array_keys(PROJECT_TEMPLATES)), 2);
+    }
+    $target = "$ws/project/" . PROJECT_TEMPLATES[$name];
+    if (is_file($target)) {
+        stop('project/' . PROJECT_TEMPLATES[$name] . ' already exists. It is yours; Muster does not overwrite it.');
+    }
+    write_file($target, (string) file_get_contents(template_path($name)));
+    out('created  project/' . PROJECT_TEMPLATES[$name]);
+    return 0;
+}
+
+// ---------------------------------------------------------------- decisions
+
+/** The ledger's rows: [['id' => 'D1', 'date', 'status', 'by', 'text', 'notes'], ...]. */
+function decisions(string $ws): array
+{
+    $rows = [];
+    foreach (explode("\n", (string) @file_get_contents("$ws/project/decisions.md")) as $line) {
+        if (preg_match('/^\|\s*(D\d+)\s*\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)\|/', $line, $m)) {
+            $rows[] = ['id' => $m[1], 'date' => trim($m[2]), 'status' => trim($m[3]), 'by' => trim($m[4]), 'text' => trim($m[5]), 'notes' => trim($m[6])];
+        }
+    }
+    return $rows;
+}
+
+function cmd_decision(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $args = $opts['_'] ?? [];
+    $action = $args[0] ?? 'list';
+    $file = "$ws/project/decisions.md";
+    $rows = decisions($ws);
+
+    if ($action === 'list') {
+        $only = $opts['status'] ?? null;
+        $shown = 0;
+        foreach ($rows as $row) {
+            if ($only !== null && $row['status'] !== $only) {
+                continue;
+            }
+            $shown++;
+            out(sprintf('%-5s%-12s %s  %s%s', $row['id'], $row['status'], $row['date'], $row['text'], $row['notes'] !== '' ? "  ({$row['notes']})" : ''));
+        }
+        if ($shown === 0) {
+            out($only !== null ? "No decisions with status $only." : 'No decisions yet. Add one with: muster decision add "<ruling or question>" --status locked|provisional|open|rejected');
+        }
+        return 0;
+    }
+
+    if ($action === 'add') {
+        $text = trim((string) ($args[1] ?? ''));
+        if ($text === '') {
+            stop('say the ruling or the question: muster decision add "<text>" --status <status>', 2);
+        }
+        $status = (string) ($opts['status'] ?? '');
+        if (!in_array($status, DECISION_STATUSES, true)) {
+            stop('a decision has a status: --status ' . implode('|', DECISION_STATUSES) . '. locked: build on it. provisional: build, and flag what would be costly to reverse. open: stop and ask. rejected: do not reopen without new evidence.', 2);
+        }
+        $notes = [];
+        if (isset($opts['amends'])) {
+            $amends = strtoupper((string) $opts['amends']);
+            if (!in_array($amends, array_column($rows, 'id'), true)) {
+                stop("there is no decision $amends to amend. See: muster decision list", 2);
+            }
+            $notes[] = "amends $amends";
+        }
+        if (isset($opts['blocks'])) {
+            $notes[] = 'blocks: ' . $opts['blocks'];
+        }
+        if (!is_file($file)) {
+            write_file($file, (string) file_get_contents(template_path('decisions')));
+        }
+        $next = 'D' . (max(array_merge([0], array_map(fn ($r) => (int) substr($r['id'], 1), $rows))) + 1);
+        $clean = fn (string $v): string => trim(str_replace(['|', "\n", "\r"], ['/', ' ', ' '], $v));
+        $line = "| $next | " . date('Y-m-d') . " | $status | " . $clean((string) ($opts['by'] ?? 'developer')) . ' | ' . $clean($text) . ' | ' . $clean(implode('; ', $notes)) . " |\n";
+        file_put_contents($file, rtrim((string) file_get_contents($file), "\n") . "\n" . $line);
+        out("$next  $status  $text");
+        return 0;
+    }
+
+    stop("unknown action: decision $action. Use add or list. A ruling is changed by adding a new one with --amends, never by editing the old line.", 2);
+}
+
+function cmd_gate(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $gate = (string) ($config['merge_gate'] ?? 'reviewed-pr');
+    if (!isset(MERGE_GATES[$gate])) {
+        stop("unknown merge_gate in project/muster.json: \"$gate\". It is one of: " . implode(', ', array_keys(MERGE_GATES)), 2);
+    }
+    out("Merge gate: $gate");
+    foreach (MERGE_GATES[$gate] as $line) {
+        out("- $line");
+    }
+    $open = array_values(array_filter(decisions($ws), fn ($r) => $r['status'] === 'open'));
+    if ($open) {
+        out('');
+        out('Open decisions. Work that touches one stops until the developer rules:');
+        foreach ($open as $row) {
+            out("- {$row['id']}: {$row['text']}" . ($row['notes'] !== '' ? " ({$row['notes']})" : ''));
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- pages
+
+function md_inline(string $text): string
+{
+    $text = e($text);
+    $text = preg_replace('/`([^`]+)`/', '<code>$1</code>', $text);
+    $text = preg_replace('/\*\*([^*]+)\*\*/', '<strong>$1</strong>', (string) $text);
+    return (string) preg_replace('/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/', '<a href="$2">$1</a>', (string) $text);
+}
+
+/** A small Markdown renderer for briefs, plans and notes. Everything is escaped first; no raw HTML passes. */
+function md_to_html(string $markdown, string $title): string
+{
+    $lines = explode("\n", str_replace("\r\n", "\n", $markdown));
+    $html = '';
+    $paragraph = [];
+    $flush = function () use (&$paragraph, &$html) {
+        if ($paragraph) {
+            $html .= '<p>' . md_inline(implode(' ', $paragraph)) . "</p>\n";
+            $paragraph = [];
+        }
+    };
+    $cells = fn (string $line): array => array_map('trim', explode('|', trim(trim($line), '|')));
+    for ($i = 0; $i < count($lines); $i++) {
+        $line = $lines[$i];
+        if (preg_match('/^\s*(```|~~~)/', $line)) {
+            $flush();
+            $code = [];
+            for ($i++; $i < count($lines) && !preg_match('/^\s*(```|~~~)/', $lines[$i]); $i++) {
+                $code[] = $lines[$i];
+            }
+            $html .= '<pre><code>' . e(implode("\n", $code)) . "</code></pre>\n";
+        } elseif (preg_match('/^(#{1,6})\s+(.*)$/', $line, $m)) {
+            $flush();
+            $level = strlen($m[1]);
+            $html .= "<h$level>" . md_inline($m[2]) . "</h$level>\n";
+        } elseif (preg_match('/^\s*\|.*\|\s*$/', $line) && isset($lines[$i + 1]) && preg_match('/^\s*\|[\s:|-]+\|\s*$/', $lines[$i + 1])) {
+            $flush();
+            $html .= '<table><thead><tr>' . implode('', array_map(fn ($c) => '<th>' . md_inline($c) . '</th>', $cells($line))) . "</tr></thead><tbody>\n";
+            for ($i += 2; $i < count($lines) && preg_match('/^\s*\|.*\|\s*$/', $lines[$i]); $i++) {
+                $html .= '<tr>' . implode('', array_map(fn ($c) => '<td>' . md_inline($c) . '</td>', $cells($lines[$i]))) . "</tr>\n";
+            }
+            $i--;
+            $html .= "</tbody></table>\n";
+        } elseif (preg_match('/^\s*([-*]|\d+\.)\s+(.*)$/', $line, $m)) {
+            $flush();
+            $tag = ctype_digit($m[1][0]) ? 'ol' : 'ul';
+            $items = [];
+            for (; $i < count($lines); $i++) {
+                if (preg_match('/^\s*([-*]|\d+\.)\s+(.*)$/', $lines[$i], $m)) {
+                    $items[] = $m[2];
+                } elseif ($items && preg_match('/^\s{2,}\S/', $lines[$i])) {
+                    $items[count($items) - 1] .= ' ' . trim($lines[$i]);
+                } else {
+                    break;
+                }
+            }
+            $i--;
+            $html .= "<$tag>" . implode('', array_map(fn ($item) => '<li>' . md_inline($item) . '</li>', $items)) . "</$tag>\n";
+        } elseif (trim($line) === '') {
+            $flush();
+        } else {
+            $paragraph[] = trim($line);
+        }
+    }
+    $flush();
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        . '<title>' . e($title) . '</title><style>'
+        . ':root{--bg:#fff;--fg:#1a1a1a;--dim:#666;--line:#ddd;--code:#f4f4f4}'
+        . '@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--line:#30363d;--code:#161b22}}'
+        . 'body{background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif;max-width:820px;margin:0 auto;padding:28px 16px}'
+        . 'h1{font-size:26px}h2{font-size:20px;margin-top:32px;border-bottom:1px solid var(--line);padding-bottom:4px}h3{font-size:17px}'
+        . 'table{border-collapse:collapse;width:100%;margin:12px 0;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}'
+        . 'code{background:var(--code);padding:1px 4px;border-radius:4px;font-size:14px}pre{background:var(--code);padding:12px;border-radius:6px;overflow-x:auto}pre code{padding:0}'
+        . 'a{color:inherit}.foot{color:var(--dim);font-size:13px;margin-top:40px}'
+        . '</style></head><body>' . "\n" . $html
+        . '<p class="foot">Made by muster page on ' . e(date('Y-m-d H:i T')) . ' from ' . e($title) . '.</p></body></html>' . "\n";
+}
+
+/** A path the developer gave, resolved and checked to be inside the workspace. */
+function workspace_file(string $ws, string $path): string
+{
+    $real = realpath(str_starts_with($path, '/') ? $path : "$ws/$path");
+    if ($real === false || !str_starts_with($real, $ws . '/') || !is_file($real)) {
+        stop("no such file inside this workspace: $path", 2);
+    }
+    return $real;
+}
+
+function cmd_page(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $file = workspace_file($ws, (string) ($opts['_'][0] ?? stop('which file? muster page <file.md>', 2)));
+    if (!str_ends_with($file, '.md')) {
+        stop('muster page turns a Markdown file into a page; this is not one: ' . substr($file, strlen($ws) + 1), 2);
+    }
+    $target = substr($file, 0, -3) . '.html';
+    write_file($target, md_to_html((string) file_get_contents($file), substr($file, strlen($ws) + 1)));
+    $rel = substr($target, strlen($ws) + 1);
+    out("page     $rel");
+    $port = serve_port(read_json("$ws/project/muster.json"));
+    out(port_is_free($port) ? "To read it in a browser, run `muster serve` in another terminal; its address will be http://127.0.0.1:$port/$rel" : "http://127.0.0.1:$port/$rel");
+    return 0;
+}
+
+function serve_port(array $config): int
+{
+    return (int) ($config['serve_port'] ?? 8791);
+}
+
+/** Serve the workspace's pages to this machine only. Runs until stopped. */
+function cmd_serve(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $port = (int) ($opts['port'] ?? serve_port(read_json("$ws/project/muster.json")));
+    if (!port_is_free($port)) {
+        stop("port $port is in use. If that is an earlier `muster serve`, it is already running; otherwise set \"serve_port\" in project/muster.json.");
+    }
+    out("Serving pages of this workspace at http://127.0.0.1:$port/ (this machine only). Stop with Ctrl+C.");
+    out('Only pages and images under runs/ and project/ are served. Sign-in details and secrets are never served.');
+    passthru('MUSTER_SERVE_ROOT=' . escapeshellarg($ws) . ' ' . escapeshellarg(PHP_BINARY) . ' -S ' . escapeshellarg("127.0.0.1:$port") . ' ' . escapeshellarg(__DIR__ . '/serve-router.php'), $code);
+    return (int) $code;
+}
+
+// ---------------------------------------------------------------- tasks
+
+function cmd_task(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $args = $opts['_'] ?? [];
+    $action = $args[0] ?? 'list';
+
+    if ($action === 'list') {
+        $shown = 0;
+        $files = glob("$ws/runs/*/run.json") ?: [];
+        sort($files);
+        foreach ($files as $file) {
+            $run = read_json($file);
+            if (!empty($run['closed'])) {
+                continue;
+            }
+            $shown++;
+            $sites = count($run['env']['sites'] ?? []);
+            out(sprintf('%-40s %-16s %s', basename(dirname($file)), $run['decision'] ?? 'no report yet', $sites ? "$sites test site(s) recorded" : ''));
+        }
+        out($shown === 0 ? 'No open tasks.' : "$shown open task(s). Close a finished one, on the developer's word, with: muster task close <slug>");
+        return 0;
+    }
+
+    if ($action === 'close') {
+        $slug = $args[1] ?? stop('which task? muster task close <slug>', 2);
+        $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);
+        $run = read_json("$dir/run.json");
+        $config = read_json("$ws/project/muster.json");
+        if (!empty($run['env']['sites']) && isset($config['env']['stack'])) {
+            cmd_env_builtin($ws, $config, 'down', ['_' => ['down', basename($dir)]]);
+            $run = read_json("$dir/run.json");
+        } elseif (!empty($run['env']) && !empty($config['env']['down'])) {
+            cmd_env(['_' => ['down', basename($dir)], 'dir' => $ws]);
+            $run = read_json("$dir/run.json");
+        }
+        $run['closed'] = date('c');
+        write_json("$dir/run.json", $run);
+        out('closed   ' . substr($dir, strlen($ws) + 1));
+        out('Its run folder is kept, with the brief and the reports. Branches and worktrees in the repos are the developer\'s: they are not removed.');
+        return 0;
+    }
+
+    stop("unknown action: task $action. Use list or close.", 2);
+}

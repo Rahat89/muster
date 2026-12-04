@@ -174,15 +174,30 @@ function cmd_scan(array $opts): int
 {
     $ws = workspace_dir($opts);
     $config = read_json("$ws/project/muster.json");
+    $newest = 0;
+    $newestRepo = '';
     foreach ($config['repos'] ?? [] as $repo) {
         $path = "$ws/{$repo['path']}";
         if (!is_dir($path)) {
             out("skipped  {$repo['name']}: not cloned at {$repo['path']}");
             continue;
         }
-        $facts = ['repo' => $repo['name'], 'scanned' => gmdate('Y-m-d\TH:i:s\Z')] + scan_repo($path);
+        $facts = ['repo' => $repo['name'], 'scanned' => date('c')] + scan_repo($path);
         write_json("$ws/project/scan/{$repo['name']}.json", $facts);
         out("scanned  {$repo['name']}: " . (implode(', ', array_keys($facts['stacks'])) ?: 'no known stack found') . " -> project/scan/{$repo['name']}.json");
+        [$code, $stamp] = run(['git', 'log', '-1', '--format=%ct'], $path);
+        if ($code === 0 && (int) $stamp > $newest) {
+            $newest = (int) $stamp;
+            $newestRepo = $repo['name'];
+        }
+    }
+    $handoff = "$ws/project/handoff.md";
+    $allowed = (int) ($config['handoff_stale_days'] ?? 3);
+    if (is_file($handoff) && $newest > 0) {
+        $days = intdiv($newest - (int) filemtime($handoff), 86400);
+        if ($days > $allowed) {
+            out("warning  project/handoff.md is $days days older than the newest commit (in $newestRepo). A stale handoff is a defect: update it, or the next session starts from an old state.");
+        }
     }
     return 0;
 }
