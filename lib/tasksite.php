@@ -5,8 +5,8 @@
  * - `muster work <slug> <repo>` gives a task its own checkout of a repo (a git worktree inside the run
  *   folder), so two tasks never share a working tree. A task's checks, gate and site use it.
  * - The built-in Node site: the app of a task runs on this machine with the Node that is installed here,
- *   on its own port, with its own database and a scratch database for tests, both in one shared Postgres
- *   container. Nothing is written into the repo beyond what its own install and build write.
+ *   on its own port, with its own database and a scratch database for tests, both in that task's own
+ *   Postgres container. Nothing is written into the repo beyond what its own install and build write.
  */
 declare(strict_types=1);
 
@@ -132,11 +132,14 @@ function node_sites(string $ws): array
     return $sites;
 }
 
-function node_pg(string $ws): array
+/**
+ * A task's own Postgres server. One server per task, not one database per task in a shared server: roles
+ * belong to the server, so two tasks whose tests make the same role would meet in a shared one.
+ */
+function node_pg(string $ws, string $database, int $port = 0): array
 {
     $secret = env_secret($ws);
-    $state = read_json("$ws/runs/env/pg.json");
-    return ['name' => "muster-{$secret['workspace_id']}-pg", 'id' => $secret['workspace_id'], 'password' => $secret['db_password'], 'port' => (int) ($state['port'] ?? 0)];
+    return ['name' => "muster-{$secret['workspace_id']}-pg-$database", 'id' => $secret['workspace_id'], 'password' => $secret['db_password'], 'port' => $port];
 }
 
 function node_db_url(array $pg, string $database, bool $masked = false): string
@@ -164,29 +167,37 @@ function task_site_env(string $ws, array $config, ?array $run): array
     if (($env['stack'] ?? null) !== 'node' || !pid_alive((int) ($env['pid'] ?? 0)) || empty($config['env']['database'])) {
         return [];
     }
-    return ['MUSTER_TEST_DATABASE_URL' => node_db_url(node_pg($ws), $env['database'] . '_test')];
+    return ['MUSTER_TEST_DATABASE_URL' => node_db_url(node_pg($ws, (string) $env['database'], (int) ($env['pg_port'] ?? 0)), $env['database'] . '_test')];
 }
 
-function node_pg_up(string $ws, array $settings, array &$pg): void
+function node_pg_up(array $settings, array &$pg): void
 {
     need_docker();
     [, $state] = docker('ps', '-a', '--filter', "name=^{$pg['name']}$", '--format', '{{.State}}');
     if ($state === '') {
-        for ($port = 55500; $port < 55600 && !port_is_free($port); $port++);
-        docker('volume', 'create', '--label', "muster.workspace={$pg['id']}", $pg['name']);
-        [$code, $out] = docker('run', '-d', '--name', $pg['name'], '--label', "muster.workspace={$pg['id']}", '--label', 'muster.kind=db',
-            '-e', 'POSTGRES_USER=muster', '-e', 'POSTGRES_PASSWORD=' . $pg['password'], '-p', "127.0.0.1:$port:5432",
-            '-v', "{$pg['name']}:/var/lib/postgresql/data", (string) $settings['database']);
-        if ($code !== 0) {
-            stop("the shared Postgres could not be started:\n" . substr($out, -800));
+        for ($port = 55500, $code = 1, $out = ''; $port < 55600 && $code !== 0; $port++) {
+            if (!port_is_free($port)) {
+                continue;
+            }
+            // Two tasks started at the same moment can pick the same port: the one that loses takes the next.
+            [$code, $out] = docker('run', '-d', '--name', $pg['name'], '--label', "muster.workspace={$pg['id']}", '--label', 'muster.kind=node-db',
+                '-e', 'POSTGRES_USER=muster', '-e', 'POSTGRES_PASSWORD=' . $pg['password'], '-p', "127.0.0.1:$port:5432", (string) $settings['database']);
+            if ($code !== 0) {
+                docker('rm', '-f', '-v', $pg['name']);
+                if (!str_contains($out, 'port is already allocated') && !str_contains($out, 'address already in use')) {
+                    break;
+                }
+            }
         }
-        $pg['port'] = $port;
-        write_json("$ws/runs/env/pg.json", ['port' => $port]);
+        if ($code !== 0) {
+            stop("the task's Postgres could not be started:\n" . substr($out, -800));
+        }
     } elseif ($state !== 'running') {
         docker('start', $pg['name']);
     }
-    if (!wait_until(fn () => docker('exec', $pg['name'], 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', 'select 1')[0] === 0, 90)) {
-        stop("the shared Postgres did not become ready in 90 seconds. See: docker logs {$pg['name']}");
+    $pg['port'] = preg_match('/:(\d+)\s*$/m', docker('port', $pg['name'], '5432/tcp')[1], $m) ? (int) $m[1] : 0;
+    if ($pg['port'] === 0 || !wait_until(fn () => docker('exec', $pg['name'], 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', 'select 1')[0] === 0, 90)) {
+        stop("the task's Postgres did not become ready in 90 seconds. See: docker logs {$pg['name']}");
     }
 }
 
@@ -205,7 +216,6 @@ function node_stop(array $env): void
 function cmd_env_node(string $ws, array $config, string $action, array $opts): int
 {
     $settings = node_settings($ws, $config);
-    $pg = node_pg($ws);
     $rel = fn (string $path): string => substr($path, strlen($ws) + 1);
 
     if ($action === 'list') {
@@ -223,10 +233,11 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
             unset($run['env']);
             write_json("$dir/run.json", $run);
         }
-        docker('rm', '-f', '-v', $pg['name']);
-        docker('volume', 'rm', $pg['name']);
-        @unlink("$ws/runs/env/pg.json");
-        out('Stopped every Node site of this workspace and removed the shared Postgres with its data. The downloaded image is kept.');
+        $id = env_secret($ws)['workspace_id'];
+        foreach (array_filter(explode("\n", docker('ps', '-aq', '--filter', "label=muster.workspace=$id", '--filter', 'label=muster.kind=node-db')[1])) as $container) {
+            docker('rm', '-f', '-v', $container);
+        }
+        out('Stopped every Node site of this workspace and removed every task\'s Postgres with its data. The downloaded image is kept.');
         return 0;
     }
 
@@ -237,6 +248,7 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
     $short = trim((string) preg_replace('/^\d{4}-\d{2}-\d{2}-/', '', basename($dir)), '-');
     $database = substr((string) preg_replace('/[^a-z0-9]+/', '_', strtolower($short)), 0, 50);
     $state = "$dir/env";
+    $pg = node_pg($ws, $database, (int) ($run['env']['pg_port'] ?? 0));
     $up = ($run['env']['stack'] ?? null) === 'node' && pid_alive((int) ($run['env']['pid'] ?? 0));
 
     if ($action === 'up') {
@@ -267,7 +279,7 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
         if ($dry) {
             out('PLAN  checkout   ' . $rel($cwd));
             out("PLAN  address    {$site['address']}  (health: {$settings['health']})");
-            out($settings['database'] !== null ? "PLAN  database   $database, and $database" . "_test as the scratch one for tests, in {$settings['database']}" : 'PLAN  database   none');
+            out($settings['database'] !== null ? "PLAN  database   $database, and $database" . "_test as the scratch one for tests, in this task's own {$settings['database']}" : 'PLAN  database   none');
             foreach (array_merge(is_dir("$cwd/node_modules") ? [] : $settings['install'], $settings['build']) as $line) {
                 out("PLAN  before     $line");
             }
@@ -283,7 +295,7 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
             stop('node is not installed on this machine. A Node site runs with the Node that is here.');
         }
         if ($settings['database'] !== null) {
-            node_pg_up($ws, $settings, $pg);
+            node_pg_up($settings, $pg);
             foreach ([$database, $database . '_test'] as $name) {
                 if (!str_contains(docker('exec', $pg['name'], 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', "select 1 from pg_database where datname='$name'")[1], '1')
                     && docker('exec', $pg['name'], 'createdb', '-U', 'muster', $name)[0] !== 0) {
@@ -313,7 +325,7 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
             stop("the app did not answer {$site['address']}{$settings['health']}. Its log (" . $rel("$state/server.log") . "):\n"
                 . implode("\n", array_slice(explode("\n", rtrim((string) @file_get_contents("$state/server.log"))), -15)));
         }
-        $run['env'] = ['stack' => 'node', 'address' => $site['address'], 'port' => $port, 'pid' => $pid, 'database' => $settings['database'] !== null ? $database : null,
+        $run['env'] = ['stack' => 'node', 'address' => $site['address'], 'port' => $port, 'pid' => $pid, 'database' => $settings['database'] !== null ? $database : null, 'pg_port' => $pg['port'],
             'checkout' => $rel($cwd), 'node' => $version, 'started' => date('c')];
         write_json("$dir/run.json", $run);
         out("Node $version, from " . $rel($cwd) . ($settings['database'] !== null ? ", database $database (scratch for tests: {$database}_test)" : '') . '. Log: ' . $rel("$state/server.log"));
@@ -323,15 +335,13 @@ function cmd_env_node(string $ws, array $config, string $action, array $opts): i
 
     if ($action === 'down') {
         node_stop($run['env'] ?? []);
-        if ($settings['database'] !== null && docker('ps', '-q', '--filter', "name=^{$pg['name']}$")[1] !== '') {
-            foreach ([$database, $database . '_test'] as $name) {
-                docker('exec', $pg['name'], 'dropdb', '-U', 'muster', '--if-exists', '--force', $name);
-            }
+        if ($settings['database'] !== null && docker('ps', '-aq', '--filter', "name=^{$pg['name']}$")[1] !== '') {
+            docker('rm', '-f', '-v', $pg['name']);
         }
         @unlink("$state/secret");
         unset($run['env']);
         write_json("$dir/run.json", $run);
-        out('Stopped, and its databases are dropped. The shared Postgres keeps running for the other tasks: muster env down --all removes it.');
+        out('Stopped, and its Postgres is removed with its data. Other tasks are not touched.');
         return 0;
     }
     if (!$up) {
