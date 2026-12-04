@@ -674,6 +674,10 @@ check('a profile where every section is filled or says not found passes, and cou
 put("$vws/project/workflow.md", str_replace('(`CLAUDE.md:12`)', '', (string) $filled));
 [$code, $out] = muster($core, $vws, 'workflow');
 check('a filled section with no source is named: every line of the profile needs where it came from', $code === 1 && (bool) preg_match('/Commit rules.*no source/i', $out), $out);
+check('workflow quotes the line that has no source', (bool) preg_match('/Conventional commits, one change each/', $out), $out);
+put("$vws/project/workflow.md", str_replace('- Conventional commits, one change each (`CLAUDE.md:12`).', "- Format is type: subject. `CLAUDE.md:20,83-92`\n- The last ten commits follow it. `git log --oneline -10`\n- No commit template: Not found.", (string) $filled));
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a list of lines, a command that was run, and a stated "Not found" each count as a source', $code === 0, $out);
 put("$vws/project/workflow.md", (string) $filled);
 
 [$code, $out] = muster($core, $vws, 'scan');
@@ -843,7 +847,7 @@ check('with nothing changed, no invariant is touched', $code === 0 && !str_conta
 check('invariants with no repo lists every promise with its test', $code === 0 && str_contains($out, 'A paid booking is never deleted') && str_contains($out, 'npm test -- price'), $out);
 
 // Cards and routers against the repo.
-put("$pws/project/cards/acme-booking.md", "# acme-booking\n\nMain file `acme-booking.php`. CI in `.github/workflows/ci.yml`. Old helper in `.github/workflows/release.yml`.\nBranch `origin/dev`. Run `composer lint` and `npm run storybook`.\n");
+put("$pws/project/cards/acme-booking.md", "# acme-booking\n\nMain file `acme-booking.php`. CI in `.github/workflows/ci.yml`, see `.github/workflows/ci.yml:1` and `.github/workflows/ci.yml:1-4,9`. Old helper in `.github/workflows/release.yml`.\nBranch `origin/dev`. Run `composer lint` and `npm run storybook`.\n");
 put("$pws/project/routers/build.md", "# Build, test, release\n\n- Card: [acme-booking](../cards/acme-booking.md)\n- Gone: [old plan](../plans/2020.md)\n- Rules: `project/rules.md`, and `project/nope.md`\n");
 [$code, $out] = muster($core, $pws, 'scan');
 check('scan reports a path a card names that the repo no longer has', $code === 0 && (bool) preg_match('/warning\s+card acme-booking.*release\.yml/', $out) && !preg_match('/warning\s+card.*ci\.yml/', $out) && !preg_match('/warning\s+card.*origin\/dev/', $out), $out);
@@ -870,6 +874,39 @@ check('pattern suggest lists the known instances and proposes a guard task for t
 [$code, $out] = muster($core, $pws, 'pattern', 'add', 'x-y', 'thing', '--kind', 'feeling');
 check('an unknown kind of pattern is refused', $code === 2, $out);
 rm_dir($pws);
+
+echo "propose: setup lines and gates from a repo's own files, Node services included\n";
+$nodeRemote = "$tmp/remotes/acme-notify";
+put("$nodeRemote/package.json", json_encode(['name' => 'acme-notify', 'engines' => ['node' => '>=20.11'], 'scripts' => ['start' => 'node server.js', 'dev' => 'nodemon server.js', 'lint' => 'eslint .', 'typecheck' => 'tsc --noEmit', 'test' => 'vitest run', 'test:e2e' => 'playwright test', 'build' => 'tsc'], 'dependencies' => ['express' => '^5'], 'devDependencies' => ['typescript' => '^5']]));
+put("$nodeRemote/package-lock.json", "{}\n");
+put("$nodeRemote/server.js", "require('http').createServer((q, s) => s.end('ok')).listen(3000);\n");
+git($nodeRemote, 'init', '-q', '-b', 'main');
+git($nodeRemote, 'add', '-A');
+git($nodeRemote, 'commit', '-q', '-m', 'init');
+$nws = "$tmp/ws-propose";
+mkdir($nws);
+muster($core, $nws, 'init', '--name', 'prop', '--repo', $repoA, '--repo', $nodeRemote);
+$before = (string) file_get_contents("$nws/project/muster.json");
+[$code, $out] = muster($core, $nws, 'propose', 'acme-booking');
+check('propose reads the install command from the lock file that is there', $code === 0 && (bool) preg_match('/pnpm install --frozen-lockfile\s+.*pnpm-lock\.yaml/', $out) && (bool) preg_match('/composer install\b/', $out), $out);
+check('propose turns the repo\'s own scripts into gates, with the package manager the repo uses', (bool) preg_match('/^\s*lint\s+fast\s+composer lint\b/m', $out) && (bool) preg_match('/^\s*php-test\s+fast\s+composer test\b/m', $out) && (bool) preg_match('/^\s*js-test\s+fast\s+pnpm test\b/m', $out), $out);
+check('a build is proposed at level full', (bool) preg_match('/^\s*build\s+full\s+pnpm build\b/m', $out), $out);
+check('propose writes nothing by itself', (string) file_get_contents("$nws/project/muster.json") === $before && (bool) preg_match('/--write/', $out), $out);
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify');
+check('a Node service is named as one, with its start command and where its Node version comes from', $code === 0 && (bool) preg_match('/node service/i', $out) && str_contains($out, 'node server.js') && (bool) preg_match('/>=20\.11.*engines/', $out), $out);
+check('a package-lock.json gives npm ci, and npm scripts run through npm run', (bool) preg_match('/npm ci\b/', $out) && (bool) preg_match('/^\s*lint\s+fast\s+npm run lint\b/m', $out) && (bool) preg_match('/^\s*typecheck\s+fast\s+npm run typecheck\b/m', $out) && (bool) preg_match('/^\s*test\s+fast\s+npm test\b/m', $out), $out);
+check('a browser suite is named and left out: it is not a gate', (bool) preg_match('/not proposed.*test:e2e/is', $out) && !preg_match('/^\s*test:e2e\s+(fast|full)/m', $out), $out);
+check('scripts that only serve or watch are not gates', !preg_match('/^\s*(dev|start)\s+(fast|full)/m', $out), $out);
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify', '--write');
+$ncfg = json_decode((string) file_get_contents("$nws/project/muster.json"), true);
+check('propose --write stores the setup lines and the gates in the project config', $code === 0 && in_array('npm ci', $ncfg['setup']['acme-notify'] ?? [], true) && in_array('build', array_column($ncfg['checks']['acme-notify'] ?? [], 'name'), true) && !isset($ncfg['checks']['acme-booking']), $out);
+[$code, $out] = muster($core, $nws, 'check', 'verify');
+check('every proposed gate names a script the repo has', $code === 0, $out);
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify', '--write');
+check('propose --write does not replace gates that are already configured', $code === 1 && (bool) preg_match('/already/i', $out) && json_decode((string) file_get_contents("$nws/project/muster.json"), true) == $ncfg, $out);
+[$code, $out] = muster($core, $nws, 'propose', 'nope');
+check('propose refuses a repo the project does not have', $code === 2, $out);
+rm_dir($nws);
 
 echo "pattern log and skill use\n";
 $pws = "$tmp/ws-pat";
@@ -1009,6 +1046,16 @@ $setEnv($laravelEnv);
 [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
 $compose = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
 check('a Laravel plan mounts the app, serves it on a local port and gives it the database settings', $code === 0 && str_contains($compose, 'PHP_VERSION: "8.3"') && str_contains($compose, '"127.0.0.1:18300:8000"') && (bool) preg_match('#repos/acme-booking:/app#', $compose) && str_contains($compose, 'DB_HOST') && str_contains($compose, 'artisan serve'), $out . $compose);
+$setEnv(['environment' => ['DB_WRITE_HOST' => '{db_host}', 'DB_READ_HOST' => '{db_host}', 'QUEUE_CONNECTION' => 'sync', 'APP_URL_COPY' => '{address}/x']] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('a project\'s own settings are passed to the app, with the database host and the address filled in', $code === 0 && (bool) preg_match('/DB_WRITE_HOST: "muster-[0-9a-f]+-db"/', $compose) && str_contains($compose, 'QUEUE_CONNECTION: "sync"') && (bool) preg_match('#APP_URL_COPY: "http://127\.0\.0\.1:\d+/x"#', $compose), $out . $compose);
+$setEnv(['environment' => ['bad name' => 'x']] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a setting whose name is not a variable name is refused', $code === 2 && str_contains($out, 'bad name'), $out);
+$setEnv(['environment' => ['X' => '{db_pass}']] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('an unknown placeholder in a setting is refused with the ones that exist', $code === 2 && str_contains($out, '{db_host}') && str_contains($out, '{db_password}'), $out);
 $setEnv(['app' => 'nope'] + $laravelEnv);
 [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
 check('a Laravel app that names a repo outside the project is refused', $code === 2 && str_contains($out, 'nope'), $out);

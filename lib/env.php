@@ -15,6 +15,7 @@ namespace Muster;
 
 const MIN_PHP = '8.1';
 const ENV_STACKS = ['wordpress', 'laravel'];
+const ENV_PLACEHOLDERS = ['{db_host}', '{db_name}', '{db_user}', '{db_password}', '{address}'];
 const MAIL_IMAGE = 'axllent/mailpit:v1.34.0';
 const WP_UID = '33:33'; // www-data in the official Apache image; the CLI image must write as the same user
 
@@ -105,6 +106,17 @@ function env_settings(string $ws, array $config): array
     if (!preg_match('/^(\d+)-(\d+)$/', (string) ($env['ports'] ?? '8300-8399'), $m) || (int) $m[1] > (int) $m[2]) {
         stop('"ports" in "env" is a range such as 8300-8399', 2);
     }
+    // A project's own settings for its app, for the names its config reads. Values may use placeholders.
+    $extra = [];
+    foreach ((array) ($env['environment'] ?? []) as $key => $value) {
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', (string) $key)) {
+            stop('a name in "environment" in "env" must be a variable name; got ' . json_encode((string) $key), 2);
+        }
+        if (preg_match_all('/\{([a-z_]+)\}/', (string) $value, $found) && array_diff($found[1], array_map(fn ($p) => trim($p, '{}'), ENV_PLACEHOLDERS))) {
+            stop("unknown placeholder in \"environment\" for $key. The ones that exist: " . implode(', ', ENV_PLACEHOLDERS), 2);
+        }
+        $extra[(string) $key] = (string) $value;
+    }
     $wpcli = (string) ($env['wpcli'] ?? '2.12.0');
     if (!preg_match('/^\d+\.\d+\.\d+$/', $wpcli)) {
         stop('the WP-CLI version in "env" must be written out (for example 2.12.0)', 2);
@@ -114,6 +126,7 @@ function env_settings(string $ws, array $config): array
         'plugins' => array_values((array) ($env['plugins'] ?? [])), 'after_install' => array_values((array) ($env['after_install'] ?? [])),
         'ports' => [(int) $m[1], (int) $m[2]], 'max_sites' => max(1, (int) ($env['max_sites'] ?? 3)), 'wpcli' => $wpcli,
         'name' => (string) ($config['name'] ?? 'site'), 'stack' => $stack, 'dockerfile' => $dockerfile, 'mail' => !empty($env['mail']),
+        'environment' => $extra,
         'serve' => (string) ($env['serve'] ?? 'php artisan serve --host=0.0.0.0 --port=8000'),
     ];
 }
@@ -139,8 +152,12 @@ function env_site(string $ws, string $runDir, array $settings, string $php, int 
     ];
 }
 
-function env_environment(array $site): array
+function env_environment(array $site, array $extra = []): array
 {
+    if ($extra) {
+        $fill = array_combine(ENV_PLACEHOLDERS, [$site['db'], $site['database'], 'root', $site['password'], $site['address']]);
+        return array_map(fn ($v) => strtr($v, $fill), $extra) + env_environment($site);
+    }
     if ($site['stack'] === 'laravel') {
         // Production settings on purpose: a check that passes only with debug on proves little.
         return [
@@ -165,7 +182,8 @@ function env_compose(array $site, array $settings): string
         array_keys(['muster.workspace' => $site['id'], 'muster.run' => $site['run']] + $extra),
         array_values(['muster.workspace' => $site['id'], 'muster.run' => $site['run']] + $extra)
     ));
-    $environment = implode("\n", array_map(fn ($k, $v) => "      $k: " . $q($v), array_keys(env_environment($site)), env_environment($site)));
+    $vars = env_environment($site, $settings['environment'] ?? []);
+    $environment = implode("\n", array_map(fn ($k, $v) => "      $k: " . $q($v), array_keys($vars), $vars));
     $siteLabels = $labels('      ', ['muster.kind' => 'site', 'muster.php' => $site['php'], 'muster.address' => $site['address']]);
     if ($site['stack'] === 'laravel') {
         $context = core_dir() . '/templates/env';
