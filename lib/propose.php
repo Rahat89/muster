@@ -85,8 +85,36 @@ function proposal(string $dir): array
             $p['notes'][] = 'A test site for it comes from the project\'s own commands ("env": {"up": ..., "down": ...}); the built-in site covers WordPress and Laravel.';
         }
     }
-    if ($composer === null && $package === null) {
-        $p['notes'][] = 'The repo has no composer.json and no package.json, so nothing can be proposed from scripts. Read its instruction files and Makefile.';
+    $make = [];
+    if (is_file("$dir/Makefile") && preg_match_all('/^([A-Za-z0-9_.-]+)\s*:(?!=)/m', (string) file_get_contents("$dir/Makefile"), $m)) {
+        $make = array_values(array_unique($m[1]));
+    }
+    $go = is_file("$dir/go.mod");
+    if ($go) {
+        $version = preg_match('/^go\s+(\S+)/m', (string) file_get_contents("$dir/go.mod"), $v) ? "$v[1] (go.mod)" : 'not stated in go.mod';
+        $p['notes'][] = 'This is a Go module.';
+        $p['notes'][] = "Go version: $version";
+        $p['setup'][] = ['go mod download', 'go.mod'];
+        // The toolchain's own checks. A Makefile target of the same name replaces one below.
+        foreach ([['vet', 'fast', 'go vet ./...'], ['fmt', 'fast', 'test -z "$(gofmt -l .)"'], ['test', 'fast', 'go test ./...'], ['build', 'full', 'go build ./...']] as [$name, $level, $run]) {
+            if (!in_array($name, $make, true)) {
+                $p['gates'][] = [$name, $level, $run, 'the Go toolchain', false];
+            }
+        }
+    }
+    $taken = array_column($p['gates'], 0);
+    foreach ($make as $target) {
+        $level = GATE_SCRIPTS[$target] ?? ['vet' => 'fast', 'fmt' => 'fast', 'check' => 'fast'][$target] ?? null;
+        if ($browser($target, '')) {
+            $p['left'][] = ["make $target", 'a browser suite is run by the test step, never as a gate'];
+        } elseif ($level !== null && !in_array($target, $taken, true)) {
+            $p['gates'][] = [$target, $level, "make $target", "Makefile target $target", false];
+        } elseif ($level === null && !in_array($target, ['run', 'dev', 'serve', 'watch', 'start', 'all', 'clean', 'install', 'help', '.PHONY'], true)) {
+            $p['left'][] = ["make $target", 'its name does not say it is a check'];
+        }
+    }
+    if ($composer === null && $package === null && !$go && !$make) {
+        $p['notes'][] = 'The repo has no composer.json, package.json, go.mod or Makefile, so nothing can be proposed. Read its instruction files.';
     }
     return $p;
 }

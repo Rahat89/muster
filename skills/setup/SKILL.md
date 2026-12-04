@@ -44,7 +44,7 @@ section, a scan fact). Propose only what the evidence supports:
   the plain names as the default and ask once whether the developer wants aliases.
 - **Checks per repo**: the lint, type, test and build commands from each card's "Commands" table, exactly
   as the repo defines them. Start from `muster propose <repo>`: it reads the repo's lock files and scripts
-  and prints the setup lines and gates, for PHP, JavaScript and Node services alike. Compare it with the
+  and prints the setup lines and gates, for PHP, JavaScript, Node services and Go modules alike. Compare it with the
   card, show the developer, then `muster propose <repo> --write`. Each one is a gate: `"name"`, `"run"`, and what you can show from the repo:
   - `"level"`: `fast` (lint, types, unit tests: every commit) or `full` (builds, slow suites: before the
     shared branch). `"quick"`: the same check on changed files only, with `{files}` where the paths go.
