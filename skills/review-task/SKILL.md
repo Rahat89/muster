@@ -19,11 +19,14 @@ it. You change no code.
 4. Look hardest at the risky areas: sign-in, permissions, payments, licensing, data changes, anything that
    deletes. For input that reaches a query, a file path, a redirect or a page, follow it from where it
    enters to where it is used.
-5. Check that what is committed is what runs. If the repo commits built files, compare them with the
+5. Report against the project's definition of done, `project/done.md`: one entry per line of it, in a
+   `done` list in your report, each `{"line": "...", "met": "yes" | "no" | "n/a", "evidence": "..."}`. A line
+   that is not met blocks, whatever else you found. "n/a" needs its reason in `evidence`.
+6. Check that what is committed is what runs. If the repo commits built files, compare them with the
    source: search the committed bundle for a string the change added and one it removed. A source change
    with a stale bundle means a tester sees the old behaviour.
-6. Run the repo's checks (`muster check <repo> --quick --run <run>`). Read the failures.
-7. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
+7. Run the repo's checks (`muster check <repo> --quick --run <run>`). Read the failures.
+8. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
 
 ## Your report
@@ -52,4 +55,6 @@ Write `runs/<run>/reports/<your role name>.json`:
 - You report findings as `open`. You do not mark one `accepted`: that is the developer's decision, recorded
   with `muster finding <run> <role> <number> accepted --reason "<why>"`, which keeps your verdict as you
   wrote it.
+- Your report stays in the run folder. Do not post it, the verdict or a finding to a task tracker, a chat
+  or a public place.
 - Do not list changed files or commits; the pull request shows those. Do not merge anything.

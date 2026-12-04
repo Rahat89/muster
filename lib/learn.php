@@ -80,7 +80,7 @@ function cmd_pattern(array $opts): int
         if ($what === '') {
             stop('say what was done, in a sentence: muster pattern add ' . $key . ' "<what was done this time>"', 2);
         }
-        $entry = ['date' => gmdate('Y-m-d'), 'key' => $key, 'what' => $what];
+        $entry = ['date' => date('Y-m-d'), 'key' => $key, 'what' => $what];
         if (isset($opts['repo'])) {
             $repo = is_array($opts['repo']) ? end($opts['repo']) : $opts['repo'];
             if (repo_entry($config, (string) $repo) === null) {
@@ -146,7 +146,7 @@ function cmd_pattern(array $opts): int
         $done = implode("\n", array_map(fn ($r) => '- ' . $r['date'] . (isset($r['repo']) ? " ({$r['repo']})" : '') . ': ' . $r['what'], $rows));
         $draft = "---\nname: $key\ndescription: DRAFT. Say in one sentence what this skill does and when to use it, then remove the word DRAFT.\n---\n\n"
             . "# $title\n\n"
-            . 'DRAFT, written from the pattern log on ' . gmdate('Y-m-d') . ". Edit this into the steps to follow. While the description starts\n"
+            . 'DRAFT, written from the pattern log on ' . date('Y-m-d') . ". Edit this into the steps to follow. While the description starts\n"
             . "with DRAFT, `muster update` does not hand this skill to the coding tools.\n\n"
             . "## What was done each time\n\n$done\n\n"
             . "## Steps\n\n1. <The steps that were the same each time, as commands and checks, not as a story.>\n\n"
@@ -163,7 +163,7 @@ function cmd_pattern(array $opts): int
         if (empty($opts['reason'])) {
             stop('dismissing a pattern needs a reason, so nobody suggests it again without knowing why: --reason "<why>"', 2);
         }
-        $dismissed[$key] = ['reason' => (string) $opts['reason'], 'date' => gmdate('Y-m-d')];
+        $dismissed[$key] = ['reason' => (string) $opts['reason'], 'date' => date('Y-m-d')];
         write_json($dismissedFile, $dismissed);
         out("dismissed  $key: {$opts['reason']}");
         return 0;
@@ -185,7 +185,7 @@ function cmd_skill(array $opts): int
         if (!isset($skills[$name])) {
             stop('no skill called ' . json_encode($name) . '. Known skills: ' . implode(', ', array_keys($skills)), 2);
         }
-        append_jsonl($file, ['date' => gmdate('Y-m-d'), 'skill' => $name]);
+        append_jsonl($file, ['date' => date('Y-m-d'), 'skill' => $name]);
         out("noted    $name");
         return 0;
     }

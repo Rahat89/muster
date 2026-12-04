@@ -578,7 +578,7 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
             }
             env_up_one($site, $settings);
             $run = read_json($runFile);
-            $run['env']['sites'][$php] = ['port' => $site['port'], 'address' => $site['address'], 'started' => gmdate('Y-m-d\TH:i:s\Z')];
+            $run['env']['sites'][$php] = ['port' => $site['port'], 'address' => $site['address'], 'started' => date('c')];
             write_json($runFile, $run);
             out("PHP $php  {$site['address']}");
         }

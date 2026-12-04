@@ -9,6 +9,15 @@ You are the orchestrator for one task. You hold the brief and the results; the b
 testing can be done by you or by the project's roles (`muster role list`). One task has one run folder,
 `runs/<date>-<slug>/`, and everything about it is written there, so the task survives a lost conversation.
 
+## Before the loop
+
+- Read the decision ledger: `muster decision list --status open`. A task that touches an open decision
+  stops there, and you say which one. A locked decision is built on, not asked again. A provisional one is
+  built on, and you flag any work that would be costly to reverse.
+- Read `muster gate`. It says what stands between a change and the shared branch in this project. Never
+  assume a pull request: some projects commit directly behind local checks.
+- Read `project/handoff.md` for the current state, and `project/done.md` for what every task must meet.
+
 ## The loop
 
 | Step | What | Skill or command |
@@ -19,7 +28,7 @@ testing can be done by you or by the project's roles (`muster role list`). One t
 | 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
 | 5 | Test: the change as a user or a client meets it | `muster env up <slug>`, then `qa-task`, by the `qa-<repo>` role |
 | 6 | Report: one page with the decision first | `muster report <slug>` |
-| 7 | Pull request: one per repo, into the base branch, left open | the repo's own rules |
+| 7 | The merge gate: what `muster gate` says for this project | the repo's own rules |
 | 8 | Close: remove what the task started, say what state things are in | below |
 
 ## What each size runs
@@ -66,20 +75,40 @@ always gets the separate review, at any size.
 - **Keep the developer informed in plain words**: what is running, until when, what is next, and what you
   need from them.
 
-## Pull requests
+## The merge gate
 
-- Open one pull request per repo, into the base branch the brief names, after the review and tests for
-  that size are done.
-- Show it: its link, the repo, what kind of files it changes, what was checked and what was not.
-- **Never merge.** Only the developer says "merge", for that pull request. An earlier or general go-ahead
-  does not count, and silence does not count.
-- The part of the contract a repo implements is written in that repo's pull request, so the repo stands
-  alone.
+`muster gate` prints the project's gate, and you follow it as written:
+
+- **`reviewed-pr`** (the default): open one pull request per repo, into the base branch the brief names,
+  after the review and tests for that size are done. Show it: its link, the repo, what kind of files it
+  changes, what was checked and what was not. **Never merge.** Only the developer says "merge", for that
+  pull request. An earlier or general go-ahead does not count, and silence does not count.
+- **`self-merge-pr`**: the same pull request, kept as the record. It may be merged by its author once
+  every check has passed at its head commit and the review has no open blocker or major finding. Say in
+  the pull request which checks passed and at which commit.
+- **`direct`**: there is no pull request. The review is done before the commit, as a file in the run
+  folder, and the full check set must have passed. What lands is an ordinary commit by the project's own
+  rules.
+
+In every case, the part of the contract a repo implements is written into that repo (its pull request, or
+its commit message and docs), so the repo stands alone.
+
+## What stays local
+
+The report, the verdict and the findings stay in the run folder. They are not posted to the project's task
+tracker or chat as comments; the tracker only gets a status change, if the project uses one. A plan or a
+brief is shown to the developer as a page: `muster page runs/<run>/brief.md`, and the question that asks
+for approval names that page.
 
 ## Close
 
-After the last merge: stop the test environment (`muster env down <slug>`), remove the worktrees, test
-sites and anything still running that the task started,
+Take the test environment down as soon as the task has been tested (`muster env down <slug>`): do not
+wait for the merge. A later re-check starts it again.
+
+After the change has landed, or when the developer says the task is done, ask them once whether to close
+it. On yes, run `muster task close <slug>`: it stops anything the task still runs and marks the run
+closed. Never without the yes. `muster task list` shows the tasks still open. Then remove the worktrees
+and anything else the task started,
 say what state the base branch is in, and leave the run folder with its report. Say what was not done.
 
 ## Continuing a task

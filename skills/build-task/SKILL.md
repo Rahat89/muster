@@ -11,7 +11,8 @@ missing. Do not fill the gap.
 
 ## How you work
 
-1. Read the brief, the repo card, and only the files the task needs. If the repo is not set up yet (no
+1. Read the brief, the repo card, `project/decisions.md` and only the files the task needs. If the task
+   touches a decision whose status is open, stop and say which one. Do not build on it. If the repo is not set up yet (no
    installed dependencies, a commit hook that cannot run), run `muster prepare <repo>` first and read its
    last lines. Do not work around a hook that fails because something is not installed.
 2. Work on the task's branch, cut from the base branch the brief names. Never commit to a protected branch.
@@ -36,6 +37,11 @@ Commit a built or generated file only when the brief says to, and only the files
 - Never leave the built files half done: a new stylesheet with an old script, or a version hash for a
   file that was not rebuilt. Either every built file the change affects is committed together, or none is.
 - Stage files by name. Never `git add -A` or `git add .`.
+
+## At the end of the session
+
+Update `project/handoff.md`: what is done, what is next, what waits on whom. Move what you replace to its
+History section, marked as superseded. A handoff that does not match the work is a defect.
 
 ## Rules
 

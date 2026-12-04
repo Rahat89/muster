@@ -178,7 +178,7 @@ function cmd_run(array $opts): int
         out('exists   ' . substr($existing, strlen($ws) + 1));
         return 0;
     }
-    $date = gmdate('Y-m-d');
+    $date = date('Y-m-d');
     $dir = "$ws/runs/$date-$slug";
     mkdir("$dir/reports", 0777, true);
     $brief = (string) file_get_contents(core_dir() . '/templates/run/brief.md');
@@ -375,6 +375,11 @@ function report_problems(mixed $report): array
         $problems[] = '"findings" must be a list (empty when there are none)';
         return $problems;
     }
+    foreach ((array) ($report['done'] ?? []) as $i => $line) {
+        if (!is_string($line['line'] ?? null) || !in_array($line['met'] ?? null, ['yes', 'no', 'n/a'], true)) {
+            $problems[] = 'done line ' . ($i + 1) . ': needs "line" and "met" (yes, no or n/a)';
+        }
+    }
     foreach ($report['findings'] as $i => $finding) {
         $n = $i + 1;
         if (!in_array($finding['severity'] ?? null, SEVERITIES, true)) {
@@ -413,6 +418,10 @@ function decision(array $reports): string
             } elseif ($status !== 'fixed') {
                 $notes = true;
             }
+        }
+        foreach ((array) ($report['done'] ?? []) as $line) {
+            // A line of the project's definition of done that is not met blocks, whatever the verdict says.
+            $blocking = $blocking || $line['met'] === 'no';
         }
         if ($report['verdict'] === 'fail') {
             // A "fail" with no serious finding behind it cannot be closed by changing a status.
@@ -463,6 +472,17 @@ function report_html(string $slug, string $decision, array $reports, array $note
         . '<h1>' . e($slug) . '</h1><div class="decision ' . e($class) . '">' . e($decision) . '</div>';
 
     $html .= '<h2>Open findings (' . $openCount . ')</h2>' . ($openCount ? "<table>$head$open</table>" : '<p class="dim">None.</p>');
+    $notDone = '';
+    foreach ($reports as $report) {
+        foreach ((array) ($report['done'] ?? []) as $d) {
+            if ($d['met'] === 'no') {
+                $notDone .= '<tr><td>' . e($d['line']) . '</td><td>' . e($d['evidence'] ?? '') . '</td><td>' . e($report['role']) . '</td></tr>';
+            }
+        }
+    }
+    if ($notDone !== '') {
+        $html .= "<h2>Definition of done: not met</h2><table><tr><th>Line</th><th>Evidence</th><th>From</th></tr>$notDone</table>";
+    }
     $accepted = '';
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
@@ -486,6 +506,12 @@ function report_html(string $slug, string $decision, array $reports, array $note
                 $html .= "<strong>$title</strong><ul>" . implode('', array_map(fn ($x) => '<li>' . e(is_string($x) ? $x : json_encode($x)) . '</li>', $report[$key])) . '</ul>';
             }
         }
+        if (!empty($report['done'])) {
+            $html .= '<strong>Definition of done</strong><table><tr><th>Line</th><th>Met</th><th>Evidence</th></tr>' . implode('', array_map(
+                fn ($d) => '<tr><td>' . e($d['line']) . '</td><td class="sev ' . ($d['met'] === 'no' ? 'blocker' : '') . '">' . e($d['met']) . '</td><td>' . e($d['evidence'] ?? '') . '</td></tr>',
+                $report['done']
+            )) . '</table>';
+        }
         if ($report['findings']) {
             $html .= "<table>$head" . implode('', array_map(fn ($f) => finding_row($f, $report['role']), $report['findings'])) . '</table>';
         }
@@ -494,7 +520,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     foreach ($notes as $name => $text) {
         $html .= '<details><summary>' . e($name) . '</summary><pre>' . e($text) . '</pre></details>';
     }
-    return $html . '<p class="dim">Made by muster report on ' . e(gmdate('Y-m-d H:i') . ' UTC') . '.</p></body></html>' . "\n";
+    return $html . '<p class="dim">Made by muster report on ' . e(date('Y-m-d H:i T')) . '.</p></body></html>' . "\n";
 }
 
 function cmd_report(array $opts): int
@@ -532,7 +558,7 @@ function cmd_report(array $opts): int
     write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes));
     $run = read_json("$dir/run.json");
     $run['decision'] = $decision;
-    $run['reported'] = gmdate('Y-m-d\TH:i:s\Z');
+    $run['reported'] = date('c');
     write_json("$dir/run.json", $run);
 
     out("Decision: $decision");
@@ -565,7 +591,7 @@ function cmd_finding(array $opts): int
             stop("the $role report has " . count($report['findings'] ?? []) . " finding(s); there is no number $number", 2);
         }
         $report['findings'][$index]['status'] = $status;
-        $report['findings'][$index]['resolution'] = ['by' => (string) ($opts['by'] ?? 'developer'), 'reason' => (string) ($opts['reason'] ?? ''), 'date' => gmdate('Y-m-d')];
+        $report['findings'][$index]['resolution'] = ['by' => (string) ($opts['by'] ?? 'developer'), 'reason' => (string) ($opts['reason'] ?? ''), 'date' => date('Y-m-d')];
         write_json($file, $report);
         out("finding  $role #$number is now $status: " . $report['findings'][$index]['title']);
         return cmd_report(['_' => [$slug], 'dir' => $ws]);
@@ -612,7 +638,7 @@ function cmd_env(array $opts): int
         return 1;
     }
     if ($action === 'up') {
-        $run['env'] = ['address' => $last, 'started' => gmdate('Y-m-d\TH:i:s\Z')];
+        $run['env'] = ['address' => $last, 'started' => date('c')];
         out($last);
     } else {
         unset($run['env']);
