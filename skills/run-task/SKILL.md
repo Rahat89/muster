@@ -24,7 +24,7 @@ testing can be done by you or by the project's roles (`muster role list`). One t
 |---|---|---|
 | 1 | Plan: scope, facts, decisions, the brief | `plan-task` |
 | 2 | Build: set the repo up, tests first, then the code, on the task's branch | `muster prepare <repo>`, then `build-task`, by the `build-<repo>` role when the project has one |
-| 3 | Check: the repo's own lint, type, test and build commands | `muster check <repo> --run <slug>` |
+| 3 | Check: the repo's own lint, type, test and build commands, at the level the task needs, in each of its repos | `muster check --task <slug>` |
 | 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
 | 5 | Test: the change as a user or a client meets it | `muster env up <slug>`, then `qa-task`, by the `qa-<repo>` role |
 | 6 | Report: one page with the decision first | `muster report <slug>` |
@@ -76,6 +76,20 @@ always gets the separate review, at any size.
   need from them.
 
 ## The merge gate
+
+Before the gate, every repo of the task needs a pass of its check set at its current commit: `fast` for a
+trivial or small task, `full` for anything else and for anything risky. `muster gate --task <slug>` looks
+that up and exits 1 when a repo has none. A pass on another commit, a pass with uncommitted changes in
+the tree, and a pass from before the repo's gates changed do not count. Run `muster check --task <slug>`
+and read the lines:
+
+- `PASS`, `FAIL`: as they say. `TIME`: the gate ran past its limit. `SETUP`: a precondition was not met,
+  and the line under it names the command that fixes it; that is not a failure of the change.
+- `PEND`: a gate that has never passed on the base branch. It is shown and does not fail the run. Never
+  mark a gate pending to get past it: that is the developer's call, in `project/muster.json`.
+- A gate with a baseline fails only when it finds more than the stored count. Do not raise a baseline.
+- `HOST`: the gate runs only in the project's hosted checks. A run that ends `local pass` is not a
+  complete pass; say which gates were not covered locally when you show the pull request.
 
 `muster gate` prints the project's gate, and you follow it as written:
 

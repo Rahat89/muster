@@ -24,8 +24,9 @@ missing. Do not fill the gap.
    has a way.
 6. Commit small steps: one coherent change each, in the repo's own commit format, each leaving the repo
    working.
-7. Run the repo's checks for what you touched (`muster check <repo> --quick --run <run>`) and read the
-   summary and the failures.
+7. Run the repo's checks for what you touched (`muster check <repo> --level quick --run <run>`) and read
+   the summary and the failures. Before you hand over, commit and run `muster check <repo> --level fast`:
+   a pass counts only for the commit it ran on, with nothing uncommitted in the tree.
 
 ## Built and generated files
 
