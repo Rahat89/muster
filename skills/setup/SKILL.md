@@ -55,6 +55,11 @@ section, a scan fact). Propose only what the evidence supports:
     "<pattern for one finding>"` and show the developer the count. A gate that has never passed:
     propose `"pending": true` and let the developer decide. Neither is yours to set quietly.
   Finish with `muster check verify`: it names every gate whose script the repo does not have.
+- **Invariants** (`project/invariants.md`): ask the developer for the promises the product must never
+  break, and for each find the test that guards it and the paths that trigger it. A promise with no test
+  is written down as unguarded, and a task to add the test is proposed. Do not invent promises.
+- **Internal paths per repo** (`"internal"` in `project/muster.json`): folders that hold plans, notes or
+  decisions and must not ship. `muster scan` warns when the repo's `.distignore` does not cover one.
 - **Setup commands per repo** (`"setup"` in `project/muster.json`): the install steps from the card, in
   order, so `muster prepare <repo>` can make a fresh clone ready for its checks and commit hooks.
 - **A test environment** (`"env"` in `project/muster.json`). For a WordPress project propose the built-in

@@ -26,8 +26,39 @@ it. You change no code.
    source: search the committed bundle for a string the change added and one it removed. A source change
    with a stale bundle means a tester sees the old behaviour.
 7. Run the repo's checks (`muster check <repo> --level fast --run <run>`). Read the failures.
-8. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
+8. Run `muster invariants --repo <repo>` on the task's branch. A promise it names as touched whose guard
+   test was not run, or does not pass, is a blocker.
+9. For a fix, read `runs/<run>/verification.md`. A fix with no verification row, or with neither a quoted
+   failing line nor a reason it is untestable, is a major finding. Run the test against the base branch
+   when you can: it must fail there.
+10. Read the text that ships: comments, strings a user sees, the changelog, commit messages. Strategy,
+    market notes, decision numbers and internal document names in any of them are a finding. When the repo
+    has a distribution ignore file, an internal path it does not cover is a finding too.
+11. Anything security-relevant goes into a private record, not into the findings text in full:
+    `muster audit record <run> "<title>"`, filled in. Your finding names the record file and nothing an
+    attacker could use.
+12. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
+
+## Review, then disprove
+
+A review has two stages, done by different roles. Both are read only.
+
+1. **Review.** You file findings as above. For a whole repo or a large diff, the files are split into
+   disjoint sets, one reviewer per set, at most three reviewers at a time.
+2. **Verification.** Every finding goes to a role that did not write it, with one instruction: try to
+   disprove it against the code. The verifier records a verdict for each:
+   `muster finding <run> <role> <number> <verdict> --by <verifier> --reason "<file and line, or what was run>"`.
+   - `confirmed`: it holds as written. `narrower`: it holds in fewer cases; the reason says which.
+   - `refuted`: the code shows it is wrong. It stops blocking and stays in the report, so nobody files it again.
+   - `split`: it is two findings; the reason names them, and the reviewer files them apart.
+   - `owner-call`: whether it is a defect is the developer's decision.
+
+When you are the verifier, you do not fix, soften or re-rank a finding. You read the code and say what it
+shows. A finding you could not disprove is confirmed, not refuted for lack of time.
+
+When the same kind of finding has come up before, log it: `muster pattern add <key> "<this instance>"
+--kind defect`. At the third, Muster proposes a guard for the whole class instead of another instance fix.
 
 ## Your report
 

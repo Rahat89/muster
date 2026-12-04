@@ -85,6 +85,16 @@ the overview:
 
 Give the file and line on both sides. If you see only one side, say which side is missing.
 
+## Routers
+
+Above the cards, write three short maps in `project/routers/`, each 15 to 35 lines: `plans.md` (which
+document answers which question about plans and decisions), `areas.md` (where the code for each product
+area lives, by repo and folder) and `build.md` (how to build, test and release, by repo). A router holds
+links and one-line answers, never the detail itself and never a secret. Link only to files that exist:
+`muster scan` reports a link that does not resolve, a router that has grown past 35 lines, and a path or
+script a card names that the repo no longer has. A change that moves a file a router names updates the
+router in the same change.
+
 ## The public pages
 
 For each link in `project/muster.json` that is not empty, read the page and its main navigation and record,
