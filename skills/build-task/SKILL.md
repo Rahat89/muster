@@ -15,16 +15,31 @@ missing. Do not fill the gap.
    touches a decision whose status is open, stop and say which one. Do not build on it. If the repo is not set up yet (no
    installed dependencies, a commit hook that cannot run), run `muster prepare <repo>` first and read its
    last lines. Do not work around a hook that fails because something is not installed.
-2. Work on the task's branch, cut from the base branch the brief names. Never commit to a protected branch.
-3. **Tests first.** Write the test cases the brief lists, through the real entry point, commit them, and
+2. **A fix starts with verification, before any change.** Check the reported defect against the current
+   code and record the result: `muster verify <run> add "<the report>" <result> --evidence "<proof>"`.
+   - `confirmed`: it happens as reported. `narrower`: it happens, in fewer cases than reported; say which.
+   - `not-reproduced`: stop. Say what you ran. Nothing is fixed; a change you still think is worth making
+     is labelled hardening and is a new task.
+   - `owner-call`: the code does what it was built to do and the report wants something else. Stop and ask.
+   Then write the test that reproduces it, run it against the old code, and record the line it fails
+   with: `muster verify <run> failing "<the line>"`. When no test can hold the fix (spacing, wording), say
+   so with the reason: `muster verify <run> untestable "<reason>"`. `muster gate --task <run>` stays
+   closed for a fix without these.
+3. Work on the task's branch, cut from the base branch the brief names. Never commit to a protected branch.
+4. **Tests first.** Write the test cases the brief lists, through the real entry point, commit them, and
    run them to see them fail. Quote the failing line in your reply. You may add tests; you may not change
    or delete a test from the brief. If one turns out wrong, stop and say so.
-4. Make the tests pass. Add unit tests for the logic your design creates.
-5. Match the patterns already in the repo. Do not bring in a new library, tool or convention when the repo
+5. Make the tests pass. Add unit tests for the logic your design creates.
+6. Match the patterns already in the repo. Do not bring in a new library, tool or convention when the repo
    has a way.
-6. Commit small steps: one coherent change each, in the repo's own commit format, each leaving the repo
+7. Commit small steps: one coherent change each, in the repo's own commit format, each leaving the repo
    working.
-7. Run the repo's checks for what you touched (`muster check <repo> --level quick --run <run>`) and read
+8. Run `muster invariants --repo <repo>`. For each promise it says your change touches, run its guard
+   test, whatever the task's size, and name it in your reply.
+9. Text that ships (code comments, strings a user sees, changelogs, commit messages) holds technical
+   content only. Plans, decision numbers, market notes and the names of internal documents stay in
+   internal files.
+10. Run the repo's checks for what you touched (`muster check <repo> --level quick --run <run>`) and read
    the summary and the failures. Before you hand over, commit and run `muster check <repo> --level fast`:
    a pass counts only for the commit it ran on, with nothing uncommitted in the tree.
 

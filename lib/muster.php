@@ -22,11 +22,13 @@ const COMMANDS = [
     'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--effort <level>], role remove <name>, role list',
     'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
     'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red',
-    'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--risky]',
+    'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--type fix|change|feature|refactor] [--risky]',
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
-    'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
+    'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
+    'verify' => 'a fix: record that the report was checked against the code, and the test seen failing first: verify <slug> add "<report>" <confirmed|narrower|not-reproduced|owner-call> --evidence "<proof>"; verify <slug> failing "<line>"; verify <slug> untestable "<reason>"',
+    'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
     'mode' => 'the workspace\'s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it',
     'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source',
     'context' => 'what to read before working in the named repos, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
@@ -35,10 +37,10 @@ const COMMANDS = [
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
     'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
-    'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
+    'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
     'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
-    'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture',
+    'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture; audit record <slug> "<title>": a private finding file in the run folder; audit records <slug>: which records have a part unfilled',
     'self-update' => 'update the installed Muster core',
     'version' => 'print the installed version',
 ];
@@ -50,6 +52,7 @@ require_once __DIR__ . '/learn.php';
 require_once __DIR__ . '/project.php';
 require_once __DIR__ . '/checks.php';
 require_once __DIR__ . '/vigilant.php';
+require_once __DIR__ . '/habits.php';
 
 class Stop extends \Exception
 {
@@ -538,13 +541,17 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version'], true) ? null : watch_start($opts);
         switch ($command) {
             case 'mode':
                 return cmd_mode($opts);
+            case 'verify':
+                return cmd_verify($opts);
+            case 'invariants':
+                return cmd_invariants($opts);
             case 'workflow':
                 return cmd_workflow($opts);
             case 'context':

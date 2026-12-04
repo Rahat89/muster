@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace Muster;
 
-const PROJECT_TEMPLATES = ['decisions' => 'decisions.md', 'done' => 'done.md', 'handoff' => 'handoff.md', 'rules' => 'rules.md'];
+const PROJECT_TEMPLATES = ['decisions' => 'decisions.md', 'done' => 'done.md', 'handoff' => 'handoff.md', 'invariants' => 'invariants.md', 'rules' => 'rules.md'];
 const DECISION_STATUSES = ['locked', 'provisional', 'open', 'rejected'];
 const MERGE_GATES = [
     'project' => [
@@ -187,8 +187,18 @@ function cmd_gate(array $opts): int
         $closed = $closed && $ok;
         out("- $repo: " . ($ok ? "pass ($why)" : "NO $need pass: $why. Run: muster check $repo --level $need"));
     }
+    if (($run['type'] ?? null) === 'fix') {
+        $gaps = fix_gaps((string) $opts['task'], $run, $note);
+        foreach ($gaps as $gap) {
+            out("- fix: $gap");
+        }
+        if (!$gaps) {
+            out("- fix: $note");
+        }
+        $closed = $closed && !$gaps;
+    }
     if (!$closed) {
-        out('The gate is closed for this task until every repo above has its pass.');
+        out('The gate is closed for this task until every line above is met.');
     }
     return $closed ? 0 : 1;
 }

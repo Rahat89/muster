@@ -102,6 +102,11 @@ task), in the report format: `role` ("security-audit"), `tool`, `model`, `verdic
 `fail`), `summary`, `checked`, `not_checked`, and `findings`, each with `severity`, `title`, `file`,
 `line`, `evidence` (who, the steps, what happens) and `status`.
 
+- Each finding also gets a private record: `muster audit record <run> "<title>"` creates
+  `runs/<run>/security/finding-NN.md` with seven parts: where, how to reproduce, what an attacker needs
+  first, what they gain, severity, the fix, and the test that guards it. Fill the first five now; the last
+  two are filled when the fix lands. `muster audit records <run>` names any record with a part unfilled.
+  The record stays in the run folder until the fix is released.
 - `checked` lists the tools you ran with their results, the entry points you read, and how many leads you
   dismissed.
 - `not_checked` is honest: what you did not read, what could not run, what you could not prove.

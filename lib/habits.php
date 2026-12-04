@@ -1,0 +1,273 @@
+<?php
+/**
+ * Working habits that are checked, not only written down:
+ *
+ * - a reported defect is verified against the code before anything changes, and a fix carries a test that
+ *   was seen failing first (`muster verify`, read by `muster gate --task`)
+ * - a security finding is a private record with a fixed shape (`muster audit record`)
+ * - a product promise names the test that guards it (`muster invariants`)
+ * - cards, routers and the distribution ignore file are compared with the repo (`muster scan`)
+ */
+declare(strict_types=1);
+
+namespace Muster;
+
+const TASK_TYPES = ['fix', 'change', 'feature', 'refactor'];
+const VERIFY_RESULTS = ['confirmed', 'narrower', 'not-reproduced', 'owner-call'];
+const FINDING_VERDICTS = ['confirmed', 'narrower', 'refuted', 'split', 'owner-call'];
+const RECORD_PARTS = [
+    'Where' => 'The file and line, and the request or screen that reaches it.',
+    'How to reproduce' => 'The exact steps or the request, and what comes back.',
+    'What an attacker needs first' => 'No account, a subscriber account, an admin account, a link the victim opens.',
+    'What they gain' => 'What they can read, change or run that they should not.',
+    'Severity' => 'blocker, major or minor, with the reason in one line.',
+    'The fix' => 'What was changed, with the commit once it exists.',
+    'The test that guards it' => 'The test that failed before the fix and passes after, by name.',
+];
+const ROUTER_MAX_LINES = 35;
+
+// ---------------------------------------------------------------- verify before fixing
+
+function write_verification(string $dir, array $v): void
+{
+    $cell = fn (string $s): string => str_replace(['|', "\n"], ['\|', ' '], $s);
+    $text = "# Verification\n\nEach reported defect, checked against the current code before anything was changed.\n\n| Report | Result | Evidence | Date |\n|---|---|---|---|\n";
+    foreach ($v['rows'] ?? [] as $row) {
+        $text .= '| ' . $cell($row['report']) . " | {$row['result']} | " . $cell($row['evidence']) . " | {$row['date']} |\n";
+    }
+    if (isset($v['failing'])) {
+        $text .= "\n## The test seen failing before the fix\n\n```\n{$v['failing']}\n```\n";
+    }
+    if (isset($v['untestable'])) {
+        $text .= "\n## No test can hold this fix\n\n{$v['untestable']}\n";
+    }
+    write_file("$dir/verification.md", $text);
+}
+
+/** What still stands between a fix and the gate: [] when nothing does. $note says what was accepted. */
+function fix_gaps(string $slug, array $run, ?string &$note = null): array
+{
+    $v = $run['verification'] ?? [];
+    $rows = $v['rows'] ?? [];
+    if (!$rows) {
+        return ["the report was never verified against the current code. Record it: muster verify $slug add \"<the report>\" <" . implode('|', VERIFY_RESULTS) . '> --evidence "<file and line, or what you ran>"'];
+    }
+    $results = array_column($rows, 'result');
+    if (in_array('owner-call', $results, true)) {
+        return ['a verification ended as owner-call: the developer rules before anything is fixed'];
+    }
+    if (!array_diff($results, ['not-reproduced'])) {
+        $note = 'the report was not reproduced, so there is nothing to fix. Close it with the reason, or label any change as hardening.';
+        return [];
+    }
+    if (isset($v['failing'])) {
+        $note = 'verified, and the fix has a test that was seen failing first';
+        return [];
+    }
+    if (isset($v['untestable'])) {
+        $note = "verified; marked untestable: {$v['untestable']}";
+        return [];
+    }
+    return ["the fix has no test that was seen failing first. Record the failing line: muster verify $slug failing \"<the line>\", or say why no test can hold it: muster verify $slug untestable \"<reason>\""];
+}
+
+function cmd_verify(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $args = $opts['_'] ?? [];
+    $slug = $args[0] ?? stop('which task? muster verify <slug> [add "<report>" <result> --evidence "<proof>" | failing "<line>" | untestable "<reason>"]', 2);
+    $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);
+    $run = read_json("$dir/run.json");
+    $v = $run['verification'] ?? [];
+    $action = $args[1] ?? 'list';
+
+    if ($action === 'list') {
+        foreach ($v['rows'] ?? [] as $row) {
+            out(sprintf('%-15s %s  (%s)', $row['result'], $row['report'], $row['evidence']));
+        }
+        out(isset($v['failing']) ? "failing first:  {$v['failing']}" : (isset($v['untestable']) ? "untestable:     {$v['untestable']}" : 'No failing test line is recorded.'));
+        if (empty($v['rows'])) {
+            out('No report has been verified for this task.');
+        }
+        return 0;
+    }
+    if ($action === 'add') {
+        $report = trim((string) ($args[2] ?? ''));
+        $result = (string) ($args[3] ?? '');
+        if ($report === '' || !in_array($result, VERIFY_RESULTS, true)) {
+            stop('usage: muster verify <slug> add "<the report>" <' . implode('|', VERIFY_RESULTS) . '> --evidence "<proof>"', 2);
+        }
+        if (empty($opts['evidence'])) {
+            stop('a verification needs what it rests on: --evidence "<file and line, or the command and what it showed>"', 2);
+        }
+        $v['rows'][] = ['report' => $report, 'result' => $result, 'evidence' => (string) $opts['evidence'], 'date' => date('Y-m-d')];
+    } elseif ($action === 'failing' || $action === 'untestable') {
+        $text = trim((string) ($args[2] ?? ''));
+        if ($text === '') {
+            stop($action === 'failing' ? 'quote the failing line: muster verify <slug> failing "<the line the test printed before the fix>"' : 'say why no test can hold it: muster verify <slug> untestable "<reason>"', 2);
+        }
+        $v[$action] = $text;
+    } else {
+        stop("unknown action: verify $action. Use add, failing, untestable, or nothing to list.", 2);
+    }
+    $run['verification'] = $v;
+    write_json("$dir/run.json", $run);
+    write_verification($dir, $v);
+    out('recorded ' . substr($dir, strlen($ws) + 1) . '/verification.md');
+    return 0;
+}
+
+// ---------------------------------------------------------------- private security records
+
+function cmd_audit_record(string $ws, array $args): int
+{
+    $action = $args[0];
+    $slug = $args[1] ?? stop("which task? muster audit $action <slug>" . ($action === 'record' ? ' "<title>"' : ''), 2);
+    $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);
+    $files = glob("$dir/security/finding-*.md") ?: [];
+    if ($action === 'record') {
+        $title = trim((string) ($args[2] ?? '')) ?: stop('give the finding a title: muster audit record <slug> "<title>"', 2);
+        $file = sprintf('%s/security/finding-%02d.md', $dir, count($files) + 1);
+        $text = "# $title\n\nPrivate. This file stays in the run folder until the fix is released: never in a public pull request, issue or chat.\n";
+        foreach (RECORD_PARTS as $part => $hint) {
+            $text .= "\n## $part\n\n<$hint>\n";
+        }
+        write_file($file, $text);
+        out('created  ' . substr($file, strlen($ws) + 1));
+        return 0;
+    }
+    $bad = 0;
+    foreach ($files as $file) {
+        $text = (string) file_get_contents($file);
+        $unfilled = [];
+        foreach (array_keys(RECORD_PARTS) as $part) {
+            if (!preg_match('/^## ' . preg_quote($part, '/') . '[ \t]*\n(.*?)(?=^## |\z)/ms', $text, $m) || trim($m[1]) === '' || preg_match('/^<.*>$/m', $m[1])) {
+                $unfilled[] = $part;
+            }
+        }
+        $bad += $unfilled ? 1 : 0;
+        out(sprintf('%-16s %s', basename($file, '.md'), $unfilled ? 'unfilled: ' . implode(', ', $unfilled) : 'complete'));
+    }
+    out($files ? count($files) . ' record(s), ' . $bad . ' with a part unfilled.' : 'No security record in this run.');
+    return $bad > 0 ? 1 : 0;
+}
+
+// ---------------------------------------------------------------- invariants
+
+/** Rows of project/invariants.md: promise, test, path patterns. */
+function invariants(string $ws): array
+{
+    $rows = [];
+    foreach (explode("\n", (string) @file_get_contents("$ws/project/invariants.md")) as $line) {
+        $cells = array_map('trim', explode('|', trim($line, " \t|")));
+        if (count($cells) < 3 || !str_starts_with(trim($line), '|') || preg_match('/^-+$/', $cells[0]) || strcasecmp($cells[0], 'Promise') === 0 || str_starts_with($cells[0], '<')) {
+            continue;
+        }
+        preg_match_all('/`([^`]+)`/', $cells[2], $m);
+        $rows[] = ['promise' => $cells[0], 'test' => trim($cells[1], '`'), 'paths' => $m[1] ?: array_filter(array_map('trim', explode(',', $cells[2])))];
+    }
+    return $rows;
+}
+
+function path_matches(string $pattern, string $file): bool
+{
+    $re = strtr(preg_quote($pattern, '~'), ['\*\*/' => '(?:.*/)?', '\*\*' => '.*', '\*' => '[^/]*', '\?' => '[^/]']);
+    return (bool) preg_match('~^' . $re . '$~', $file) || (!str_contains($pattern, '*') && str_starts_with($file, rtrim($pattern, '/') . '/'));
+}
+
+function cmd_invariants(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $rows = invariants($ws);
+    if (!$rows) {
+        out('No invariant is listed in project/invariants.md.');
+        return 0;
+    }
+    $repos = (array) ($opts['repo'] ?? []);
+    if (!$repos) {
+        foreach ($rows as $row) {
+            out("- {$row['promise']}\n    guard: {$row['test']}\n    paths: " . implode(', ', $row['paths']));
+        }
+        return 0;
+    }
+    $touched = 0;
+    foreach ($repos as $repo) {
+        $entry = repo_entry($config, (string) $repo) ?? stop("$repo is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+        $files = changed_files($opts['dir-repo'] ?? "$ws/{$entry['path']}", $config);
+        foreach ($rows as $row) {
+            $hits = array_values(array_filter($files, fn ($f) => (bool) array_filter($row['paths'], fn ($p) => path_matches((string) $p, $f))));
+            if ($hits) {
+                $touched++;
+                out("TOUCHED  {$row['promise']}");
+                out("         run its guard, at any task size: {$row['test']}");
+                out("         because of: $repo: " . implode(', ', array_slice($hits, 0, 8)) . (count($hits) > 8 ? ' and ' . (count($hits) - 8) . ' more' : ''));
+            }
+        }
+    }
+    out($touched ? "$touched invariant(s) touched. The guard test of each must run and pass, and the report names it." : 'No invariant is touched by the changed files.');
+    return 0;
+}
+
+// ---------------------------------------------------------------- what scan compares with the repo
+
+function habit_warnings(string $ws, array $config): array
+{
+    $warnings = [];
+    $skip = fn (string $t): bool => $t === '' || (bool) preg_match('/[\s*<>{}$|]|^https?:|^[.~]?\/|^-/', $t);
+    foreach ($config['repos'] ?? [] as $repo) {
+        $dir = "$ws/{$repo['path']}";
+        $card = "$ws/project/cards/{$repo['name']}.md";
+        if (!is_dir($dir)) {
+            continue;
+        }
+        if (is_file($card)) {
+            preg_match_all('/`([^`\n]+)`/', (string) file_get_contents($card), $m);
+            $gates = [];
+            foreach (array_unique($m[1]) as $token) {
+                if (preg_match('/^(npm|pnpm|yarn|composer|make)\s/', $token)) {
+                    $gates[] = ['name' => 'card', 'run' => $token];
+                    continue;
+                }
+                // A path counts only when its first part is in the repo: `origin/dev` and a URL path are not paths here.
+                $first = explode('/', $token)[0];
+                if (!$skip($token) && str_contains($token, '/') && file_exists("$dir/$first") && !file_exists("$dir/$token")) {
+                    $warnings[] = "card {$repo['name']}: it names `$token`, which is not in the repo any more. Update project/cards/{$repo['name']}.md.";
+                }
+            }
+            foreach (verify_gates($ws, ['repos' => [$repo], 'checks' => [$repo['name'] => $gates]]) as $problem) {
+                $warnings[] = "card {$repo['name']}: " . preg_replace('/^.*?gate card runs /', 'it names ', $problem);
+            }
+        }
+        $ignore = is_file("$dir/.distignore") ? array_map(fn ($l) => trim(trim($l), '/'), file("$dir/.distignore")) : null;
+        foreach ((array) ($config['internal'][$repo['name']] ?? []) as $path) {
+            $path = trim((string) $path, '/');
+            if ($ignore === null) {
+                $warnings[] = "{$repo['name']}: internal path $path is listed, and the repo has no .distignore to keep it out of what ships";
+            } elseif (!array_filter($ignore, fn ($l) => $l !== '' && ($l === $path || str_starts_with("$path/", "$l/")))) {
+                $warnings[] = "{$repo['name']}: internal path $path is not covered by .distignore, so it would ship";
+            }
+        }
+    }
+    foreach (glob("$ws/project/routers/*.md") ?: [] as $router) {
+        $name = basename($router);
+        $text = (string) file_get_contents($router);
+        $lines = count(explode("\n", rtrim($text)));
+        if ($lines > ROUTER_MAX_LINES) {
+            $warnings[] = "router $name: $lines lines. A router is a map of about 15 to " . ROUTER_MAX_LINES . ' lines: move the detail into the file it points to.';
+        }
+        preg_match_all('/\]\(([^)#\s]+)(?:#[^)]*)?\)/', $text, $links);
+        foreach (array_unique($links[1]) as $link) {
+            if (!preg_match('/^(https?:|mailto:)/', $link) && !file_exists(dirname($router) . "/$link") && !file_exists("$ws/$link")) {
+                $warnings[] = "router $name: the link $link does not resolve";
+            }
+        }
+        preg_match_all('/`((?:project|repos|runs)\/[^`\s]+)`/', $text, $paths);
+        foreach (array_unique($paths[1]) as $path) {
+            if (!file_exists("$ws/$path")) {
+                $warnings[] = "router $name: `$path` does not exist";
+            }
+        }
+    }
+    return $warnings;
+}

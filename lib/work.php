@@ -192,6 +192,12 @@ function cmd_run(array $opts): int
     if (!empty($opts['risky'])) {
         $facts['risky'] = true;
     }
+    if (isset($opts['type'])) {
+        if (!in_array($opts['type'], TASK_TYPES, true)) {
+            stop('a task\'s type is one of: ' . implode(', ', TASK_TYPES), 2);
+        }
+        $facts['type'] = $opts['type'];
+    }
     $existing = find_run($ws, $slug);
     if ($existing !== null) {
         if ($facts) {
@@ -339,6 +345,11 @@ function decision(array $reports): string
             $status = $finding['status'] ?? 'open';
             $serious = in_array($finding['severity'], ['blocker', 'major'], true);
             $hasSerious = $hasSerious || $serious;
+            if (($finding['verified']['verdict'] ?? null) === 'refuted') {
+                // Disproved by someone who did not write it: it no longer blocks, and it stays on the record.
+                $notes = true;
+                continue;
+            }
             if ($status === 'open') {
                 $blocking = $blocking || $serious;
                 $notes = $notes || !$serious;
@@ -366,6 +377,7 @@ function finding_row(array $f, string $role): string
     return '<tr><td class="sev ' . e($f['severity']) . '">' . e($f['severity']) . '</td><td><strong>' . e($f['title']) . '</strong>'
         . (isset($f['evidence']) ? '<br><span class="dim">' . e($f['evidence']) . '</span>' : '')
         . '</td><td><code>' . e($where) . '</code></td><td>' . e($role) . '</td><td>' . e($f['status'] ?? 'open')
+        . (isset($f['verified']) ? '<br><span class="dim">' . e('verified: ' . $f['verified']['verdict'] . ' by ' . ($f['verified']['by'] ?? '') . ', ' . ($f['verified']['date'] ?? '') . ': ' . ($f['verified']['reason'] ?? '')) . '</span>' : '')
         . (isset($f['resolution']) ? '<br><span class="dim">' . e(($f['resolution']['by'] ?? '') . ', ' . ($f['resolution']['date'] ?? '') . ': ' . ($f['resolution']['reason'] ?? '')) . '</span>' : '')
         . '</td></tr>';
 }
@@ -376,7 +388,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     $openCount = 0;
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (($f['status'] ?? 'open') === 'open') {
+            if (($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
                 $open .= finding_row($f, $report['role']);
                 $openCount++;
             }
@@ -420,6 +432,17 @@ function report_html(string $slug, string $decision, array $reports, array $note
     }
     if ($accepted !== '') {
         $html .= "<h2>Accepted, not fixed</h2><table>$head$accepted</table>";
+    }
+    $refuted = '';
+    foreach ($reports as $report) {
+        foreach ($report['findings'] as $f) {
+            if (($f['verified']['verdict'] ?? null) === 'refuted') {
+                $refuted .= finding_row($f, $report['role']);
+            }
+        }
+    }
+    if ($refuted !== '') {
+        $html .= "<h2>Refuted on verification</h2><p class=\"dim\">Kept so that nobody reports them again.</p><table>$head$refuted</table>";
     }
 
     foreach ($reports as $report) {
@@ -501,8 +524,20 @@ function cmd_finding(array $opts): int
     if ($slug === null || $role === null || $number === null || $status === null) {
         stop('usage: muster finding <slug> <role> <number> <' . implode('|', STATUSES) . '> [--reason "<why>"] [--by <who>]', 2);
     }
-    if (!in_array($status, STATUSES, true)) {
-        stop("unknown status: $status. Allowed: " . implode(', ', STATUSES), 2);
+    $isVerdict = in_array($status, FINDING_VERDICTS, true);
+    if ($isVerdict) {
+        // The second stage of a review: someone who did not write the finding tries to disprove it.
+        if (empty($opts['by'])) {
+            stop("a verdict on a finding needs who gave it: --by <the role that verified it>", 2);
+        }
+        if ($opts['by'] === $role) {
+            stop("a finding is verified by a role that did not write it; $role wrote this one. Give it to another role.", 2);
+        }
+        if (empty($opts['reason'])) {
+            stop("a verdict needs what it rests on: --reason \"<file and line, or what was run>\"", 2);
+        }
+    } elseif (!in_array($status, STATUSES, true)) {
+        stop("unknown status: $status. A status is one of: " . implode(', ', STATUSES) . '. A verdict from verification is one of: ' . implode(', ', FINDING_VERDICTS), 2);
     }
     if (in_array($status, ['accepted', 'wontfix'], true) && empty($opts['reason'])) {
         stop("a finding marked $status needs a reason: --reason \"<why it will not be fixed here>\"", 2);
@@ -516,6 +551,12 @@ function cmd_finding(array $opts): int
         $index = (int) $number - 1;
         if (!isset($report['findings'][$index])) {
             stop("the $role report has " . count($report['findings'] ?? []) . " finding(s); there is no number $number", 2);
+        }
+        if ($isVerdict) {
+            $report['findings'][$index]['verified'] = ['verdict' => $status, 'by' => (string) $opts['by'], 'reason' => (string) $opts['reason'], 'date' => date('Y-m-d')];
+            write_json($file, $report);
+            out("finding  $role #$number was verified as $status by {$opts['by']}: " . $report['findings'][$index]['title']);
+            return cmd_report(['_' => [$slug], 'dir' => $ws]);
         }
         $report['findings'][$index]['status'] = $status;
         $report['findings'][$index]['resolution'] = ['by' => (string) ($opts['by'] ?? 'developer'), 'reason' => (string) ($opts['reason'] ?? ''), 'date' => date('Y-m-d')];
