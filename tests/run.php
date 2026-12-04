@@ -636,6 +636,117 @@ muster($core, $cws, 'run', 'risky-task', '--repo', 'acme-booking', '--size', 'sm
 [$code, $out] = muster($core, $cws, 'gate', '--task', 'risky-task');
 check('a small task in a risky area still needs the full pass', $code === 1 && str_contains($out, 'full'), $out);
 
+echo "vigilant mode: follow the project's workflow, change nothing tracked in its repos\n";
+$vws = "$tmp/ws-vigilant";
+mkdir($vws);
+[$code, $out] = muster($core, $vws, 'init', '--name', 'vig', '--repo', $repoA, '--mode', 'watchful');
+check('an unknown mode is refused with the two that exist', $code === 2 && str_contains($out, 'setup') && str_contains($out, 'vigilant') && !is_file("$vws/project/muster.json"), $out);
+[$code, $out] = muster($core, $vws, 'init', '--name', 'vig', '--repo', $repoA, '--mode', 'vigilant');
+$vcfg = json_decode((string) @file_get_contents("$vws/project/muster.json"), true);
+$vrepo = "$vws/repos/acme-booking";
+check('init --mode vigilant records the mode in the project config', $code === 0 && ($vcfg['mode'] ?? null) === 'vigilant', $out);
+check('a workspace made without the flag is in setup mode', (json_decode((string) file_get_contents("$cws/project/muster.json"), true)['mode'] ?? 'setup') === 'setup');
+[, $vstatus] = git($vrepo, 'status', '--porcelain');
+check('after a vigilant init the project repo has nothing changed', trim($vstatus) === '', $vstatus);
+check('vigilant init writes the workflow profile to fill in', is_file("$vws/project/workflow.md") && str_contains((string) file_get_contents("$vws/project/workflow.md"), 'Merge gate'));
+check('vigilant init writes no decision, done or handoff file of its own', !is_file("$vws/project/decisions.md") && !is_file("$vws/project/done.md") && !is_file("$vws/project/handoff.md"));
+check('the merge gate of a vigilant workspace is the project\'s own', ($vcfg['merge_gate'] ?? null) === 'project');
+check('the loop skills are not handed to the coding tool in vigilant mode', !is_dir("$vws/.claude/skills/run-task") && !is_dir("$vws/.claude/skills/plan-task") && !is_dir("$vws/.claude/skills/build-task") && !is_dir("$vws/.claude/skills/setup"));
+check('the follow-project skill and the outside benefits are handed', is_file("$vws/.claude/skills/follow-project/SKILL.md") && is_file("$vws/.claude/skills/read-project/SKILL.md") && is_file("$vws/.claude/skills/security-audit/SKILL.md") && is_file("$vws/.claude/skills/review-task/SKILL.md"));
+check('a setup workspace does not get the follow-project skill', !is_dir("$cws/.claude/skills/follow-project") && is_dir("$cws/.claude/skills/run-task"));
+$vagents = (string) file_get_contents("$vws/AGENTS.md");
+check('the instructions block states the vigilant rules and names the workflow profile', str_contains($vagents, 'vigilant') && str_contains($vagents, 'project/workflow.md') && !str_contains($vagents, 'plan-task'), $vagents);
+[$code, $out] = muster($core, $vws, 'update');
+check('update does not ask for the project files a vigilant workspace leaves to the project', $code === 0 && !str_contains($out, 'decisions.md') && !str_contains($out, 'handoff.md'), $out);
+[$code, $out] = muster($core, $vws, 'status');
+check('status names the mode', $code === 0 && (bool) preg_match('/^Mode:\s+vigilant/m', $out), $out);
+[$code, $out] = muster($core, $vws, 'gate');
+check('gate says the project\'s own workflow is the gate and points at the profile', $code === 0 && str_contains($out, 'project/workflow.md') && !str_contains($out, 'reviewed-pr'), $out);
+
+[$code, $out] = muster($core, $vws, 'workflow');
+check('workflow lists the profile\'s sections and exits 1 while any is unfilled', $code === 1 && str_contains($out, 'Commit rules') && (bool) preg_match('/unfilled/i', $out), $out);
+$profile = (string) file_get_contents("$vws/project/workflow.md");
+$filled = preg_replace('/^<[^>\n]*>$/m', 'Not found.', $profile);
+$filled = preg_replace('/(## Commit rules\n\n)Not found\./', "$1- Conventional commits, one change each (`CLAUDE.md:12`).", (string) $filled);
+put("$vws/project/workflow.md", (string) $filled);
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a profile where every section is filled or says not found passes, and counts both', $code === 0 && (bool) preg_match('/1 found/', $out) && (bool) preg_match('/\d+ not found/', $out), $out);
+put("$vws/project/workflow.md", str_replace('(`CLAUDE.md:12`)', '', (string) $filled));
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a filled section with no source is named: every line of the profile needs where it came from', $code === 1 && (bool) preg_match('/Commit rules.*no source/i', $out), $out);
+put("$vws/project/workflow.md", (string) $filled);
+
+[$code, $out] = muster($core, $vws, 'scan');
+check('scan in a vigilant workspace is quiet about a complete profile', $code === 0 && !str_contains($out, 'workflow profile'), $out);
+put("$vws/project/workflow.md", $profile);
+[$code, $out] = muster($core, $vws, 'scan');
+check('scan warns about each unfilled section of the profile', $code === 0 && (bool) preg_match('/warning\s+workflow profile.*Merge gate.*unfilled/', $out), $out);
+put("$vws/project/workflow.md", (string) $filled);
+[$code, $out] = muster($core, $vws, 'mode');
+check('mode prints the current mode and what it found in the repos, with a recommendation', $code === 0 && (bool) preg_match('/^Mode:\s+vigilant/m', $out) && str_contains($out, 'CLAUDE.md') && (bool) preg_match('/^Recommended:\s+setup/m', $out), $out);
+put("$vrepo/docs/DECISIONS.md", "# Decisions\n");
+put("$vrepo/CONTRIBUTING.md", "# Contributing\n");
+git($vrepo, 'add', '-A');
+git($vrepo, 'commit', '-q', '--no-verify', '-m', 'docs');
+[$code, $out] = muster($core, $vws, 'mode');
+check('a repo with instruction files, a decision record, check commands and a documented gate gets vigilant recommended', (bool) preg_match('/^Recommended:\s+vigilant/m', $out) && str_contains($out, 'docs/DECISIONS.md') && str_contains($out, 'CONTRIBUTING.md'), $out);
+[$code, $out] = muster($core, $vws, 'mode', 'watchful');
+check('mode refuses a mode that does not exist', $code === 2, $out);
+[$code, $out] = muster($core, $cws, 'mode', 'vigilant');
+check('mode vigilant switches a workspace by the developer\'s command and regenerates', $code === 0 && !is_dir("$cws/.claude/skills/run-task") && is_dir("$cws/.claude/skills/follow-project"), $out);
+check('switching to vigilant keeps the project files that were already there', is_file("$cws/project/decisions.md"));
+[$code, $out] = muster($core, $cws, 'mode', 'setup');
+check('mode setup switches back', $code === 0 && is_dir("$cws/.claude/skills/run-task") && !is_dir("$cws/.claude/skills/follow-project"), $out);
+
+$vset = function (array $gates) use ($vws) {
+    $cfg = json_decode((string) file_get_contents("$vws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$vws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$vset([['name' => 'lint', 'run' => 'true']]);
+[$code, $out] = muster($core, $vws, 'check', 'acme-booking');
+check('a command that changes nothing tracked runs as usual in vigilant mode', $code === 0 && !preg_match('/^VIGILANT/m', $out), $out);
+$vset([['name' => 'fixer', 'run' => 'echo "// formatted" >> acme-booking.php']]);
+[$code, $out] = muster($core, $vws, 'check', 'acme-booking');
+check('a Muster command that changes a tracked file in a repo is reported and exits 3', $code === 3 && (bool) preg_match('/^VIGILANT\b.*acme-booking/m', $out) && str_contains($out, 'acme-booking.php'), $out);
+git($vrepo, 'checkout', '-q', '--', 'acme-booking.php');
+put("$vrepo/acme-booking.php", file_get_contents("$vrepo/acme-booking.php") . "// the developer's own edit\n");
+$vset([['name' => 'lint', 'run' => 'true']]);
+[$code, $out] = muster($core, $vws, 'check', 'acme-booking');
+check('a change that was there before the command is the developer\'s and is not reported', $code === 0 && !preg_match('/^VIGILANT/m', $out), $out);
+git($vrepo, 'checkout', '-q', '--', 'acme-booking.php');
+$cfgC = json_decode((string) file_get_contents("$cws/project/muster.json"), true);
+$cfgC['checks'] = ['acme-booking' => [['name' => 'fixer', 'run' => 'echo "// formatted" >> acme-booking.php']]];
+$cfgC['roles'] = new stdClass();
+file_put_contents("$cws/project/muster.json", json_encode($cfgC, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $cws, 'check', 'acme-booking');
+check('setup mode does not run that watch', $code !== 3 && !preg_match('/^VIGILANT/m', $out), $out);
+git($crepo, 'checkout', '-q', '--', 'acme-booking.php');
+
+[$code, $out] = muster($core, $vws, 'context', '--repo', 'acme-booking');
+check('context names what a task in a repo needs: the card, the profile, the rules and the gates', $code === 0 && str_contains($out, 'project/cards/acme-booking.md') && str_contains($out, 'project/workflow.md') && str_contains($out, 'project/rules.md') && (bool) preg_match('/lint\s+.*true/', $out), $out);
+check('context says when a card has not been written yet', (bool) preg_match('/acme-booking\.md.*(not written|missing)/i', $out), $out);
+check('context lists the repo\'s own instruction files, to be read first', str_contains($out, 'repos/acme-booking/CLAUDE.md'), $out);
+[$code, $out] = muster($core, $vws, 'context', '--repo', 'nope');
+check('context refuses a repo the project does not have', $code === 2, $out);
+
+if (run(['sh', '-c', 'command -v gitleaks'])[0] === 0) {
+    [$code, $out] = muster($core, $vws, 'secrets', 'guard');
+    check('in vigilant mode the commit guard is offered, not installed', $code === 0 && !is_file("$vrepo/.git/hooks/pre-commit") && str_contains($out, '--yes'), $out);
+    [$code, $out] = muster($core, $vws, 'secrets', 'guard', '--yes');
+    $added = json_decode((string) @file_get_contents("$vws/project/local-additions.json"), true);
+    check('with the developer\'s yes it is installed and recorded as a local addition', $code === 0 && is_file("$vrepo/.git/hooks/pre-commit") && ($added[0]['repo'] ?? null) === 'acme-booking' && str_contains((string) ($added[0]['path'] ?? ''), 'pre-commit'), $out . json_encode($added));
+    [, $vstatus] = git($vrepo, 'status', '--porcelain');
+    check('the guard changes no tracked file', trim($vstatus) === '', $vstatus);
+    [$code, $out] = muster($core, $vws, 'secrets', 'unguard');
+    check('unguard removes what Muster added and clears the record', $code === 0 && !is_file("$vrepo/.git/hooks/pre-commit") && json_decode((string) file_get_contents("$vws/project/local-additions.json"), true) === [], $out);
+} else {
+    echo "  skip  the commit guard tests in vigilant mode (gitleaks is not installed)\n";
+}
+rm_dir($vws);
+check('with the workspace folder gone, the project\'s source repo is untouched', trim(git($repoA, 'status', '--porcelain')[1]) === '');
+
 echo "pattern log and skill use\n";
 $pws = "$tmp/ws-pat";
 mkdir($pws);

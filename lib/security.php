@@ -129,8 +129,36 @@ function cmd_secrets(array $opts): int
         return $version === null ? 1 : 0;
     }
 
+    $addedFile = "$ws/project/local-additions.json";
+    if ($action === 'unguard') {
+        $added = array_values(read_json($addedFile));
+        foreach (security_targets($ws, $config, $only) as $name => $path) {
+            $g = guard_state($path);
+            if ($g['state'] === 'installed') {
+                unlink($g['hook']);
+                out(sprintf('%-10s%-24s%s', 'removed', $name, '.git/hooks/pre-commit'));
+            } else {
+                out(sprintf('%-10s%-24s%s', 'nothing', $name, 'no guard of Muster\'s is there'));
+            }
+            $added = array_values(array_filter($added, fn ($a) => ($a['repo'] ?? null) !== $name || ($a['what'] ?? null) !== 'secrets guard'));
+        }
+        if (is_file($addedFile)) {
+            write_json($addedFile, $added);
+        }
+        return 0;
+    }
+
     if ($action === 'guard') {
         need_scanner();
+        if (mode_of($config) === 'vigilant' && empty($opts['yes'])) {
+            foreach (security_targets($ws, $config, $only) as $name => $path) {
+                out(sprintf('%-10s%-24s%s', 'offer', $name, 'an untracked pre-commit hook at .git/hooks/pre-commit that runs: ' . GUARD_LINE));
+            }
+            out('Nothing was installed. The hook changes no tracked file, but it changes the developer\'s checkout: it stops a commit');
+            out('that holds a secret. In vigilant mode that needs the developer\'s yes: muster secrets guard --yes');
+            out('It is recorded in project/local-additions.json, and `muster secrets unguard` removes it.');
+            return 0;
+        }
         foreach (security_targets($ws, $config, $only) as $name => $path) {
             $g = guard_state($path);
             switch ($g['state']) {
@@ -141,6 +169,7 @@ function cmd_secrets(array $opts): int
                     write_file($g['hook'], guard_script());
                     chmod($g['hook'], 0755);
                     out(sprintf('%-10s%-24s%s', 'installed', $name, '.git/hooks/pre-commit'));
+                    write_json($addedFile, array_merge(array_values(read_json($addedFile)), [['repo' => $name, 'what' => 'secrets guard', 'path' => '.git/hooks/pre-commit', 'date' => date('Y-m-d')]]));
                     break;
                 case 'other':
                     out(sprintf('%-10s%-24s%s', 'skipped', $name, 'an existing hook that is not Muster\'s is at .git/hooks/pre-commit. Add this line to it: ' . GUARD_LINE));
@@ -202,7 +231,7 @@ function cmd_secrets(array $opts): int
         return $leaks > 0 || $errors > 0 ? 1 : 0;
     }
 
-    stop("unknown action: secrets $action. Use status, guard or scan.", 2);
+    stop("unknown action: secrets $action. Use status, guard, unguard or scan.", 2);
 }
 
 // ---------------------------------------------------------------- audit

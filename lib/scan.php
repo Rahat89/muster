@@ -194,6 +194,13 @@ function cmd_scan(array $opts): int
     foreach (verify_gates($ws, $config) as $problem) {
         out("warning  $problem");
     }
+    if (mode_of($config) === 'vigilant') {
+        foreach (is_file("$ws/project/workflow.md") ? workflow_state($ws) : ['project/workflow.md' => 'missing'] as $section => $state) {
+            if (in_array($state, ['unfilled', 'no source', 'missing'], true)) {
+                out("warning  workflow profile: \"$section\" is $state (muster workflow)");
+            }
+        }
+    }
     $handoff = "$ws/project/handoff.md";
     $allowed = (int) ($config['handoff_stale_days'] ?? 3);
     if (is_file($handoff) && $newest > 0) {
