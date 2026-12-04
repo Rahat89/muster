@@ -747,6 +747,130 @@ if (run(['sh', '-c', 'command -v gitleaks'])[0] === 0) {
 rm_dir($vws);
 check('with the workspace folder gone, the project\'s source repo is untouched', trim(git($repoA, 'status', '--porcelain')[1]) === '');
 
+echo "working habits: verify before fixing, review then disprove, invariants, routers, cards against the repo\n";
+$pws = "$tmp/ws-habits";
+mkdir($pws);
+muster($core, $pws, 'init', '--name', 'habits', '--repo', $repoA);
+$prepo = "$pws/repos/acme-booking";
+$pcfg = function (array $more) use ($pws) {
+    $cfg = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$pcfg(['checks' => ['acme-booking' => [['name' => 'lint', 'run' => 'true']]]]);
+check('init writes the invariants file into project/', is_file("$pws/project/invariants.md"));
+
+// A fix: the report is checked against the code first, and the fix carries a test seen failing.
+[$code, $out] = muster($core, $pws, 'run', 'late-fee', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+$prun = "$pws/runs/" . date('Y-m-d') . '-late-fee';
+check('run records the type of the task', $code === 0 && (json_decode((string) file_get_contents("$prun/run.json"), true)['type'] ?? null) === 'fix', $out);
+[$code, $out] = muster($core, $pws, 'run', 'odd-type', '--type', 'vibes');
+check('an unknown task type is refused', $code === 2 && str_contains($out, 'fix') && str_contains($out, 'feature'), $out);
+muster($core, $pws, 'check', 'acme-booking', '--level', 'fast');
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
+check('the gate is closed for a fix whose report was never checked against the code', $code === 1 && (bool) preg_match('/verif/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'add', 'Late fee is charged twice', 'maybe');
+check('a verification needs one of the four results', $code === 2 && str_contains($out, 'confirmed') && str_contains($out, 'not-reproduced'), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'add', 'Late fee is charged twice', 'confirmed');
+check('a verification needs its evidence', $code === 2 && str_contains($out, '--evidence'), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'add', 'Late fee is charged twice', 'narrower', '--evidence', 'Only when the invoice is reopened: fees.php:41');
+$vfile = (string) @file_get_contents("$prun/verification.md");
+check('verify add writes a row to verification.md in the run folder', $code === 0 && str_contains($vfile, 'Late fee is charged twice') && str_contains($vfile, 'narrower') && str_contains($vfile, 'fees.php:41'), $out . $vfile);
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
+check('a confirmed report still needs the test that was seen failing', $code === 1 && (bool) preg_match('/failing/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee', 'failing', 'FAIL tests/FeeTest.php:22 expected 1 charge, got 2');
+check('verify failing records the failing line', $code === 0 && str_contains((string) file_get_contents("$prun/verification.md"), 'expected 1 charge, got 2'), $out);
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
+check('with the verification and the failing line the gate is open', $code === 0, $out);
+[$code, $out] = muster($core, $pws, 'verify', 'late-fee');
+check('verify with no action lists what was recorded', $code === 0 && str_contains($out, 'narrower') && str_contains($out, 'expected 1 charge'), $out);
+muster($core, $pws, 'run', 'ghost-bug', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+muster($core, $pws, 'verify', 'ghost-bug', 'add', 'Calendar is blank', 'not-reproduced', '--evidence', 'Loaded with 3 bookings on main at HEAD: renders');
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'ghost-bug');
+check('a report that did not reproduce needs no failing test: there is nothing to fix', $code === 0 && (bool) preg_match('/not.reproduced|nothing to fix/i', $out), $out);
+muster($core, $pws, 'run', 'css-typo', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+muster($core, $pws, 'verify', 'css-typo', 'add', 'Button is 2px off', 'confirmed', '--evidence', 'style.css:10');
+[$code, $out] = muster($core, $pws, 'verify', 'css-typo', 'untestable');
+check('untestable needs its reason', $code === 2, $out);
+muster($core, $pws, 'verify', 'css-typo', 'untestable', 'Spacing only: shown by a screenshot');
+[$code, $out] = muster($core, $pws, 'gate', '--task', 'css-typo');
+check('a fix marked untestable with a reason passes the gate, and the gate says so', $code === 0 && (bool) preg_match('/untestable/i', $out), $out);
+
+// Review, then disprove.
+$rv = ['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'findings' => [
+    ['severity' => 'major', 'title' => 'Fee rounds down', 'file' => 'fees.php', 'line' => 3, 'evidence' => 'run it'],
+    ['severity' => 'major', 'title' => 'Nonce missing', 'file' => 'ajax.php', 'line' => 9, 'evidence' => 'curl'],
+]];
+put("$prun/reports/review.json", json_encode($rv));
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--reason', 'Rounding is done later in fees.php:80');
+check('a verdict on a finding needs who gave it', $code === 2 && str_contains($out, '--by'), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--reason', 'Rounding is done later in fees.php:80', '--by', 'review');
+check('a finding is not verified by the role that wrote it', $code === 2 && (bool) preg_match('/did not write|another/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--by', 'verify');
+check('a verdict needs its reason', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '1', 'refuted', '--reason', 'Rounding is done later in fees.php:80', '--by', 'verify');
+$rvNow = json_decode((string) file_get_contents("$prun/reports/review.json"), true);
+check('a refuted finding keeps its place in the report with the verdict, who and why', $code === 0 && count($rvNow['findings']) === 2 && ($rvNow['findings'][0]['verified']['verdict'] ?? null) === 'refuted' && ($rvNow['findings'][0]['verified']['by'] ?? null) === 'verify', $out);
+check('one open major finding still gives "Fix first"', str_contains($out, 'Fix first'), $out);
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '2', 'refuted', '--reason', 'check_ajax_referer is called in ajax.php:4', '--by', 'verify');
+check('when every serious finding is refuted the decision is no longer "Fix first"', $code === 0 && !str_contains($out, 'Fix first') && str_contains($out, 'Ship with notes'), $out);
+check('the report page shows the refuted findings, so nobody reports them again', str_contains((string) file_get_contents("$prun/report.html"), 'refuted') && str_contains((string) file_get_contents("$prun/report.html"), 'Fee rounds down'));
+[$code, $out] = muster($core, $pws, 'finding', 'late-fee', 'review', '2', 'confirmed', '--reason', 'Reproduced with curl', '--by', 'verify');
+check('a confirmed finding blocks again', $code === 0 && str_contains($out, 'Fix first'), $out);
+
+// Private security records.
+[$code, $out] = muster($core, $pws, 'audit', 'record', 'late-fee', 'Order export readable by any subscriber');
+$rec = "$prun/security/finding-01.md";
+check('audit record creates a private finding file in the run folder with the seven parts', $code === 0 && is_file($rec) && count(array_filter(['## Where', '## How to reproduce', '## What an attacker needs first', '## What they gain', '## Severity', '## The fix', '## The test that guards it'], fn ($h) => str_contains((string) file_get_contents($rec), $h))) === 7, $out);
+[$code, $out] = muster($core, $pws, 'audit', 'records', 'late-fee');
+check('audit records names a record with a part still unfilled and exits 1', $code === 1 && str_contains($out, 'finding-01') && (bool) preg_match('/unfilled/i', $out), $out);
+put($rec, preg_replace('/^<[^>\n]*>$/m', 'Written.', (string) file_get_contents($rec)));
+[$code, $out] = muster($core, $pws, 'audit', 'records', 'late-fee');
+check('a complete record passes', $code === 0, $out);
+
+// Invariants.
+put("$pws/project/invariants.md", "# Invariants\n\n| Promise | Test | Paths |\n|---|---|---|\n| A paid booking is never deleted | `composer test -- --filter PaidBookingTest` | `src/Booking/**`, `*.php` |\n| Prices never go below zero | `npm test -- price` | `assets/price/**` |\n");
+put("$prepo/extra.php", "<?php\n");
+[$code, $out] = muster($core, $pws, 'invariants', '--repo', 'acme-booking');
+check('invariants names the guard test for each promise whose paths the change touches', $code === 0 && str_contains($out, 'PaidBookingTest') && str_contains($out, 'extra.php') && !str_contains($out, 'npm test -- price'), $out);
+unlink("$prepo/extra.php");
+[$code, $out] = muster($core, $pws, 'invariants', '--repo', 'acme-booking');
+check('with nothing changed, no invariant is touched', $code === 0 && !str_contains($out, 'PaidBookingTest'), $out);
+[$code, $out] = muster($core, $pws, 'invariants');
+check('invariants with no repo lists every promise with its test', $code === 0 && str_contains($out, 'A paid booking is never deleted') && str_contains($out, 'npm test -- price'), $out);
+
+// Cards and routers against the repo.
+put("$pws/project/cards/acme-booking.md", "# acme-booking\n\nMain file `acme-booking.php`. CI in `.github/workflows/ci.yml`. Old helper in `.github/workflows/release.yml`.\nBranch `origin/dev`. Run `composer lint` and `npm run storybook`.\n");
+put("$pws/project/routers/build.md", "# Build, test, release\n\n- Card: [acme-booking](../cards/acme-booking.md)\n- Gone: [old plan](../plans/2020.md)\n- Rules: `project/rules.md`, and `project/nope.md`\n");
+[$code, $out] = muster($core, $pws, 'scan');
+check('scan reports a path a card names that the repo no longer has', $code === 0 && (bool) preg_match('/warning\s+card acme-booking.*release\.yml/', $out) && !preg_match('/warning\s+card.*ci\.yml/', $out) && !preg_match('/warning\s+card.*origin\/dev/', $out), $out);
+check('scan reports a script a card names that the repo no longer has', (bool) preg_match('/warning\s+card acme-booking.*storybook/', $out) && !preg_match('/warning\s+card.*composer lint/', $out), $out);
+check('scan reports a router link that does not resolve, and leaves the ones that do', (bool) preg_match('/warning\s+router build\.md.*plans\/2020\.md/', $out) && (bool) preg_match('/warning\s+router build\.md.*project\/nope\.md/', $out) && !preg_match('/warning\s+router.*cards\/acme-booking\.md/', $out) && !preg_match('/warning\s+router.*rules\.md/', $out), $out);
+put("$pws/project/routers/long.md", "# Long\n" . str_repeat("- line\n", 40));
+[$code, $out] = muster($core, $pws, 'scan');
+check('scan says when a router has grown past a map', (bool) preg_match('/warning\s+router long\.md.*\b41 lines/', $out), $out);
+
+// Two audiences: what is internal must not ship.
+put("$prepo/.distignore", "/tests\n/docs/internal\n");
+$pcfg(['internal' => ['acme-booking' => ['docs/internal', 'notes']]]);
+[$code, $out] = muster($core, $pws, 'scan');
+check('scan warns when an internal path is not covered by the distribution ignore file', (bool) preg_match('/warning\s+acme-booking.*\bnotes\b.*\.distignore/', $out) && !preg_match('/warning\s+acme-booking.*docs\/internal.*\.distignore/', $out), $out);
+unlink("$prepo/.distignore");
+
+// Class-level fixes.
+foreach (['a.php', 'b.php', 'c.php'] as $f) {
+    [$code, $out] = muster($core, $pws, 'pattern', 'add', 'missing-nonce', "No nonce check in $f", '--kind', 'defect');
+}
+check('the third defect of one kind proposes a guard, not another instance fix', $code === 0 && (bool) preg_match('/guard/i', $out), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('pattern suggest lists the known instances and proposes a guard task for the class', $code === 0 && str_contains($out, 'a.php') && str_contains($out, 'c.php') && (bool) preg_match('/guard/i', $out) && !str_contains($out, 'pattern skill missing-nonce'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'x-y', 'thing', '--kind', 'feeling');
+check('an unknown kind of pattern is refused', $code === 2, $out);
+rm_dir($pws);
+
 echo "pattern log and skill use\n";
 $pws = "$tmp/ws-pat";
 mkdir($pws);
