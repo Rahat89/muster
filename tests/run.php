@@ -354,7 +354,7 @@ check('prepare stops at the first command that fails, shows its output and exits
 check('prepare with nothing configured says so and exits 0', $code === 0 && str_contains($out, 'no setup'), $out);
 $started = microtime(true);
 [$code, $out] = muster($core, $ws, 'check', 'acme-booking');
-check('a check that runs past its timeout is stopped and reported as failed', $code === 1 && (bool) preg_match('/^FAIL\s+hang\b.*\n?.*timed out after 1s/m', $out) && microtime(true) - $started < 5, $out);
+check('a check that runs past its timeout is stopped and reported as timed out', $code === 1 && (bool) preg_match('/^TIME\s+hang\b.*\n?.*timed out after 1s/m', $out) && microtime(true) - $started < 5, $out);
 check('the checks after a timed-out one still run', (bool) preg_match('/^PASS\s+ok\b/m', $out), $out);
 
 put("$runDir/reports/odd.json", json_encode(['role' => 'x', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'Stale bundle', 'file' => 'c.js', 'line' => 1, 'evidence' => 'grep']]]));

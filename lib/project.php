@@ -156,7 +156,34 @@ function cmd_gate(array $opts): int
             out("- {$row['id']}: {$row['text']}" . ($row['notes'] !== '' ? " ({$row['notes']})" : ''));
         }
     }
-    return 0;
+    if (!isset($opts['task'])) {
+        return 0;
+    }
+    // For one task: a rule in prose is not enough, so the pass is looked up, per repo, at the commit.
+    $dir = find_run($ws, (string) $opts['task']) ?? stop("no run called {$opts['task']} under runs/", 2);
+    $run = read_json("$dir/run.json");
+    if (empty($run['repos'])) {
+        stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo>", 2);
+    }
+    $need = needed_level($run);
+    out('');
+    out('Checks needed before the gate for ' . basename($dir) . ": $need" . (!empty($run['risky']) ? ' (a risky area always needs the full set)' : ' (size ' . ($run['size'] ?? 'standard, by default') . ')'));
+    $closed = true;
+    foreach ($run['repos'] as $repo) {
+        $entry = repo_entry($config, (string) $repo);
+        if (empty($config['checks'][$repo])) {
+            out("- $repo: no checks are configured, so nothing can show a pass. Say so to the developer.");
+            continue;
+        }
+        $best = pass_at_head($ws, $config, (string) $repo, "$ws/{$entry['path']}", $why);
+        $ok = $best !== null && CHECK_LEVELS[$best] >= CHECK_LEVELS[$need];
+        $closed = $closed && $ok;
+        out("- $repo: " . ($ok ? "pass ($why)" : "NO $need pass: $why. Run: muster check $repo --level $need"));
+    }
+    if (!$closed) {
+        out('The gate is closed for this task until every repo above has its pass.');
+    }
+    return $closed ? 0 : 1;
 }
 
 // ---------------------------------------------------------------- pages

@@ -191,6 +191,9 @@ function cmd_scan(array $opts): int
             $newestRepo = $repo['name'];
         }
     }
+    foreach (verify_gates($ws, $config) as $problem) {
+        out("warning  $problem");
+    }
     $handoff = "$ws/project/handoff.md";
     $allowed = (int) ($config['handoff_stale_days'] ?? 3);
     if (is_file($handoff) && $newest > 0) {

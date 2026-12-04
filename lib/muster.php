@@ -21,13 +21,13 @@ const COMMANDS = [
     'status' => 'show this workspace\'s version, tools and repos: --dir',
     'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--effort <level>], role remove <name>, role list',
     'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
-    'check' => 'run the checks configured for a repo, output to log files: check [<repo>] [--quick] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]',
-    'run' => 'create the run folder for a task, with its brief: run <slug>',
+    'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red',
+    'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--risky]',
     'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
-    'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions',
+    'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions; gate --task <slug> also says whether the task\'s repos have the pass they need at HEAD, and exits 1 when not',
     'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
@@ -45,6 +45,7 @@ require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/env.php';
 require_once __DIR__ . '/learn.php';
 require_once __DIR__ . '/project.php';
+require_once __DIR__ . '/checks.php';
 
 class Stop extends \Exception
 {
@@ -113,7 +114,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];

@@ -173,8 +173,30 @@ function cmd_run(array $opts): int
     if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $slug)) {
         stop("\"$slug\" is not a slug. Use lower-case words and dashes, for example fix-login-redirect.", 2);
     }
+    $config = read_json("$ws/project/muster.json");
+    $facts = [];
+    if (isset($opts['repo'])) {
+        foreach ((array) $opts['repo'] as $repo) {
+            if (repo_entry($config, (string) $repo) === null) {
+                stop("$repo is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+            }
+        }
+        $facts['repos'] = array_values(array_unique((array) $opts['repo']));
+    }
+    if (isset($opts['size'])) {
+        if (!in_array($opts['size'], ['trivial', 'small', 'standard', 'large'], true)) {
+            stop('a task\'s size is trivial, small, standard or large', 2);
+        }
+        $facts['size'] = $opts['size'];
+    }
+    if (!empty($opts['risky'])) {
+        $facts['risky'] = true;
+    }
     $existing = find_run($ws, $slug);
     if ($existing !== null) {
+        if ($facts) {
+            write_json("$existing/run.json", $facts + read_json("$existing/run.json"));
+        }
         out('exists   ' . substr($existing, strlen($ws) + 1));
         return 0;
     }
@@ -183,7 +205,7 @@ function cmd_run(array $opts): int
     mkdir("$dir/reports", 0777, true);
     $brief = (string) file_get_contents(core_dir() . '/templates/run/brief.md');
     write_file("$dir/brief.md", strtr($brief, ['{{slug}}' => $slug, '{{date}}' => $date]));
-    write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'decision' => null]);
+    write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'decision' => null] + $facts);
     out('created  ' . substr($dir, strlen($ws) + 1));
     out('Next: fill in brief.md (the plan-task skill does this with you).');
     return 0;
@@ -254,101 +276,6 @@ function cmd_prepare(array $opts): int
     }
     out('Ready. Log' . (count($repos) === 1 ? '' : 's') . ' under runs/prepare/.');
     return 0;
-}
-
-function cmd_check(array $opts): int
-{
-    $ws = workspace_dir($opts);
-    $config = read_json("$ws/project/muster.json");
-    $checks = $config['checks'] ?? [];
-    $only = $opts['_'][0] ?? null;
-    if ($only !== null && repo_entry($config, $only) === null) {
-        stop("$only is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
-    }
-    $repos = $only !== null ? [$only] : array_keys($checks);
-    $repos = array_values(array_filter($repos, fn ($r) => !empty($checks[$r])));
-    if (!$repos) {
-        out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup skill proposes them from the repo cards.');
-        return 0;
-    }
-    $runDir = null;
-    if (isset($opts['run'])) {
-        $runDir = find_run($ws, (string) $opts['run']) ?? stop("no run called {$opts['run']}. Create it with: muster run {$opts['run']}", 2);
-    }
-    if (isset($opts['dir-repo']) && $only === null) {
-        stop('--dir-repo needs one repo: muster check <repo> --dir-repo <folder>', 2);
-    }
-
-    $phpVersions = [null];
-    if (isset($opts['php'])) {
-        $phpVersions = [check_php_version((string) $opts['php'])];
-    } elseif (!empty($opts['all-php'])) {
-        $phpVersions = array_map(fn ($v) => check_php_version((string) $v), (array) ($config['env']['php'] ?? []));
-        if (!$phpVersions) {
-            stop('--all-php needs the PHP versions listed in "env" in project/muster.json', 2);
-        }
-    }
-    $dry = !empty($opts['dry-run']);
-
-    $failed = 0;
-    foreach ($repos as $repo) {
-      foreach ($phpVersions as $phpVersion) {
-        $cwd = $opts['dir-repo'] ?? ("$ws/" . repo_entry($config, $repo)['path']);
-        foreach ($checks[$repo] as $check) {
-            $name = (string) ($check['name'] ?? '');
-            if (!preg_match('/^[A-Za-z0-9._-]+$/', $name) || empty($check['run'])) {
-                stop("a check for $repo needs a \"name\" (letters, digits, dot, dash, underscore) and a \"run\" command", 2);
-            }
-            $label = (count($repos) > 1 ? "$repo/$name" : $name) . ($phpVersion !== null && count($phpVersions) > 1 ? "@$phpVersion" : '');
-            $command = $check['run'];
-            if ($phpVersion !== null && empty($check['php'])) {
-                out(sprintf('%-5s %-22s (not marked "php": true, so it does not run inside a PHP image)', 'SKIP', $label));
-                continue;
-            }
-            if (!empty($opts['quick']) && !empty($check['slow'])) {
-                if (empty($check['quick'])) {
-                    out(sprintf('%-5s %-22s (slow, and it has no quick command)', 'SKIP', $label));
-                    continue;
-                }
-                $command = $check['quick'];
-            }
-            $suffix = $phpVersion !== null ? "-php$phpVersion" : '';
-            $log = $runDir !== null ? "$runDir/logs/$repo-$name$suffix.log" : "$ws/runs/checks/$repo/$name$suffix.log";
-            if ($phpVersion !== null) {
-                // The repo is mounted into the official PHP image for that version; nothing else is in it.
-                $command = 'docker run --rm -v ' . escapeshellarg(realpath($cwd) . ':/app') . ' -w /app ' . escapeshellarg("php:$phpVersion-cli") . ' sh -c ' . escapeshellarg((string) $command);
-            }
-            if ($dry) {
-                out(sprintf('%-5s %-22s %s', 'PLAN', $label, $command));
-                continue;
-            }
-            if (!is_dir(dirname($log))) {
-                mkdir(dirname($log), 0777, true);
-            }
-            $relLog = substr($log, strlen($ws) + 1);
-            if (!is_dir($cwd)) {
-                file_put_contents($log, "folder not found: $cwd\n");
-                out(sprintf('%-5s %-22s %s', 'FAIL', $label, "folder not found: $cwd"));
-                $failed++;
-                continue;
-            }
-            $start = microtime(true);
-            $code = run_logged((string) $command, $cwd, $log, (int) ($check['timeout'] ?? 0));
-            out(sprintf('%-5s %-22s %6.1fs  %s', $code === 0 ? 'PASS' : 'FAIL', $label, microtime(true) - $start, $relLog));
-            if ($code !== 0) {
-                $failed++;
-                $tail = array_slice(explode("\n", rtrim((string) file_get_contents($log))), -15);
-                out('      ' . implode("\n      ", $tail));
-            }
-        }
-      }
-    }
-    if ($dry) {
-        out('This was a dry run: nothing was run.');
-        return 0;
-    }
-    out($failed === 0 ? 'All checks passed.' : "$failed check" . ($failed === 1 ? '' : 's') . ' failed.');
-    return $failed === 0 ? 0 : 1;
 }
 
 // ---------------------------------------------------------------- report
