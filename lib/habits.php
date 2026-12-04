@@ -230,6 +230,7 @@ function habit_warnings(string $ws, array $config): array
                     continue;
                 }
                 // A path counts only when its first part is in the repo: `origin/dev` and a URL path are not paths here.
+                $token = (string) preg_replace('/:\d+(?:[-,]\d+)*$/', '', $token);
                 $first = explode('/', $token)[0];
                 if (!$skip($token) && str_contains($token, '/') && file_exists("$dir/$first") && !file_exists("$dir/$token")) {
                     $warnings[] = "card {$repo['name']}: it names `$token`, which is not in the repo any more. Update project/cards/{$repo['name']}.md.";

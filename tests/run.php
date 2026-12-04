@@ -843,7 +843,7 @@ check('with nothing changed, no invariant is touched', $code === 0 && !str_conta
 check('invariants with no repo lists every promise with its test', $code === 0 && str_contains($out, 'A paid booking is never deleted') && str_contains($out, 'npm test -- price'), $out);
 
 // Cards and routers against the repo.
-put("$pws/project/cards/acme-booking.md", "# acme-booking\n\nMain file `acme-booking.php`. CI in `.github/workflows/ci.yml`. Old helper in `.github/workflows/release.yml`.\nBranch `origin/dev`. Run `composer lint` and `npm run storybook`.\n");
+put("$pws/project/cards/acme-booking.md", "# acme-booking\n\nMain file `acme-booking.php`. CI in `.github/workflows/ci.yml`, see `.github/workflows/ci.yml:1` and `.github/workflows/ci.yml:1-4,9`. Old helper in `.github/workflows/release.yml`.\nBranch `origin/dev`. Run `composer lint` and `npm run storybook`.\n");
 put("$pws/project/routers/build.md", "# Build, test, release\n\n- Card: [acme-booking](../cards/acme-booking.md)\n- Gone: [old plan](../plans/2020.md)\n- Rules: `project/rules.md`, and `project/nope.md`\n");
 [$code, $out] = muster($core, $pws, 'scan');
 check('scan reports a path a card names that the repo no longer has', $code === 0 && (bool) preg_match('/warning\s+card acme-booking.*release\.yml/', $out) && !preg_match('/warning\s+card.*ci\.yml/', $out) && !preg_match('/warning\s+card.*origin\/dev/', $out), $out);
