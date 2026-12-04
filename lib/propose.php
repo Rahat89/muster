@@ -56,25 +56,47 @@ function proposal(string $dir): array
             }
         }
     }
-    if ($package !== null) {
-        $manager = package_manager($dir);
+    $packages = $package !== null ? ['' => $package] : [];
+    if (empty($package['workspaces'])) {
+        // A sub-package with its own package.json and lock file is installed and checked by itself.
+        foreach (scandir($dir) as $sub) {
+            if ($sub[0] !== '.' && !in_array($sub, ['node_modules', 'vendor', 'dist', 'build', 'coverage'], true) && is_file("$dir/$sub/package.json")) {
+                $packages[$sub] = read_json("$dir/$sub/package.json");
+            }
+        }
+    }
+    foreach ($packages as $sub => $pkg) {
+        $in = $sub === '' ? '' : "$sub/";
+        $manager = package_manager($sub === '' ? $dir : "$dir/$sub");
         if ($manager === null) {
-            $p['notes'][] = 'package.json has no lock file beside it, so no install command is proposed: an install without a lock file is not repeatable.';
+            $p['notes'][] = "{$in}package.json has no lock file beside it, so no install command is proposed: an install without a lock file is not repeatable.";
         } else {
-            $p['setup'][] = INSTALLS[$manager];
+            [$install, $lock] = INSTALLS[$manager];
+            $p['setup'][] = [$sub === '' ? $install : ['npm' => "npm ci --prefix $sub", 'pnpm' => "pnpm --dir $sub install --frozen-lockfile", 'yarn' => "yarn --cwd $sub install --frozen-lockfile", 'bun' => "bun install --frozen-lockfile --cwd $sub"][$manager], $in . $lock];
         }
         $runner = $manager ?? 'npm';
-        foreach ($package['scripts'] ?? [] as $name => $command) {
-            $run = $name === 'test' ? "$runner test" : ($runner === 'npm' ? "npm run $name" : "$runner $name");
-            if ($browser((string) $name, (string) $command)) {
+        $at = $sub === '' ? '' : ['npm' => " --prefix $sub", 'pnpm' => " --dir $sub", 'yarn' => " --cwd $sub", 'bun' => " --cwd $sub"][$runner];
+        foreach ($pkg['scripts'] ?? [] as $name => $command) {
+            $name = (string) $name;
+            $run = $name === 'test' ? "$runner$at test" : ($runner === 'npm' ? "npm$at run $name" : "$runner$at $name");
+            $level = GATE_SCRIPTS[$name] ?? null;
+            if ($level === null && !preg_match('/(^|:)(watch|coverage|ui|update|fix|list|graph|debug|destroy|up|down|setup|start|status|run)$/', $name)) {
+                // A named suite needs something the plain tests do not; a named check is one rule.
+                $level = preg_match('/^test:[\w-]+$/', $name) ? 'full' : (preg_match('/^check:[\w:-]+$/', $name) ? 'fast' : null);
+            }
+            if ($browser($name, (string) $command)) {
                 $p['left'][] = [$run, 'a browser suite is run by the test step, never as a gate'];
-            } elseif (isset(GATE_SCRIPTS[$name])) {
-                $gate = $both && isset($composer['scripts'][$name]) ? "js-$name" : (string) $name;
-                $p['gates'][] = [$gate, GATE_SCRIPTS[$name], $run, "package.json scripts.$name", false];
+            } elseif (preg_match('/^(ci(:local)?|verify|qa|test:all|check|validate)$/', $name) && $level === null) {
+                $p['notes'][] = "`$run` looks like the project's own whole check set. Read what it runs: if it covers the gates below, one gate that runs it is the project's way.";
+            } elseif ($level !== null) {
+                $gate = $sub !== '' ? "$sub-$name" : ($both && isset($composer['scripts'][$name]) ? "js-$name" : $name);
+                $p['gates'][] = [$gate, $level, $run, "{$in}package.json scripts.$name", false];
             } elseif (!in_array($name, ['start', 'dev', 'serve', 'watch', 'preview'], true)) {
                 $p['left'][] = [$run, 'its name does not say it is a check'];
             }
         }
+    }
+    if ($package !== null) {
         $deps = ($package['dependencies'] ?? []) + ($package['devDependencies'] ?? []);
         if (array_intersect(array_keys($deps), ['express', 'fastify', '@nestjs/core', 'koa', 'hono'])) {
             $node = isset($package['engines']['node']) ? "{$package['engines']['node']} (package.json engines.node)"
