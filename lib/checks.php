@@ -53,7 +53,9 @@ function head_state(string $cwd): array
 /** A mark of a repo's gate list. A pass recorded under another list says nothing about today's gates. */
 function gates_mark(array $config, string $repo): string
 {
-    return substr(md5((string) json_encode($config['checks'][$repo] ?? [])), 0, 12);
+    // Only what decides the result counts: a new time limit or precondition does not make an old pass wrong.
+    $what = array_map(fn ($g) => array_diff_key((array) $g, ['timeout' => 1, 'needs' => 1, 'fix' => 1]), $config['checks'][$repo] ?? []);
+    return substr(md5((string) json_encode($what)), 0, 12);
 }
 
 function check_records(string $ws, string $repo): array
@@ -267,7 +269,12 @@ function verify_gates(string $ws, array $config, ?string $only = null): array
         $packageOwn = ['install', 'ci', 'audit', 'exec', 'dlx', 'add', 'remove', 'update', 'test', 'run', 'start', 'publish', 'pack', 'version', 'outdated', 'why', 'store', 'i'];
         foreach ($gates as $gate) {
             foreach ([(string) ($gate['run'] ?? ''), is_string($gate['quick'] ?? null) ? $gate['quick'] : ''] as $command) {
-                if (preg_match('/\b(?:npm|pnpm|yarn)\s+run\s+([\w:.-]+)/', $command, $m) || (preg_match('/\b(?:pnpm|yarn)\s+([\w:.-]+)/', $command, $m) && !in_array($m[1], $packageOwn, true))) {
+                if (preg_match('/\b(?:npm|pnpm|yarn|bun)\s+(?:--prefix|--dir|--cwd|-C)[ =](\S+)\s+(?:run\s+)?([\w:.-]+)/', $command, $m)) {
+                    // A gate that runs a script of a sub-package: look in that package.
+                    if (!in_array($m[2], $packageOwn, true) && !in_array($m[2], array_keys(read_json("$dir/{$m[1]}/package.json")['scripts'] ?? []), true)) {
+                        $problems[] = "$repo: gate {$gate['name']} runs the package script \"{$m[2]}\", which is missing from {$m[1]}/package.json";
+                    }
+                } elseif (preg_match('/\b(?:npm|pnpm|yarn)\s+run\s+([\w:.-]+)/', $command, $m) || (preg_match('/\b(?:pnpm|yarn)\s+([\w:.-]+)/', $command, $m) && !in_array($m[1], $packageOwn, true))) {
                     if (!in_array($m[1], $package, true)) {
                         $problems[] = "$repo: gate {$gate['name']} runs the package script \"{$m[1]}\", which is missing from package.json";
                     }

@@ -50,31 +50,55 @@ function proposal(string $dir): array
                 $p['left'][] = ["composer $name", 'a browser suite is run by the test step, never as a gate'];
             } elseif (isset(GATE_SCRIPTS[$name])) {
                 $gate = $both && isset($package['scripts'][$name]) ? "php-$name" : (string) $name;
+                $gate = (string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $gate);
                 $p['gates'][] = [$gate, GATE_SCRIPTS[$name], "composer $name", "composer.json scripts.$name", true];
             } else {
                 $p['left'][] = ["composer $name", 'its name does not say it is a check'];
             }
         }
     }
-    if ($package !== null) {
-        $manager = package_manager($dir);
+    $packages = $package !== null ? ['' => $package] : [];
+    if (empty($package['workspaces'])) {
+        // A sub-package with its own package.json and lock file is installed and checked by itself.
+        foreach (scandir($dir) as $sub) {
+            if ($sub[0] !== '.' && !in_array($sub, ['node_modules', 'vendor', 'dist', 'build', 'coverage'], true) && is_file("$dir/$sub/package.json")) {
+                $packages[$sub] = read_json("$dir/$sub/package.json");
+            }
+        }
+    }
+    foreach ($packages as $sub => $pkg) {
+        $in = $sub === '' ? '' : "$sub/";
+        $manager = package_manager($sub === '' ? $dir : "$dir/$sub");
         if ($manager === null) {
-            $p['notes'][] = 'package.json has no lock file beside it, so no install command is proposed: an install without a lock file is not repeatable.';
+            $p['notes'][] = "{$in}package.json has no lock file beside it, so no install command is proposed: an install without a lock file is not repeatable.";
         } else {
-            $p['setup'][] = INSTALLS[$manager];
+            [$install, $lock] = INSTALLS[$manager];
+            $p['setup'][] = [$sub === '' ? $install : ['npm' => "npm ci --prefix $sub", 'pnpm' => "pnpm --dir $sub install --frozen-lockfile", 'yarn' => "yarn --cwd $sub install --frozen-lockfile", 'bun' => "bun install --frozen-lockfile --cwd $sub"][$manager], $in . $lock];
         }
         $runner = $manager ?? 'npm';
-        foreach ($package['scripts'] ?? [] as $name => $command) {
-            $run = $name === 'test' ? "$runner test" : ($runner === 'npm' ? "npm run $name" : "$runner $name");
-            if ($browser((string) $name, (string) $command)) {
+        $at = $sub === '' ? '' : ['npm' => " --prefix $sub", 'pnpm' => " --dir $sub", 'yarn' => " --cwd $sub", 'bun' => " --cwd $sub"][$runner];
+        foreach ($pkg['scripts'] ?? [] as $name => $command) {
+            $name = (string) $name;
+            $run = $name === 'test' ? "$runner$at test" : ($runner === 'npm' ? "npm$at run $name" : "$runner$at $name");
+            $level = GATE_SCRIPTS[$name] ?? null;
+            if ($level === null && !preg_match('/(^|:)(watch|coverage|ui|update|fix|list|graph|debug|destroy|up|down|setup|start|status|run)$/', $name)) {
+                // A named suite needs something the plain tests do not; a named check is one rule.
+                $level = preg_match('/^test:[\w-]+$/', $name) ? 'full' : (preg_match('/^check:[\w:-]+$/', $name) ? 'fast' : null);
+            }
+            if ($browser($name, (string) $command)) {
                 $p['left'][] = [$run, 'a browser suite is run by the test step, never as a gate'];
-            } elseif (isset(GATE_SCRIPTS[$name])) {
-                $gate = $both && isset($composer['scripts'][$name]) ? "js-$name" : (string) $name;
-                $p['gates'][] = [$gate, GATE_SCRIPTS[$name], $run, "package.json scripts.$name", false];
+            } elseif (preg_match('/^(ci(:local)?|verify|qa|test:all|check|validate)$/', $name) && $level === null) {
+                $p['notes'][] = "`$run` looks like the project's own whole check set. Read what it runs: if it covers the gates below, one gate that runs it is the project's way.";
+            } elseif ($level !== null) {
+                $gate = $sub !== '' ? "$sub-$name" : ($both && isset($composer['scripts'][$name]) ? "js-$name" : $name);
+                $gate = (string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $gate);
+                $p['gates'][] = [$gate, $level, $run, "{$in}package.json scripts.$name", false];
             } elseif (!in_array($name, ['start', 'dev', 'serve', 'watch', 'preview'], true)) {
                 $p['left'][] = [$run, 'its name does not say it is a check'];
             }
         }
+    }
+    if ($package !== null) {
         $deps = ($package['dependencies'] ?? []) + ($package['devDependencies'] ?? []);
         if (array_intersect(array_keys($deps), ['express', 'fastify', '@nestjs/core', 'koa', 'hono'])) {
             $node = isset($package['engines']['node']) ? "{$package['engines']['node']} (package.json engines.node)"
@@ -85,8 +109,36 @@ function proposal(string $dir): array
             $p['notes'][] = 'A test site for it comes from the project\'s own commands ("env": {"up": ..., "down": ...}); the built-in site covers WordPress and Laravel.';
         }
     }
-    if ($composer === null && $package === null) {
-        $p['notes'][] = 'The repo has no composer.json and no package.json, so nothing can be proposed from scripts. Read its instruction files and Makefile.';
+    $make = [];
+    if (is_file("$dir/Makefile") && preg_match_all('/^([A-Za-z0-9_.-]+)\s*:(?!=)/m', (string) file_get_contents("$dir/Makefile"), $m)) {
+        $make = array_values(array_unique($m[1]));
+    }
+    $go = is_file("$dir/go.mod");
+    if ($go) {
+        $version = preg_match('/^go\s+(\S+)/m', (string) file_get_contents("$dir/go.mod"), $v) ? "$v[1] (go.mod)" : 'not stated in go.mod';
+        $p['notes'][] = 'This is a Go module.';
+        $p['notes'][] = "Go version: $version";
+        $p['setup'][] = ['go mod download', 'go.mod'];
+        // The toolchain's own checks. A Makefile target of the same name replaces one below.
+        foreach ([['vet', 'fast', 'go vet ./...'], ['fmt', 'fast', 'test -z "$(gofmt -l .)"'], ['test', 'fast', 'go test ./...'], ['build', 'full', 'go build ./...']] as [$name, $level, $run]) {
+            if (!in_array($name, $make, true)) {
+                $p['gates'][] = [$name, $level, $run, 'the Go toolchain', false];
+            }
+        }
+    }
+    $taken = array_column($p['gates'], 0);
+    foreach ($make as $target) {
+        $level = GATE_SCRIPTS[$target] ?? ['vet' => 'fast', 'fmt' => 'fast', 'check' => 'fast'][$target] ?? null;
+        if ($browser($target, '')) {
+            $p['left'][] = ["make $target", 'a browser suite is run by the test step, never as a gate'];
+        } elseif ($level !== null && !in_array($target, $taken, true)) {
+            $p['gates'][] = [$target, $level, "make $target", "Makefile target $target", false];
+        } elseif ($level === null && !in_array($target, ['run', 'dev', 'serve', 'watch', 'start', 'all', 'clean', 'install', 'help', '.PHONY'], true)) {
+            $p['left'][] = ["make $target", 'its name does not say it is a check'];
+        }
+    }
+    if ($composer === null && $package === null && !$go && !$make) {
+        $p['notes'][] = 'The repo has no composer.json, package.json, go.mod or Makefile, so nothing can be proposed. Read its instruction files.';
     }
     return $p;
 }
