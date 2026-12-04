@@ -52,6 +52,15 @@ section, a scan fact). Propose only what the evidence supports:
   multisite mode, and the WP-CLI lines to run after install. Run `muster env doctor` and show its output.
   A project with its own way of starting a site gives an `up` and a `down` command in `"env"` and that
   form wins. If neither is possible, say so: browser checks will be reported as not tested.
+- **The merge gate** (`"merge_gate"` in `project/muster.json`): `reviewed-pr`, `self-merge-pr` or `direct`.
+  Read it from the repos (instruction files, a contributing guide, the hosted checks' triggers, recent
+  history) and say what you found, with the source. Do not default a project that commits directly to
+  pull requests.
+- **The time zone** (`"timezone"`), so every date Muster shows is the developer's local date.
+- **The definition of done** (`project/done.md`): about six lines, taken from what the repos already
+  demand. Replace the starting lines; do not just keep them.
+- **The first decisions** (`project/decisions.md`): rulings the repos state as fixed, each added with
+  `muster decision add` and its source, and anything the repos leave open that work will hit, as `open`.
 - **The loop** for a task: plan, build, review, and which checks run at each size of task.
 - **Content work.** If the project has a blog or documentation, say whether the repo that builds it has
   its own writing skill (the card's "Blog and documentation" section). If it has, that skill stays in

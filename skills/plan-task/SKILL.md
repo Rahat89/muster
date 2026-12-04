@@ -55,6 +55,17 @@ lists them).
 
 ## 5. Settle the decisions
 
+Start from the ledger, `project/decisions.md`. Do not ask what it already rules (locked), and do not build
+past a line that is open: say which one blocks the task and ask the developer to rule. Each new ruling
+from this session goes into the ledger before the brief is written:
+
+```
+muster decision add "<ruling>" --status locked --by <who>
+muster decision add "<question>" --status open --blocks "<what it blocks>"
+```
+
+A ruling that changes an earlier one names it with `--amends D3`. The old line is never edited.
+
 Ask the developer one question at a time. Each question:
 
 - stands on its own: it names the repo, file or task it is about;
@@ -98,8 +109,9 @@ says where). A repo must be able to stand alone.
 
 ## 7. Confirm
 
-Show the developer the short form (goal, scope, acceptance criteria, tasks per repo, size) and wait for
-their word. After that the `run-task` skill takes over.
+Make the brief a page, `muster page runs/<run>/brief.md`, and give the developer its address with a few
+lines in chat (goal, scope, size). The question that asks for approval names the page. Wait for their
+word. After that the `run-task` skill takes over.
 
 If a role later reports a gap, fix the brief first, then send the work again, and note the gap in the run
 folder so planning gets better.

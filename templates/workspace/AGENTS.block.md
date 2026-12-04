@@ -8,6 +8,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
 - `project/muster.json`: the project's name, repos, links, coding tools and roles.
 - `project/cards/<repo>.md`: one card per repo: what it is, its stack, its commands, where things live,
   what it exchanges with the other repos. Read the card before opening files in a repo.
+- `project/decisions.md`: the project's rulings, each locked, provisional, open or rejected. Read it before
+  planning or building. Work that touches an open one stops until the developer rules.
+- `project/done.md`: what every task must meet. `project/handoff.md`: the current state, kept current.
 - `project/rules.md`: this project's own rules. They add to the rules below and win where they differ.
 - `project/skills/`: this project's own skills. One with the same name as a Muster skill replaces it.
 - `project/scan/<repo>.json`: facts a program read from each repo (`muster scan`).
@@ -29,7 +32,11 @@ This folder is a Muster workspace: the top level of one project. The project's r
   edits a report by hand to change a decision.
 - When you follow a skill, record it with `muster skill used <name>`. When a task repeated a procedure that
   will come up again, log it with `muster pattern add <key> "<what was done>"` (the `suggest-skill` skill).
-- Pull requests are opened and left open. Only the developer says "merge".
+- `muster gate` says what stands between a change and the shared branch in this project. Follow it as
+  written. Where it is a reviewed pull request, the pull request is left open and only the developer says
+  "merge".
+- Reports, verdicts and findings stay in the run folder. A plan or brief is shown as a page
+  (`muster page <file.md>`). Dates and times are local.
 - Security: `muster secrets guard` puts a commit guard in every repo, `muster secrets scan` scans every
   repo's full history, and the `security-audit` skill audits a diff or a repo with proof for each finding.
   A finding stays in its report file until it is fixed: never in a public pull request or issue.
