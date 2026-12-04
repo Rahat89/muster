@@ -674,6 +674,10 @@ check('a profile where every section is filled or says not found passes, and cou
 put("$vws/project/workflow.md", str_replace('(`CLAUDE.md:12`)', '', (string) $filled));
 [$code, $out] = muster($core, $vws, 'workflow');
 check('a filled section with no source is named: every line of the profile needs where it came from', $code === 1 && (bool) preg_match('/Commit rules.*no source/i', $out), $out);
+check('workflow quotes the line that has no source', (bool) preg_match('/Conventional commits, one change each/', $out), $out);
+put("$vws/project/workflow.md", str_replace('- Conventional commits, one change each (`CLAUDE.md:12`).', "- Format is type: subject. `CLAUDE.md:20,83-92`\n- The last ten commits follow it. `git log --oneline -10`\n- No commit template: Not found.", (string) $filled));
+[$code, $out] = muster($core, $vws, 'workflow');
+check('a list of lines, a command that was run, and a stated "Not found" each count as a source', $code === 0, $out);
 put("$vws/project/workflow.md", (string) $filled);
 
 [$code, $out] = muster($core, $vws, 'scan');

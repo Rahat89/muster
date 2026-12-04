@@ -95,7 +95,7 @@ function cmd_mode(array $opts): int
 }
 
 /** The profile's sections with their state: found, not found, unfilled or no source. */
-function workflow_state(string $ws): array
+function workflow_state(string $ws, ?array &$bareLines = null): array
 {
     $text = (string) @file_get_contents("$ws/project/workflow.md");
     $state = [];
@@ -110,9 +110,14 @@ function workflow_state(string $ws): array
         } elseif (preg_match('/^not found\b/i', $lines[0])) {
             $state[$section] = 'not found';
         } else {
-            // Each statement says where it came from: a file and line in backticks, or the developer.
-            $bare = array_filter($lines, fn ($l) => !preg_match('/`[^`\s]+:\d+(-\d+)?`/', $l) && !preg_match('/\((the )?developer\b/i', $l) && !preg_match('/^(\||#|not found\b)/i', $l));
+            // Each statement says where it came from: a file and its lines in backticks, a command that was
+            // run, the developer, or that it was looked for and not found.
+            $bare = array_values(array_filter($lines, fn ($l) => !preg_match('/`[^`\s]+:\d+(?:[-,]\d+)*`/', $l) && !preg_match('/`(?:git|ls|grep|find|wc|gh) [^`]+`/', $l)
+                && !preg_match('/\((the )?developer\b/i', $l) && !preg_match('/\bnot found\b/i', $l) && !preg_match('/^(\||#)/', $l)));
             $state[$section] = $bare ? 'no source' : 'found';
+            if ($bare && $bareLines !== null) {
+                $bareLines[$section] = $bare;
+            }
         }
     }
     return $state;
@@ -124,10 +129,14 @@ function cmd_workflow(array $opts): int
     if (!is_file("$ws/project/workflow.md")) {
         stop('there is no project/workflow.md. A vigilant workspace has one (muster mode vigilant); the read-project skill fills it in.');
     }
-    $state = workflow_state($ws);
+    $bareLines = [];
+    $state = workflow_state($ws, $bareLines);
     $words = ['found' => 'found', 'not found' => 'not found', 'unfilled' => 'UNFILLED: nothing was written here yet', 'no source' => 'NO SOURCE: a line here does not say which file and line it came from'];
     foreach ($state as $section => $s) {
         out(sprintf('%-30s %s', $section, $words[$s]));
+        foreach (array_slice($bareLines[$section] ?? [], 0, 5) as $line) {
+            out('    ' . (strlen($line) > 150 ? substr($line, 0, 150) . '...' : $line));
+        }
     }
     $count = array_count_values($state) + ['found' => 0, 'not found' => 0, 'unfilled' => 0, 'no source' => 0];
     out("{$count['found']} found, {$count['not found']} not found, {$count['unfilled']} unfilled, {$count['no source']} with a line that has no source");
