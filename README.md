@@ -11,8 +11,9 @@ build, review and check work across them.
 **Status: early.** The `muster` command can create a workspace, scan its repos and keep it updated, and
 the skills for setup, reading a project, planning, building, reviewing, testing and blog posts exist, with
 roles, a checks runner, a report page, a secrets guard and scan, a security audit, and a built-in test
-site per task (WordPress, with multisite and PHP 8.1 and newer side by side; needs Docker). The pattern
-log and the second-model runner are not built yet.
+site per task (WordPress with multisite and PHP 8.1 and newer side by side, and a first Laravel recipe;
+needs Docker), and a log of repeated work that suggests new skills. The second-model runner is not
+built yet.
 
 ## Install
 

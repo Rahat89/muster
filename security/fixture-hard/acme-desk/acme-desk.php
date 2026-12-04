@@ -36,6 +36,7 @@ add_action('wp_enqueue_scripts', function () {
         'root' => esc_url_raw(rest_url('acme-desk/v1/')),
         'nonce' => wp_create_nonce('wp_rest'),
         'relayKey' => get_option('acme_desk_relay_key'),
+        'filesNonce' => wp_create_nonce('acme_desk_files'),
     ]);
 });
 

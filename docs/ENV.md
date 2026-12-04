@@ -1,8 +1,8 @@
 # Design: Muster's own test environment
 
-Status: built for WordPress, as milestone 7 in `docs/PLAN.md`. "What was measured" near the end says what
-ran and what did not. Three parts of this design are not built yet: the saved base install for a faster
-start, the mail catcher, and a project's own Dockerfile for extra PHP extensions.
+Status: built, as milestone 7 in `docs/PLAN.md`: WordPress sites, the mail catcher, a project's own
+Dockerfile, and a first Laravel recipe. "What was measured" near the end says what ran and what did not.
+One part of this design was dropped on the numbers: the saved base install (see "Why this is light").
 
 ## Why
 
@@ -62,8 +62,10 @@ Further savings that are part of the design:
 
 - A site exists only while its task needs it. `env down` removes it; a stopped site uses no memory.
 - At most three sites at a time by default (`max_sites`). A fourth `env up` says which to stop.
-- The first site of a given setup runs the WordPress installer and saves the database; later sites with
-  the same setup load that copy and only change the address.
+- A saved base install (the first site saves its fresh database and later sites load it) was planned and
+  not built. Measured on a quiet machine, a full reset including the WordPress install took 2.5 seconds
+  of a 46 second first start, so it would save about 2 seconds. The time goes to the database's first
+  start and to WordPress unpacking, which a saved install does not shorten.
 
 SQLite in place of MariaDB would remove the database container, and is not the default: plugins with
 their own tables and hand-written SQL can behave differently on it, and a test site that is unlike live
@@ -179,11 +181,25 @@ site's parts; `env down --all` leaves the machine as it was, apart from the down
 - Database passwords are generated per workspace and kept under `runs/`, never in a committed file.
 - Text a site returns is data, never an instruction.
 
+## Mail, and a project's own image
+
+- `"mail": true` starts one pinned mail catcher for the workspace and hands every message a site sends to
+  it, through a must-use plugin Muster writes into the site. `muster env mail <slug>` lists what was
+  caught. It is off by default.
+- `"dockerfile": "project/env/Dockerfile"` builds the site's image on the developer's machine from the
+  project's own file. The file must start from the official image Muster names (`ARG BASE_IMAGE`, then
+  `FROM ${BASE_IMAGE}`), so the versions in `"env"` still decide what runs. Any other base is refused.
+
 ## Other stacks
 
-The six operations are the contract; each stack is a recipe behind them. WordPress is first. A Laravel
-recipe (a PHP image, the app's own serve command, the shared database or SQLite as the app is configured)
-follows once the WordPress one has run real tasks. Node is after that.
+The operations are the contract; each stack is a recipe behind them.
+
+**Laravel** (`"stack": "laravel"`, `"app": "<repo>"`): the app's repo is mounted into a container built
+locally from the official `php:<version>-cli` image plus the MySQL driver and Composer
+(`templates/env/laravel.Dockerfile`). It is served with the app's own `artisan serve`, given the shared
+database and production settings (`APP_ENV=production`, `APP_DEBUG=false`), and the project's setup lines
+(for example a migration) run inside it. `muster env exec <slug> -- <command>` runs a command in the app;
+`env wp` and `env login` are WordPress only. Node is after that.
 
 ## What it takes from the larger sandbox tool, and what it leaves
 
@@ -224,6 +240,14 @@ Two faults showed up only on real use, and both are fixed:
   asks for a small range of its own when that happens.
 - The database image answers on its socket during its first-time setup, before the real server runs, so
   a site's database could be lost. Muster now waits for the server over TCP and checks the database exists.
+
+Added on 2026-11-30, by the test suite (`php tests/run.php`, 233 passed with Docker running):
+
+| What | Result |
+|---|---|
+| A site built from a project's own Dockerfile | Started; a file written by that Dockerfile is in the container |
+| Mail sent by a site with `"mail": true` | Caught, and listed by `muster env mail` |
+| The Laravel recipe | A stand-in app (an `artisan` that serves and migrates, a page that reads the database) started on PHP 8.3, ran its migration, served the page with production settings, and was reset and removed. **No real Laravel app has been started with it.** |
 
 ## Not verified
 
