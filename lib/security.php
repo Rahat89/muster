@@ -309,6 +309,9 @@ function cmd_audit(array $opts): int
     }
 
     $ws = workspace_dir($opts);
+    if ($action === 'record' || $action === 'records') {
+        return cmd_audit_record($ws, $args);
+    }
     $config = read_json("$ws/project/muster.json");
     $repo = $args[1] ?? stop("which repo? muster audit $action <repo>", 2);
     $entry = repo_entry($config, $repo) ?? stop("$repo is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
@@ -376,5 +379,5 @@ function cmd_audit(array $opts): int
         return 0;
     }
 
-    stop("unknown action: audit $action. Use leads, deps or score.", 2);
+    stop("unknown action: audit $action. Use leads, deps, score, record or records.", 2);
 }

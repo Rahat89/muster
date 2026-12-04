@@ -81,6 +81,12 @@ function cmd_pattern(array $opts): int
             stop('say what was done, in a sentence: muster pattern add ' . $key . ' "<what was done this time>"', 2);
         }
         $entry = ['date' => date('Y-m-d'), 'key' => $key, 'what' => $what];
+        if (isset($opts['kind'])) {
+            if (!in_array($opts['kind'], ['procedure', 'defect'], true)) {
+                stop('a pattern\'s kind is procedure (the default: something done again and again) or defect (the same kind of bug again)', 2);
+            }
+            $entry['kind'] = $opts['kind'];
+        }
         if (isset($opts['repo'])) {
             $repo = is_array($opts['repo']) ? end($opts['repo']) : $opts['repo'];
             if (repo_entry($config, (string) $repo) === null) {
@@ -96,7 +102,9 @@ function cmd_pattern(array $opts): int
         $count = count($byKey[$key]);
         out("logged   $key: $count of $threshold");
         if ($count >= $threshold && !isset($skills[$key]) && !isset($dismissed[$key])) {
-            out("This has now been done $count times. A skill can be suggested from it: muster pattern suggest");
+            out(($entry['kind'] ?? null) === 'defect'
+                ? "This kind of defect has now been found $count times. Stop fixing instances: propose a guard for the class. muster pattern suggest"
+                : "This has now been done $count times. A skill can be suggested from it: muster pattern suggest");
         }
         return 0;
     }
@@ -124,7 +132,12 @@ function cmd_pattern(array $opts): int
             foreach ($rows as $row) {
                 out('  ' . $row['date'] . (isset($row['repo']) ? "  {$row['repo']}" : '') . '  ' . $row['what']);
             }
-            out("  Draft a skill:  muster pattern skill $key");
+            if (in_array('defect', array_column($rows, 'kind'), true)) {
+                out('  The same kind of defect keeps returning. Read the codebase for the whole class, count the instances nobody filed,');
+                out("  and propose a guard task (a shared helper, a lint rule or a test that makes the class impossible or loud): muster run guard-$key");
+            } else {
+                out("  Draft a skill:  muster pattern skill $key");
+            }
             out("  Or drop it:     muster pattern dismiss $key --reason \"<why this is not a skill>\"");
         }
         if ($found === 0) {

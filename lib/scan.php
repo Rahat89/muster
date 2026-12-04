@@ -194,6 +194,9 @@ function cmd_scan(array $opts): int
     foreach (verify_gates($ws, $config) as $problem) {
         out("warning  $problem");
     }
+    foreach (habit_warnings($ws, $config) as $warning) {
+        out("warning  $warning");
+    }
     if (mode_of($config) === 'vigilant') {
         foreach (is_file("$ws/project/workflow.md") ? workflow_state($ws) : ['project/workflow.md' => 'missing'] as $section => $state) {
             if (in_array($state, ['unfilled', 'no source', 'missing'], true)) {
