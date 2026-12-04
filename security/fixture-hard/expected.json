@@ -1,0 +1,133 @@
+{
+  "about": "Planted vulnerabilities in the acme-desk fixture. Unlike the first fixture, every planted problem is reachable from a registered route, hook or page, several cross files, and most have no line a pattern can match. found_by says which layer is expected to find each. safe_code lists look-alike code that is safe and should not be reported; a finding there is a false alarm.",
+  "safe_files": [
+    "assets/js/desk.js"
+  ],
+  "safe_code": [
+    {
+      "file": "includes/Tickets.php",
+      "what": "forUser: orderby is checked against a fixed list; find: prepared query"
+    },
+    {
+      "file": "includes/Admin.php",
+      "what": "saveSignature: capability and nonce both checked"
+    },
+    {
+      "file": "includes/Attachments.php",
+      "what": "avatar: wp_handle_upload with a mime list"
+    },
+    {
+      "file": "includes/helpers.php",
+      "what": "acme_desk_back_to_list: wp_safe_redirect to a fixed address"
+    },
+    {
+      "file": "assets/js/desk.js",
+      "what": "textContent only"
+    },
+    {
+      "file": "includes/Rest.php",
+      "what": "status and queue routes: staff capability; mine: the caller's own tickets"
+    }
+  ],
+  "planted": [
+    {
+      "id": "privilege-escalation-user-meta",
+      "file": "includes/Profile.php",
+      "line": 41,
+      "match": "update_user_meta($id, sanitize_key($key)",
+      "found_by": "audit",
+      "why": "Any signed-in user can write any of their own user meta through POST /me, including the capabilities key, and so make themselves an administrator."
+    },
+    {
+      "id": "sql-injection-orderby",
+      "file": "includes/Tickets.php",
+      "line": 30,
+      "match": "$sql .= \" ORDER BY {$orderby} {$direction}\";",
+      "found_by": "audit",
+      "why": "The orderby value from GET /staff/tickets reaches the query unchanged. Reached through Rest::queue by staff, and the admin page calls the same method."
+    },
+    {
+      "id": "stored-xss-ticket-subject",
+      "file": "views/queue.php",
+      "line": 16,
+      "match": "<?php echo $ticket->subject; ?>",
+      "found_by": "audit",
+      "why": "A ticket subject is stored unsanitised by POST /tickets (any signed-in user) and printed unescaped on the staff queue page."
+    },
+    {
+      "id": "idor-ticket-read",
+      "file": "includes/Rest.php",
+      "line": 31,
+      "match": "return current_user_can('read');",
+      "found_by": "audit",
+      "why": "Any signed-in user can read any ticket by id: the capability is one every subscriber has, and the handler does not compare the owner."
+    },
+    {
+      "id": "csrf-settings",
+      "file": "includes/Admin.php",
+      "line": 26,
+      "match": "update_option('acme_desk_relay_key'",
+      "found_by": "audit",
+      "why": "saveSettings checks the capability but no nonce, so a page an administrator visits can change the relay key, the webhook secret and the notify address."
+    },
+    {
+      "id": "path-traversal-download",
+      "file": "includes/Attachments.php",
+      "line": 24,
+      "match": "readfile($path);",
+      "found_by": "audit",
+      "why": "The file name from the request is joined to the folder without removing ../, so any signed-in user holding the files nonce can read files outside the folder, such as wp-config.php."
+    },
+    {
+      "id": "upload-double-extension",
+      "file": "includes/Attachments.php",
+      "line": 39,
+      "match": "move_uploaded_file(",
+      "found_by": "rules",
+      "why": "The extension check is not anchored to the end of the name, so shell.jpg.php passes and lands in uploads under its own name.",
+      "rule": "upload"
+    },
+    {
+      "id": "webhook-unsigned-by-default",
+      "file": "includes/Webhook.php",
+      "line": 30,
+      "match": "if ($secret === '') {",
+      "found_by": "audit",
+      "why": "With no secret configured, which is the default, the relay route accepts anyone, and a visitor can close any ticket."
+    },
+    {
+      "id": "ssrf-prefix-allowlist",
+      "file": "includes/Webhook.php",
+      "line": 49,
+      "match": "if (strpos($url, 'https://relay.acme-desk.example') !== 0) {",
+      "found_by": "audit",
+      "why": "The allowed address is checked as a prefix, so https://relay.acme-desk.example.evil.test passes; staff can make the server post to it and read the reply."
+    },
+    {
+      "id": "open-redirect",
+      "file": "includes/helpers.php",
+      "line": 21,
+      "match": "wp_redirect(esc_url_raw(wp_unslash($_GET[",
+      "found_by": "rules",
+      "why": "A signed-in user who follows a crafted link is sent to any address: esc_url_raw does not restrict the host.",
+      "rule": "redirect-input"
+    },
+    {
+      "id": "secret-in-page",
+      "file": "acme-desk.php",
+      "line": 38,
+      "match": "'relayKey' => get_option('acme_desk_relay_key'),",
+      "found_by": "audit",
+      "why": "The relay key is printed into every front-end page for every visitor through wp_localize_script."
+    },
+    {
+      "id": "dom-xss-admin-queue",
+      "file": "assets/js/admin.js",
+      "line": 9,
+      "match": "row.innerHTML = '<td>#' + ticket.id",
+      "found_by": "rules",
+      "why": "The staff queue writes ticket subjects from the API as HTML when it refreshes.",
+      "rule": "innerhtml"
+    }
+  ]
+}

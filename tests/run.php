@@ -391,6 +391,71 @@ put("$ws/repos/acme-booking/.gitignore", "package-lock.json\nyarn.lock\n");
 $scan = json_decode((string) file_get_contents("$ws/project/scan/acme-booking.json"), true);
 check('scan says which lock files are committed and which are ignored', in_array('pnpm-lock.yaml', $scan['locks']['committed'] ?? [], true) && in_array('package-lock.json', $scan['locks']['ignored'] ?? [], true) && !in_array('pnpm-lock.yaml', $scan['locks']['ignored'] ?? [], true), json_encode($scan['locks'] ?? null));
 
+echo "pattern log and skill use\n";
+$pws = "$tmp/ws-pat";
+mkdir($pws);
+muster($core, $pws, 'init', '--name', 'pat', '--repo', $repoA, '--no-clone');
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'Raised the version in the header, package.json and readme', '--repo', 'acme-booking');
+$lines = array_values(array_filter(explode("\n", (string) @file_get_contents("$pws/project/patterns.jsonl"))));
+$first = json_decode($lines[0] ?? '', true);
+check('pattern add writes one line to project/patterns.jsonl with the key, what was done, the repo and the date', $code === 0 && count($lines) === 1 && ($first['key'] ?? null) === 'bump-plugin-version' && str_contains($first['what'] ?? '', 'Raised the version') && ($first['repo'] ?? null) === 'acme-booking' && ($first['date'] ?? null) === gmdate('Y-m-d'), $out);
+check('pattern add says how many times the pattern has been logged, against the threshold', str_contains($out, '1 of 3'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'Bad Key', 'x');
+check('a pattern key that is not lower-case words and dashes is refused', $code === 2, $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version');
+check('a pattern without a description of what was done is refused', $code === 2, $out);
+muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'Same three files again, for 1.2.4');
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('nothing is suggested below the threshold', $code === 0 && !str_contains($out, 'bump-plugin-version'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'add', 'bump-plugin-version', 'And again for 1.2.5, plus the changelog line');
+check('at the threshold, pattern add says a skill can be suggested', $code === 0 && str_contains($out, '3 of 3') && (bool) preg_match('/suggest/i', $out), $out);
+muster($core, $pws, 'pattern', 'add', 'rename-hook', 'Renamed a hook in two repos');
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('pattern suggest lists a pattern at the threshold with what was done each time', $code === 0 && str_contains($out, 'bump-plugin-version') && str_contains($out, 'for 1.2.4') && str_contains($out, 'for 1.2.5') && !str_contains($out, 'rename-hook'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'list');
+check('pattern list shows every pattern with its count', $code === 0 && (bool) preg_match('/bump-plugin-version\s+3\b/', $out) && (bool) preg_match('/rename-hook\s+1\b/', $out), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'skill', 'rename-hook');
+check('a skill draft is refused for a pattern below the threshold', $code === 2 && str_contains($out, 'rename-hook'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'skill', 'bump-plugin-version');
+$draft = (string) @file_get_contents("$pws/project/skills/bump-plugin-version/SKILL.md");
+check('pattern skill writes a draft skill in project/skills from the logged entries', $code === 0 && (bool) preg_match('/^name: bump-plugin-version$/m', $draft) && str_contains($draft, 'for 1.2.4') && str_contains($draft, 'DRAFT'), $out . $draft);
+check('the draft is not handed to the coding tools until the developer runs update', !file_exists("$pws/.claude/skills/bump-plugin-version"));
+file_put_contents("$pws/project/skills/bump-plugin-version/SKILL.md", "---\nname: bump-plugin-version\ndescription: mine\n---\nedited\n");
+[$code, $out] = muster($core, $pws, 'pattern', 'skill', 'bump-plugin-version');
+check('pattern skill does not overwrite a skill that exists', $code !== 0 && str_contains((string) file_get_contents("$pws/project/skills/bump-plugin-version/SKILL.md"), 'edited'), $out);
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('a pattern that has its skill is no longer suggested', $code === 0 && !str_contains($out, 'bump-plugin-version'), $out);
+foreach (['one', 'two', 'three'] as $n) {
+    muster($core, $pws, 'pattern', 'add', 'chase-flaky-test', "Reran the suite, $n");
+}
+[$code, $out] = muster($core, $pws, 'pattern', 'dismiss', 'chase-flaky-test');
+check('dismissing a pattern needs a reason', $code === 2 && str_contains($out, '--reason'), $out);
+muster($core, $pws, 'pattern', 'dismiss', 'chase-flaky-test', '--reason', 'Not a procedure; the test needs fixing');
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+[, $list] = muster($core, $pws, 'pattern', 'list');
+check('a dismissed pattern is not suggested again, and the list says why', !str_contains($out, 'chase-flaky-test') && (bool) preg_match('/chase-flaky-test.*dismissed.*needs fixing/', $list), $out . $list);
+$cfg = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+$cfg['pattern_threshold'] = 1;
+$cfg['roles'] = new stdClass();
+file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $pws, 'pattern', 'suggest');
+check('the threshold comes from the project config when it is set', $code === 0 && str_contains($out, 'rename-hook'), $out);
+
+[$code, $out] = muster($core, $pws, 'skill', 'used', 'read-project');
+muster($core, $pws, 'skill', 'used', 'read-project');
+check('skill used records a use of a skill', $code === 0 && count(array_filter(explode("\n", (string) @file_get_contents("$pws/project/skill-use.jsonl")))) === 2, $out);
+[$code, $out] = muster($core, $pws, 'skill', 'used', 'no-such-skill');
+check('a use of a skill that does not exist is refused', $code === 2, $out);
+[$code, $out] = muster($core, $pws, 'skill', 'list');
+check('skill list shows each skill with where it comes from and how often it was used', $code === 0 && (bool) preg_match('/read-project\s+core\s+2\b/', $out) && (bool) preg_match('/bump-plugin-version\s+project\s+0\b/', $out) && (bool) preg_match('/setup\s+core\s+0\b.*never/', $out), $out);
+$cfg['skills_off'] = ['blog-post'];
+file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+check('before it is switched off, the core skill is in the workspace', is_dir("$pws/.claude/skills/blog-post"));
+[$code, $out] = muster($core, $pws, 'update');
+check('a core skill listed under skills_off is removed from the workspace by update', $code === 0 && !file_exists("$pws/.claude/skills/blog-post") && is_dir("$pws/.claude/skills/read-project") && is_dir("$pws/.claude/skills/bump-plugin-version"), $out);
+[$code, $out] = muster($core, $pws, 'skill', 'list');
+check('skill list marks a switched-off skill', (bool) preg_match('/blog-post\s+core\s+\d+\b.*off/', $out), $out);
+
 echo "env: the built-in test environment, without Docker\n";
 $ews = "$tmp/ws-env";
 mkdir($ews);
@@ -444,6 +509,29 @@ check('an unknown stack is refused with the known ones', $code === 2 && str_cont
 $setEnv(['multisite' => 'subdomain'] + $envBase);
 [$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
 check('a subdomain multisite is reached on a .localhost name', $code === 0 && (bool) preg_match('#http://[a-z0-9-]+\.localhost:\d+#', $out), $out);
+$setEnv(['mail' => true] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('with mail on, the plan names the pinned mail catcher image', $code === 0 && (bool) preg_match('#axllent/mailpit:v\d+\.\d+\.\d+#', $out), $out);
+put("$ews/project/env/Dockerfile", "ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nRUN echo ok > /muster-built\n");
+$setEnv(['dockerfile' => 'project/env/Dockerfile'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) file_get_contents("$envRun/env/php8.1/compose.yml");
+check('a project\'s own Dockerfile is built on top of the official image named in the config', $code === 0 && str_contains($compose, 'build:') && str_contains($compose, 'BASE_IMAGE: "wordpress:6.8.3-php8.1-apache"') && str_contains($compose, 'project/env/Dockerfile'), $out . $compose);
+put("$ews/project/env/Other", "FROM ubuntu:24.04\n");
+$setEnv(['dockerfile' => 'project/env/Other'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Dockerfile that does not start from the official image is refused', $code === 2 && str_contains($out, 'BASE_IMAGE'), $out);
+$setEnv(['dockerfile' => 'project/env/Missing'] + $envBase);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Dockerfile that does not exist is refused', $code === 2 && str_contains($out, 'project/env/Missing'), $out);
+$laravelEnv = ['stack' => 'laravel', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'app' => 'acme-booking', 'after_install' => ['php artisan migrate --force'], 'ports' => '18300-18309'];
+$setEnv($laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+$compose = (string) @file_get_contents("$envRun/env/php8.3/compose.yml");
+check('a Laravel plan mounts the app, serves it on a local port and gives it the database settings', $code === 0 && str_contains($compose, 'PHP_VERSION: "8.3"') && str_contains($compose, '"127.0.0.1:18300:8000"') && (bool) preg_match('#repos/acme-booking:/app#', $compose) && str_contains($compose, 'DB_HOST') && str_contains($compose, 'artisan serve'), $out . $compose);
+$setEnv(['app' => 'nope'] + $laravelEnv);
+[$code, $out] = muster($core, $ews, 'env', 'up', 'env-task', '--dry-run');
+check('a Laravel app that names a repo outside the project is refused', $code === 2 && str_contains($out, 'nope'), $out);
 $setEnv($envBase, ['checks' => ['acme-booking' => [['name' => 'syntax', 'run' => 'php -l acme-booking.php', 'php' => true], ['name' => 'js', 'run' => 'echo js']]]]);
 [$code, $out] = muster($core, $ews, 'check', 'acme-booking', '--php', '8.3', '--dry-run');
 check('check --php plans a PHP-only check inside the official PHP image', $code === 0 && str_contains($out, 'php:8.3-cli') && str_contains($out, 'php -l acme-booking.php'), $out);
@@ -520,6 +608,66 @@ if ($dockerOk !== 0) {
     check('env down removes every site of that run and leaves the others', $code === 0 && $labelled('container', 'muster.run=' . basename($envRun)) === '' && $get("$msAddr/wp-login.php") === 200, $out);
     [$code, $out] = muster($core, $ews, 'env', 'down', '--all');
     check('env down --all leaves no container, volume or network behind', $code === 0 && $labelled('container') === '' && $labelled('volume') === '' && $labelled('network') === '', $out . ' c=' . $labelled('container') . ' v=' . $labelled('volume') . ' n=' . $labelled('network'));
+}
+
+
+echo "env extras: with Docker\n";
+if ($dockerOk !== 0) {
+    echo "  SKIP  these tests need Docker running\n";
+} else {
+    $xws = "$tmp/ws-envx";
+    mkdir($xws);
+    muster($core, $xws, 'init', '--name', 'envx', '--repo', $repoA);
+    put("$xws/project/env/Dockerfile", "ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nRUN echo ok > /muster-built\n");
+    $cfg = json_decode((string) file_get_contents("$xws/project/muster.json"), true);
+    $cfg['roles'] = new stdClass();
+    $cfg['env'] = ['mail' => true, 'dockerfile' => 'project/env/Dockerfile', 'ports' => '18320-18329'] + $envBase;
+    file_put_contents("$xws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    muster($core, $xws, 'run', 'm1');
+    [$code, $out] = muster($core, $xws, 'env', 'up', 'm1');
+    $xid = json_decode((string) file_get_contents("$xws/runs/env/secret.json"), true)['workspace_id'];
+    [, $container] = run(['docker', 'ps', '-q', '--filter', "label=muster.workspace=$xid", '--filter', 'label=muster.kind=site']);
+    [, $built] = run(['docker', 'exec', trim($container), 'cat', '/muster-built']);
+    check('a site starts from the project\'s own Dockerfile', $code === 0 && trim($built) === 'ok', $out . $built);
+    [$c1, $sent] = muster($core, $xws, 'env', 'wp', 'm1', '--', 'eval', 'var_export(wp_mail("someone@example.test", "Muster hello", "Body"));');
+    [$c2, $mail] = muster($core, $xws, 'env', 'mail', 'm1');
+    check('mail sent by the site is caught, and env mail lists it', $c1 === 0 && str_contains($sent, 'true') && $c2 === 0 && str_contains($mail, 'Muster hello') && str_contains($mail, 'someone@example.test'), $sent . $mail);
+    [$code, $out] = muster($core, $xws, 'env', 'down', '--all');
+    [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$xid"]);
+    check('env down --all removes the mail catcher too', $code === 0 && trim($left) === '', $out);
+
+    // A stand-in for a Laravel app: an `artisan` that serves and migrates, and a page that reads the database.
+    $app = "$tmp/remotes/acme-app";
+    put("$app/artisan", "#!/usr/bin/env php\n<?php\n\$c = \$argv[1] ?? '';\n\$pdo = fn () => new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'));\nif (\$c === 'serve') { \$h = '0.0.0.0'; \$p = '8000'; foreach (\$argv as \$a) { if (str_starts_with(\$a, '--host=')) \$h = substr(\$a, 7); if (str_starts_with(\$a, '--port=')) \$p = substr(\$a, 7); } passthru('php -S ' . \$h . ':' . \$p . ' -t ' . __DIR__ . '/public'); }\nif (\$c === 'migrate') { \$db = \$pdo(); \$db->exec('CREATE TABLE IF NOT EXISTS notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)'); \$db->exec(\"INSERT INTO notes (body) VALUES ('first')\"); echo \"migrated\\n\"; }\n");
+    put("$app/public/index.php", "<?php\n\$db = new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_DATABASE'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'));\necho 'notes: ' . \$db->query('SELECT COUNT(*) FROM notes')->fetchColumn() . ' env: ' . getenv('APP_ENV') . ' url: ' . getenv('APP_URL');\n");
+    put("$app/composer.json", json_encode(['name' => 'acme/app', 'require' => ['php' => '>=8.2']]));
+    git($app, 'init', '-q', '-b', 'main');
+    git($app, 'add', '-A');
+    git($app, 'commit', '-q', '-m', 'init');
+    $lws = "$tmp/ws-lara";
+    mkdir($lws);
+    muster($core, $lws, 'init', '--name', 'lara', '--repo', $app);
+    $cfg = json_decode((string) file_get_contents("$lws/project/muster.json"), true);
+    $cfg['roles'] = new stdClass();
+    $cfg['env'] = ['stack' => 'laravel', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'app' => 'acme-app', 'after_install' => ['php artisan migrate --force'], 'ports' => '18330-18339'];
+    file_put_contents("$lws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    muster($core, $lws, 'run', 'l1');
+    [$code, $out] = muster($core, $lws, 'env', 'up', 'l1');
+    preg_match('#http://127\.0\.0\.1:\d+#', $out, $m);
+    $laddr = $m[0] ?? '';
+    $page = $laddr !== '' ? (string) @file_get_contents($laddr . '/') : '';
+    check('a Laravel-style app starts, runs its migration and serves a page that reads the database', $code === 0 && str_contains($page, 'notes: 1'), $out . ' page=' . $page);
+    check('the app is given production settings and its own address', str_contains($page, 'env: production') && str_contains($page, "url: $laddr"), $page);
+    [$code, $out] = muster($core, $lws, 'env', 'exec', 'l1', '--', 'php', '-r', 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
+    check('env exec runs a command in the app, on the PHP version of the config', $code === 0 && trim($out) === '8.3', $out);
+    [$code, $out] = muster($core, $lws, 'env', 'reset', 'l1');
+    check('env reset empties the database and runs the setup lines again', $code === 0 && str_contains((string) @file_get_contents($laddr . '/'), 'notes: 1'), $out);
+    [$code, $out] = muster($core, $lws, 'env', 'wp', 'l1', '--', 'core', 'version');
+    check('env wp is refused for a stack that is not WordPress', $code === 2, $out);
+    [$code, $out] = muster($core, $lws, 'env', 'down', '--all');
+    $lid = json_decode((string) file_get_contents("$lws/runs/env/secret.json"), true)['workspace_id'];
+    [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$lid"]);
+    check('env down --all removes the Laravel site and its database', $code === 0 && trim($left) === '', $out);
 }
 
 echo "secrets\n";
@@ -632,6 +780,19 @@ $nRules = count($byRules);
 $nAll = count($expected['planted']);
 check('audit score runs without a workspace and reports the rules\' share of the planted items', $code === 0 && str_contains($out, "$nRules of $nRules") && str_contains($out, (string) $nAll), $out);
 check('audit score says how many planted items are left for the reviewer', str_contains($out, (string) ($nAll - $nRules)) && (bool) preg_match('/reviewer|audit skill/i', $out), $out);
+$hard = json_decode((string) file_get_contents("$root/security/fixture-hard/expected.json"), true);
+$staleHard = [];
+foreach ($hard['planted'] as $p) {
+    $line = explode("\n", (string) file_get_contents("$root/security/fixture-hard/acme-desk/{$p['file']}"))[$p['line'] - 1] ?? '';
+    if (!str_contains($line, $p['match'])) {
+        $staleHard[] = $p['id'];
+    }
+}
+check('the harder fixture: every planted item still points at its line', $staleHard === [], implode(', ', $staleHard));
+$hardRules = count(array_filter($hard['planted'], fn ($p) => $p['found_by'] === 'rules'));
+$hardAll = count($hard['planted']);
+check('the harder fixture leaves most planted items to the reviewer', $hardAll - $hardRules > $hardRules);
+check('audit score reports the harder fixture too: its rule share and what is left for the reviewer', str_contains($out, 'acme-desk') && str_contains($out, "$hardRules of $hardRules") && str_contains($out, ($hardAll - $hardRules) . " of $hardAll"), $out);
 [$code, $out] = muster($core, $ws, 'audit', 'deps', 'acme-booking', '--dir-repo', "$tmp/elsewhere");
 check('audit deps on a folder with no lock file says there is nothing to audit', $code === 0 && (bool) preg_match('/nothing to audit/i', $out), $out);
 [$code, $out] = muster($core, $ws, 'audit', 'leads', 'nope');

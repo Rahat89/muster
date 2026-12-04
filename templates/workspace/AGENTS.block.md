@@ -27,6 +27,8 @@ This folder is a Muster workspace: the top level of one project. The project's r
   could not run is reported as not tested, never skipped silently.
 - A finding is closed by a fix, or by the developer accepting it with a reason (`muster finding`). Nobody
   edits a report by hand to change a decision.
+- When you follow a skill, record it with `muster skill used <name>`. When a task repeated a procedure that
+  will come up again, log it with `muster pattern add <key> "<what was done>"` (the `suggest-skill` skill).
 - Pull requests are opened and left open. Only the developer says "merge".
 - Security: `muster secrets guard` puts a commit guard in every repo, `muster secrets scan` scans every
   repo's full history, and the `security-audit` skill audits a diff or a repo with proof for each finding.

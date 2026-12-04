@@ -6,7 +6,9 @@ Status: milestone 1 is built (the `muster` command with `init`, `update`, `scan`
 `qa-task` and `run-task` skills). Milestone 2 has run on fixtures only, not yet on a real task.
 Milestone 3 is built too (the `secrets` and `audit` commands, the rule set, the fixture and the
 `security-audit` skill); what was measured is under "Security: what was measured". Milestone 7, the built-in test environment, is built for WordPress
-(`docs/ENV.md`). Milestones 4 to 6 are not built yet.
+(`docs/ENV.md`), with a mail catcher, a project's own Dockerfile and a first Laravel recipe. Milestone 4
+is built (the `pattern` and `skill` commands and the `suggest-skill` skill), tested on fixtures; no real
+pattern has reached its threshold yet, which is its condition for done. Milestones 5 and 6 are not built.
 
 ## What Muster is
 
@@ -223,14 +225,17 @@ planted vulnerabilities and two files of safe look-alike code. The answers are i
 | History scan | A secret committed and then deleted is still found | `tests/run.php` |
 | Pattern rules | 13 of the 13 planted items they are meant to find; 0 leads on the safe files; 1 lead on a line that is not planted | `muster audit score` |
 | Audit skill, one blind run | 15 of 15 planted items found, 0 findings on the safe files, 0 findings that were not planted | One model run (Claude Opus) given only the skill and a copy of the fixture without the answer file; scored by hand against `expected.json` |
+| Pattern rules on the harder fixture | 3 of the 3 planted items they are meant to find, 0 leads on safe code. The other 9 of its 12 have no line a pattern can match. | `muster audit score` |
+| Audit skill on the harder fixture, one blind run | All 12 planted problems identified, none invented, no safe code reported. Ten as findings; the upload and the file download as notes, because the fixture then never created the nonce those two handlers check. That was a flaw in the fixture and is fixed; the run has not been repeated on the fixed fixture. | One model run (Claude Opus), same conditions; scored by hand against `security/fixture-hard/expected.json` |
 
 What these numbers do not show:
 
 - The rules were written with the fixture in view. 13 of 13 shows that they work, not how many real
   problems they would find in other code.
-- The audit score is one run of one model on a small, textbook fixture. It is not a rate. The fixture's
-  planted functions are mostly not called from anywhere, which the audit noticed and graded as notes; a
-  harder fixture, with reachable code paths and problems spread over several files, is still to be built.
+- Each audit score is one run of one model. It is not a rate, and two fixtures are not a benchmark. The
+  first fixture's planted functions are mostly not called from anywhere, which the audit noticed and
+  graded as notes. The harder fixture (`security/fixture-hard/acme-desk`) has reachable problems spread
+  over several files and safe look-alike code beside them.
 - On the first real project the rules gave 96 leads in product code across three repos, and the history
   scan gave 16 matches in test files, docs and an example file. None of those has been judged yet.
 - The dependency audit has been run only on a folder with no lock file.
