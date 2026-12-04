@@ -131,10 +131,16 @@ function cmd_propose(array $opts): int
     }
     out($p['gates'] ? '' : "  nothing found\n");
     if ($p['left']) {
-        out('Not proposed:');
+        // A large repo has dozens of scripts: one line per reason, not one per script.
+        $byWhy = [];
         foreach ($p['left'] as [$run, $why]) {
-            out(sprintf('  %-30s %s', $run, $why));
+            $byWhy[$why][] = $run;
         }
+        foreach ($byWhy as $why => $runs) {
+            out('Not proposed, ' . count($runs) . " ($why):");
+            out('  ' . wordwrap(implode(', ', $runs), 110, "\n  "));
+        }
+        out('A script in these lists that is a check can be added by hand to "checks" in project/muster.json.');
         out('');
     }
     out("The levels are a first guess from the script names. Show this to the developer, then: muster propose $repo --write");
