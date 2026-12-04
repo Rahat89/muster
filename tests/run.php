@@ -904,6 +904,18 @@ check('propose --write stores the setup lines and the gates in the project confi
 check('every proposed gate names a script the repo has', $code === 0, $out);
 [$code, $out] = muster($core, $nws, 'propose', 'acme-notify', '--write');
 check('propose --write does not replace gates that are already configured', $code === 1 && (bool) preg_match('/already/i', $out) && json_decode((string) file_get_contents("$nws/project/muster.json"), true) == $ncfg, $out);
+$goRepo = "$nws/repos/acme-notify";
+put("$goRepo/go.mod", "module example.test/acme\n\ngo 1.23\n");
+put("$goRepo/Makefile", "lint:\n\tgolangci-lint run\n\ntest:\n\tgo test ./...\n\nintegration:\n\tgo test -tags integration ./...\n\nrun:\n\tgo run .\n");
+unlink("$goRepo/package.json");
+unlink("$goRepo/package-lock.json");
+[$code, $out] = muster($core, $nws, 'propose', 'acme-notify');
+check('a Go module is named with the Go version its go.mod asks for', $code === 0 && (bool) preg_match('/Go module/i', $out) && (bool) preg_match('/1\.23.*go\.mod/', $out), $out);
+check('a Go module gets the toolchain\'s own install and checks', (bool) preg_match('/go mod download\s+.*go\.mod/', $out) && (bool) preg_match('/^\s*vet\s+fast\s+go vet \.\/\.\.\./m', $out) && (bool) preg_match('/^\s*fmt\s+fast\s+.*gofmt -l/m', $out) && (bool) preg_match('/^\s*build\s+full\s+go build \.\/\.\.\./m', $out), $out);
+check('a Makefile target that is a check is used as the repo wrote it, and replaces the plain command', (bool) preg_match('/^\s*lint\s+fast\s+make lint\b/m', $out) && (bool) preg_match('/^\s*test\s+fast\s+make test\b/m', $out) && (bool) preg_match('/^\s*integration\s+full\s+make integration\b/m', $out) && !preg_match('/^\s*test\s+fast\s+go test/m', $out) && !preg_match('/^\s*run\s+(fast|full)/m', $out), $out);
+git($goRepo, 'checkout', '-q', '--', '.');
+unlink("$goRepo/go.mod");
+unlink("$goRepo/Makefile");
 [$code, $out] = muster($core, $nws, 'propose', 'nope');
 check('propose refuses a repo the project does not have', $code === 2, $out);
 rm_dir($nws);
