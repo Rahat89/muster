@@ -53,7 +53,9 @@ function head_state(string $cwd): array
 /** A mark of a repo's gate list. A pass recorded under another list says nothing about today's gates. */
 function gates_mark(array $config, string $repo): string
 {
-    return substr(md5((string) json_encode($config['checks'][$repo] ?? [])), 0, 12);
+    // Only what decides the result counts: a new time limit or precondition does not make an old pass wrong.
+    $what = array_map(fn ($g) => array_diff_key((array) $g, ['timeout' => 1, 'needs' => 1, 'fix' => 1]), $config['checks'][$repo] ?? []);
+    return substr(md5((string) json_encode($what)), 0, 12);
 }
 
 function check_records(string $ws, string $repo): array

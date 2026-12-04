@@ -624,6 +624,13 @@ check('the merge gate is refused for a task that is not small without a full pas
 check('check --task runs the level the task needs in each of its repos and prints one line per repo', $code === 0 && (bool) preg_match('/^TASK\s+big-task\b.*pass/m', $out) && (bool) preg_match('/acme-booking\s+full\s+pass/', $out), $out);
 [$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
 check('after the full pass, the merge gate is open for that task', $code === 0, $out);
+$cset([['name' => 'lint', 'run' => 'true', 'level' => 'fast', 'timeout' => 90, 'needs' => 'true', 'fix' => 'nothing'], ['name' => 'suite', 'run' => 'true', 'level' => 'full', 'timeout' => 900]]);
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
+check('changing a gate\'s time limit or its precondition keeps the pass: what it runs is the same', $code === 0, $out);
+$cset([['name' => 'lint', 'run' => 'true', 'level' => 'fast'], ['name' => 'suite', 'run' => 'true && true', 'level' => 'full']]);
+[$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
+check('changing what a gate runs does not keep the pass', $code === 1, $out);
+$cset([['name' => 'lint', 'run' => 'true', 'level' => 'fast'], ['name' => 'suite', 'run' => 'true', 'level' => 'full']]);
 muster($core, $cws, 'run', 'tiny-task', '--repo', 'acme-booking', '--size', 'small');
 put("$crepo/tiny.php", "<?php\n");
 git($crepo, 'add', 'tiny.php');
