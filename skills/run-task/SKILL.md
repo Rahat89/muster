@@ -75,6 +75,13 @@ always gets the separate review, at any size.
 - **Keep the developer informed in plain words**: what is running, until when, what is next, and what you
   need from them.
 
+## Tasks side by side
+
+A task that runs while another is open in the same repo gets its own checkout: `muster work <slug> <repo>
+--branch <name>`. It is a git worktree inside the run folder. The task's checks (`muster check --task`),
+its gate and its site (`muster env up <slug>`) then use it. Remove it when the task is closed, with
+`muster work <slug> <repo> --remove`; one with uncommitted work is never removed for you.
+
 ## The merge gate
 
 Before the gate, every repo of the task needs a pass of its check set at its current commit: `fast` for a

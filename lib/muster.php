@@ -27,6 +27,7 @@ const COMMANDS = [
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
+    'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>], or --remove',
     'propose' => 'setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose <repo> [--write]',
     'verify' => 'a fix: record that the report was checked against the code, and the test seen failing first: verify <slug> add "<report>" <confirmed|narrower|not-reproduced|owner-call> --evidence "<proof>"; verify <slug> failing "<line>"; verify <slug> untestable "<reason>"',
     'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
@@ -55,6 +56,7 @@ require_once __DIR__ . '/checks.php';
 require_once __DIR__ . '/vigilant.php';
 require_once __DIR__ . '/habits.php';
 require_once __DIR__ . '/propose.php';
+require_once __DIR__ . '/tasksite.php';
 
 class Stop extends \Exception
 {
@@ -123,7 +125,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -543,7 +545,7 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version'], true) ? null : watch_start($opts);
@@ -554,6 +556,8 @@ function main(array $argv): int
                 return cmd_verify($opts);
             case 'propose':
                 return cmd_propose($opts);
+            case 'work':
+                return cmd_work($opts);
             case 'invariants':
                 return cmd_invariants($opts);
             case 'workflow':

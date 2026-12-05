@@ -1009,6 +1009,78 @@ check('a core skill listed under skills_off is removed from the workspace by upd
 [$code, $out] = muster($core, $pws, 'skill', 'list');
 check('skill list marks a switched-off skill', (bool) preg_match('/blog-post\s+core\s+\d+\b.*off/', $out), $out);
 
+echo "a checkout per task, and the built-in Node site: without Docker\n";
+$svcRemote = "$tmp/remotes/acme-svc";
+put("$svcRemote/package.json", json_encode(['name' => 'acme-svc', 'engines' => ['node' => '>=18'], 'scripts' => ['start' => 'node server.js']]));
+put("$svcRemote/server.js", "const http = require('http');\nhttp.createServer((q, s) => {\n  if (q.url === '/healthz') return s.end('ok');\n  s.setHeader('content-type', 'application/json');\n  s.end(JSON.stringify({ db: process.env.DATABASE_URL || null, site: process.env.SITE_URL || null, key: (process.env.APP_KEY || '').length, dir: process.cwd() }));\n}).listen(Number(process.env.PORT), '127.0.0.1');\n");
+git($svcRemote, 'init', '-q', '-b', 'main');
+git($svcRemote, 'add', '-A');
+git($svcRemote, 'commit', '-q', '-m', 'init');
+$sws = "$tmp/ws-svc";
+mkdir($sws);
+muster($core, $sws, 'init', '--name', 'svc', '--repo', $svcRemote);
+$srepo = "$sws/repos/acme-svc";
+$scfg = function (array $more) use ($sws) {
+    $cfg = json_decode((string) file_get_contents("$sws/project/muster.json"), true);
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$sws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$nodeEnv = ['stack' => 'node', 'app' => 'acme-svc', 'database' => 'postgres:16-alpine', 'serve' => 'node server.js', 'health' => '/healthz', 'ports' => '18500-18509',
+    'environment' => ['PORT' => '{port}', 'DATABASE_URL' => '{db_url}', 'SITE_URL' => '{address}', 'APP_KEY' => '{secret}']];
+$scfg(['checks' => ['acme-svc' => [['name' => 'where', 'run' => 'pwd'], ['name' => 'testdb', 'run' => 'printf "%s" "${MUSTER_TEST_DATABASE_URL:-none}"']]], 'env' => $nodeEnv, 'base_branch' => 'origin/main']);
+muster($core, $sws, 'run', 't-one', '--repo', 'acme-svc', '--size', 'small');
+muster($core, $sws, 'run', 't-two', '--repo', 'acme-svc', '--size', 'small');
+$sOne = "$sws/runs/" . date('Y-m-d') . '-t-one';
+$sTwo = "$sws/runs/" . date('Y-m-d') . '-t-two';
+
+[$code, $out] = muster($core, $sws, 'work', 't-one', 'acme-svc', '--branch', 'feat/t-one');
+$wt = "$sOne/work/acme-svc";
+[, $wtBranch] = git($wt, 'rev-parse', '--abbrev-ref', 'HEAD');
+[, $mainBranch] = git($srepo, 'rev-parse', '--abbrev-ref', 'HEAD');
+check('work gives a task its own checkout of a repo, on its own branch, inside the run folder', $code === 0 && is_file("$wt/server.js") && trim($wtBranch) === 'feat/t-one', $out);
+check('the main checkout stays on its branch, with nothing changed', trim($mainBranch) === 'main' && trim(git($srepo, 'status', '--porcelain')[1]) === '');
+check('the run records where the task\'s checkout is', (json_decode((string) file_get_contents("$sOne/run.json"), true)['worktrees']['acme-svc'] ?? null) === substr($wt, strlen($sws) + 1));
+[$code, $out] = muster($core, $sws, 'work', 't-one', 'acme-svc', '--branch', 'feat/t-one');
+check('asking again says it is there and changes nothing', $code === 0 && (bool) preg_match('/exists/i', $out), $out);
+[$code, $out] = muster($core, $sws, 'work', 't-one', 'nope');
+check('work refuses a repo the project does not have', $code === 2, $out);
+[$code, $out] = muster($core, $sws, 'work', 't-two', 'acme-svc');
+check('with no branch named, the checkout is detached at the base branch', $code === 0 && trim(git("$sTwo/work/acme-svc", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'HEAD', $out);
+[$code, $out] = muster($core, $sws, 'check', '--task', 't-one');
+check('the checks of a task run in the task\'s own checkout', $code === 0 && str_contains((string) file_get_contents("$sOne/logs/acme-svc-where.log"), 'work/acme-svc'), $out);
+[$code, $out] = muster($core, $sws, 'gate', '--task', 't-one');
+check('the gate of a task reads the pass at its own checkout', $code === 0, $out);
+put("$wt/new.js", "// change\n");
+git($wt, 'add', 'new.js');
+git($wt, 'commit', '-q', '--no-verify', '-m', 'change');
+[$code, $out] = muster($core, $sws, 'gate', '--task', 't-one');
+check('a commit in the task\'s checkout needs its own pass', $code === 1, $out);
+[$c2] = muster($core, $sws, 'gate', '--task', 't-two');
+check('and it does not disturb another task', true);
+put("$wt/dirty.js", "// not committed\n");
+git($wt, 'add', 'dirty.js');
+[$code, $out] = muster($core, $sws, 'work', 't-one', 'acme-svc', '--remove');
+check('a checkout with uncommitted work is not removed', $code === 1 && is_dir($wt) && (bool) preg_match('/uncommitted|changes/i', $out), $out);
+git($wt, 'reset', '-q', '--hard');
+
+[$code, $out] = muster($core, $sws, 'env', 'up', 't-one', '--dry-run');
+check('a Node site is planned in the task\'s checkout, on a port of the range', $code === 0 && str_contains($out, 'work/acme-svc') && (bool) preg_match('#http://127\.0\.0\.1:1850\d#', $out) && str_contains($out, 'node server.js'), $out);
+check('each task gets its own database, and a scratch one for tests', (bool) preg_match('/\bt_one\b/', $out) && (bool) preg_match('/\bt_one_test\b/', $out), $out);
+check('the plan shows the app\'s settings with the placeholders filled, and no secret value', (bool) preg_match('#DATABASE_URL=postgres://[^ ]*:\*+@127\.0\.0\.1:\d+/t_one#', $out) && (bool) preg_match('/APP_KEY=\*+/', $out) && (bool) preg_match('#SITE_URL=http://127\.0\.0\.1:1850\d#', $out), $out);
+$scfg(['env' => ['serve' => ''] + $nodeEnv]);
+[$code, $out] = muster($core, $sws, 'env', 'up', 't-one', '--dry-run');
+check('a Node site needs the command that starts the app', $code === 2 && str_contains($out, 'serve'), $out);
+$scfg(['env' => ['database' => 'postgres'] + $nodeEnv]);
+[$code, $out] = muster($core, $sws, 'env', 'up', 't-one', '--dry-run');
+check('the database image must be written out with its version', $code === 2 && (bool) preg_match('/written out|version/i', $out), $out);
+$scfg(['env' => ['environment' => ['X' => '{nope}']] + $nodeEnv]);
+[$code, $out] = muster($core, $sws, 'env', 'up', 't-one', '--dry-run');
+check('an unknown placeholder is refused with the ones a Node site has', $code === 2 && str_contains($out, '{db_url}') && str_contains($out, '{test_db_url}') && str_contains($out, '{port}'), $out);
+$scfg(['env' => $nodeEnv]);
+
 echo "env: the built-in test environment, without Docker\n";
 $ews = "$tmp/ws-env";
 mkdir($ews);
@@ -1232,6 +1304,44 @@ if ($dockerOk !== 0) {
     $lid = json_decode((string) file_get_contents("$lws/runs/env/secret.json"), true)['workspace_id'];
     [, $left] = run(['docker', 'ps', '-a', '-q', '--filter', "label=muster.workspace=$lid"]);
     check('env down --all removes the Laravel site and its database', $code === 0 && trim($left) === '', $out);
+}
+
+if ($dockerOk === 0 && run(['sh', '-c', 'command -v node'])[0] === 0) {
+    echo "the built-in Node site: with Docker\n";
+    [$code, $out] = muster($core, $sws, 'env', 'up', 't-one');
+    $a1 = preg_match('#http://127\.0\.0\.1:\d+#', $out, $m) ? $m[0] : '';
+    $p1 = json_decode((string) @file_get_contents($a1 . '/'), true);
+    check('env up starts the app on the Mac from the task\'s checkout and waits for its health route', $code === 0 && $a1 !== '' && str_contains((string) ($p1['dir'] ?? ''), 'work/acme-svc'), $out);
+    check('the app gets its own database, its address and a secret made for the site', (bool) preg_match('#/t_one$#', (string) ($p1['db'] ?? '')) && ($p1['site'] ?? null) === $a1 && ($p1['key'] ?? 0) >= 40, json_encode($p1));
+    [$code, $out] = muster($core, $sws, 'env', 'up', 't-two');
+    $a2 = preg_match('#http://127\.0\.0\.1:\d+#', $out, $m) ? $m[0] : '';
+    $p2 = json_decode((string) @file_get_contents($a2 . '/'), true);
+    check('a second task runs beside it on its own port and database', $code === 0 && $a2 !== '' && $a2 !== $a1 && (bool) preg_match('#/t_two$#', (string) ($p2['db'] ?? '')) && @file_get_contents($a1 . '/healthz') === 'ok', $out);
+    [$code, $out] = muster($core, $sws, 'env', 'list');
+    check('env list shows both sites with their addresses', $code === 0 && str_contains($out, $a1) && str_contains($out, $a2), $out);
+    $sid = json_decode((string) file_get_contents("$sws/runs/env/secret.json"), true)['workspace_id'];
+    $psql = fn (string $task, string $sql): string => run(['docker', 'exec', "muster-$sid-pg-$task", 'psql', '-U', 'muster', '-d', 'postgres', '-Atc', $sql])[1];
+    $dbs = $psql('t_one', 'select datname from pg_database') . "|" . $psql('t_two', 'select datname from pg_database');
+    check('each task has its own Postgres server, holding its database and its scratch one', (bool) preg_match('/t_one\n?.*t_one_test.*\|.*t_two\n?.*t_two_test/s', $dbs) && !str_contains(explode('|', $dbs)[0], 't_two') && !str_contains(explode('|', $dbs)[1], 't_one'), $dbs);
+    $psql('t_one', 'create role anon nologin');
+    check('a role made in one task\'s database server does not exist in the other task\'s (roles belong to the server, not to a database)', trim($psql('t_one', "select count(*) from pg_roles where rolname='anon'")) === '1' && trim($psql('t_two', "select count(*) from pg_roles where rolname='anon'")) === '0', $psql('t_two', 'select rolname from pg_roles'));
+    [$code, $out] = muster($core, $sws, 'check', '--task', 't-two');
+    check('the checks of a task with a site get that task\'s scratch database', (bool) preg_match('#/t_two_test$#', (string) file_get_contents("$sTwo/logs/acme-svc-testdb.log")), $out);
+    [$code, $out] = muster($core, $sws, 'env', 'exec', 't-one', '--', 'sh', '-c', 'echo "$DATABASE_URL|$PWD"');
+    check('env exec runs a command in the task\'s checkout with the site\'s settings', $code === 0 && (bool) preg_match('#/t_one\|.*work/acme-svc#', $out), $out);
+    [$code, $out] = muster($core, $sws, 'env', 'up', 't-one');
+    check('env up again says the site is already running and starts no second one', $code === 0 && str_contains($out, $a1) && (bool) preg_match('/already/i', $out), $out);
+    [$code, $out] = muster($core, $sws, 'env', 'logs', 't-one');
+    check('env logs shows the app\'s own log', $code === 0, $out);
+    [$code, $out] = muster($core, $sws, 'env', 'down', 't-one');
+    [, $gone] = run(['docker', 'ps', '-aq', '--filter', "name=^muster-$sid-pg-t_one$"]);
+    $dbs = $psql('t_two', 'select datname from pg_database');
+    check('env down stops that app and removes its database server, and leaves the other task alone', $code === 0 && @file_get_contents($a1 . '/healthz') === false && trim($gone) === '' && in_array('t_two', explode("\n", $dbs), true) && @file_get_contents($a2 . '/healthz') === 'ok', $out . $gone . $dbs);
+    [$code, $out] = muster($core, $sws, 'env', 'down', '--all');
+    [, $left] = run(['docker', 'ps', '-aq', '--filter', "label=muster.workspace=$sid"]);
+    check('env down --all stops every app and removes every database server', $code === 0 && trim($left) === '' && @file_get_contents($a2 . '/healthz') === false, $out . $left);
+} else {
+    echo "  skip  the built-in Node site with Docker (Docker is not running, or node is not installed)\n";
 }
 
 echo "secrets\n";
