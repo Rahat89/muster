@@ -205,9 +205,30 @@ An app that reads its settings under its own names gets them through `"environme
 variable names to values, where `{db_host}`, `{db_name}`, `{db_user}`, `{db_password}` and `{address}` are
 filled in for the site.
 
-**Node** has no built-in site. `muster propose <repo>` names a Node service, its start command and where
-its Node version comes from, and proposes its setup lines and gates; its test site comes from the
-project's own `up` and `down` commands.
+**Node** (`"stack": "node"`, `"app": "<repo>"`, `"serve": "<the command that starts the app>"`): the app
+runs on the developer's machine with the Node that is installed there, not in a container. Packages
+installed on a Mac hold macOS binaries that a Linux container cannot run, and a second install per site
+would cost more than it gives. What makes it a site per task:
+
+- its own port from `"ports"`, and `"health"`, the path that must answer before the site counts as up
+- its own Postgres container holding its database and a scratch one for tests (`<task>` and
+  `<task>_test`), when `"database"` names an image with its version, for example `postgres:16-alpine`.
+  A server per task, not a database per task in one server: roles belong to the server, so two tasks
+  whose tests make the same role would meet in a shared one
+- its own checkout, when the task has one (`muster work <slug> <repo>`); else the repo's main checkout
+- a secret made for the site and kept in its run folder, for an app that needs a key to start
+
+`"environment"` maps the app's own setting names to values, with `{port}`, `{address}`, `{db_url}`,
+`{test_db_url}`, `{db_name}` and `{secret}` filled in. `"install"` (the repo's setup lines by default) runs
+when the checkout has no `node_modules`; `"build"` runs before every start. `muster env up <slug>
+--dry-run` prints all of it with every secret value hidden.
+
+`env up`, `down`, `down --all`, `list`, `logs` and `exec` exist for a Node site. The checks of a task whose
+site is up get `MUSTER_TEST_DATABASE_URL`, that task's scratch database, so a gate written as
+`DATABASE_URL=${MUSTER_TEST_DATABASE_URL:-<a fallback>} npm run test:db` lets two tasks run their database
+suites at the same time.
+
+`muster propose <repo>` names a Node service, its start command and where its Node version comes from.
 
 ## What it takes from the larger sandbox tool, and what it leaves
 
@@ -256,6 +277,8 @@ Added on 2026-11-30, by the test suite (`php tests/run.php`, 233 passed with Doc
 | A site built from a project's own Dockerfile | Started; a file written by that Dockerfile is in the container |
 | Mail sent by a site with `"mail": true` | Caught, and listed by `muster env mail` |
 | The Laravel recipe | A stand-in app (an `artisan` that serves and migrates, a page that reads the database) started on PHP 8.3, ran its migration, served the page with production settings, and was reset and removed. |
+| The Node site, in the tests | Two stand-in apps started side by side from two checkouts, each on its own port with its own Postgres 16 container holding its database and scratch database; a role made in one did not exist in the other; one was stopped and its container removed while the other kept answering. |
+| The Node site on a real service | Two tasks of a real Node and TypeScript service ran side by side on Node 24, each from its own checkout (three installs and a build each), and both answered their health route. |
 | The Laravel recipe on a real app | A private Laravel 12 API (fresh clone, packages installed on the host because two of them come from private git repos) started on PHP 8.4, ran its 230 migrations, answered `/` with 302 under production settings, and was removed. Its repo had no changed file after. It needed `"environment"` in `"env"`: the app reads its database host from its own setting names. Redis, queues and mail were not set up, and no request beyond `/` was made. |
 
 ## Not verified

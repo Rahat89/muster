@@ -182,7 +182,7 @@ function cmd_gate(array $opts): int
             out("- $repo: no checks are configured, so nothing can show a pass. Say so to the developer.");
             continue;
         }
-        $best = pass_at_head($ws, $config, (string) $repo, "$ws/{$entry['path']}", $why);
+        $best = pass_at_head($ws, $config, (string) $repo, task_checkout($ws, $config, (string) $repo, $run), $why);
         $ok = $best !== null && CHECK_LEVELS[$best] >= CHECK_LEVELS[$need];
         $closed = $closed && $ok;
         out("- $repo: " . ($ok ? "pass ($why)" : "NO $need pass: $why. Run: muster check $repo --level $need"));

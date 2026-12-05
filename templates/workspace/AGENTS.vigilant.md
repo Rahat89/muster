@@ -37,6 +37,9 @@ are under `repos/`. Muster reads the project, follows it, and adds nothing to it
   when its rules say a session must. Muster keeps none of its own beside them.
 - Before a commit is made, the diff is reviewed (`review-task`), and the review is a file in the run folder.
   It adds no step others can see: what lands is an ordinary commit by the project's rules.
+- Tasks run side by side: `muster work <slug> <repo> --branch <the project's branch name for it>` gives a
+  task its own checkout, and `muster env up <slug>` its own running site. A checkout is a git worktree in
+  the run folder: nothing tracked changes in the repo.
 - `muster check <repo>` runs the project's own check commands from outside, output in log files.
   `muster gate` says what the gate is here. Only the developer merges or releases, on their word.
 - Security checks run from the workspace: `muster secrets scan`, `muster audit`, the `security-audit`

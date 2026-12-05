@@ -202,7 +202,7 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
         }
 
         $start = microtime(true);
-        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
+        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, !empty($opts['__env']) ? array_merge(getenv(), $opts['__env']) : null);
         $seconds = microtime(true) - $start;
         $note = '';
         if ($code === 124) {
@@ -397,7 +397,9 @@ function cmd_check(array $opts): int
     $perRepo = [];
     foreach ($repos as $repo) {
         foreach ($phpVersions as $php) {
-            $record = run_gates($ws, $config, $repo, $level, $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
+            // A task works in its own checkout when it has one, and its checks get its site's scratch database.
+            $forTask = $task !== null ? ['dir-repo' => task_checkout($ws, $config, $repo, $task), '__env' => task_site_env($ws, $config, $task)] : [];
+            $record = run_gates($ws, $config, $repo, $level, $forTask + $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
             $failed = $failed || $record['result'] !== 'pass';
             $perRepo[$repo] = ($perRepo[$repo] ?? true) && $record['result'] === 'pass';
         }

@@ -577,6 +577,9 @@ function cmd_env(array $opts): int
     $config = read_json("$ws/project/muster.json");
     $action = $opts['_'][0] ?? stop('usage: muster env up|down|wp|login|reset|logs <slug>, muster env list, muster env doctor', 2);
     $custom = isset($config['env']['up']) || isset($config['env']['down']);
+    if (!$custom && ($config['env']['stack'] ?? null) === 'node') {
+        return cmd_env_node($ws, $config, (string) $action, $opts);
+    }
     if (!$custom && isset($config['env']['stack'])) {
         return cmd_env_builtin($ws, $config, $action, $opts);
     }
