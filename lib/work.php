@@ -37,8 +37,12 @@ function known_roles(): array
     return $roles;
 }
 
-/** The agent file for one role, from its template. The plain name is the name; the alias is extra. */
-function render_role(string $name, array $role, array $config): ?string
+/**
+ * The agent file for one role in one tool's own form, from the role's template. The body is the same for
+ * every tool: who the role is, where it works, and which skill holds the procedure. Only the wrapping
+ * differs. The plain name is the name; the alias is extra.
+ */
+function render_role(string $name, array $role, array $config, string $tool = 'claude'): ?string
 {
     $template = @file_get_contents(core_dir() . "/templates/agents/{$role['role']}.md");
     if ($template === false || !preg_match('/^---\n(.*?)\n---\n(.*)$/s', $template, $m)) {
@@ -47,6 +51,9 @@ function render_role(string $name, array $role, array $config): ?string
     [, $front, $body] = $m;
     $description = preg_match('/^description:[ \t]*(.+)$/m', $front, $d) ? trim($d[1]) : $role['role'];
     $extra = trim((string) preg_replace('/^description:.*\n?/m', '', $front));
+    // A template that lists its tools without one that writes is a read-only role.
+    $grants = preg_match('/^tools:[ \t]*(.+)$/m', $front, $t) ? array_map('trim', explode(',', $t[1])) : null;
+    $readOnly = $grants !== null && !array_intersect($grants, ['Edit', 'Write', 'MultiEdit']);
 
     $repo = $role['repo'] ?? null;
     $path = $repo !== null ? (repo_entry($config, $repo)['path'] ?? "repos/$repo") : null;
@@ -62,29 +69,67 @@ function render_role(string $name, array $role, array $config): ?string
     if (!empty($role['alias'])) {
         $scope = "In this project you are also called {$role['alias']}. $scope";
     }
+    $body = strtr($body, ['{{scope}}' => $scope, '{{name}}' => $name, '{{project}}' => (string) ($config['name'] ?? ''), '{{repo}}' => (string) $repo]);
+    // A model name belongs to one tool: "model" and "effort" are Claude Code's, "models" and "efforts" hold the others'.
+    $model = $tool === 'claude' ? ($role['model'] ?? null) : ($role['models'][$tool] ?? null);
+    $effort = $tool === 'claude' ? ($role['effort'] ?? null) : ($role['efforts'][$tool] ?? null);
+
+    if ($tool === 'codex') {
+        $quote = fn (string $v): string => '"' . addcslashes($v, "\\\"") . '"';
+        $lines = ['name = ' . $quote($name), 'description = ' . $quote($description)];
+        if ($model) {
+            $lines[] = 'model = ' . $quote((string) $model);
+        }
+        if ($effort) {
+            $lines[] = 'model_reasoning_effort = ' . $quote((string) $effort);
+        }
+        if ($readOnly) {
+            $body = rtrim($body) . "\n\nThis role is read only: change no file outside the run folder.\n";
+        }
+        $fence = str_repeat("'", 3);
+        return implode("\n", $lines) . "\ndeveloper_instructions = $fence\n" . str_replace($fence, "'' '", $body) . "$fence\n";
+    }
+    if ($tool === 'gemini') {
+        // Without a tools line this tool gives a subagent a small read-only set, so it is always written.
+        $map = ['Read' => ['read_file'], 'Glob' => ['read_file'], 'Grep' => ['read_file'], 'Edit' => ['edit_file'], 'MultiEdit' => ['edit_file'],
+            'Write' => ['write_file'], 'Bash' => ['run_command', 'manage_task'], 'WebSearch' => ['search_web'], 'WebFetch' => ['search_web']];
+        $tools = $grants === null ? ['read_file', 'edit_file', 'write_file', 'run_command', 'manage_task', 'search_web']
+            : array_values(array_unique(array_merge(...array_map(fn ($g) => $map[$g] ?? [], $grants))));
+        return "---\nname: $name\ndescription: $description\nsubagent: true\nmainAgent: false\ntools: [" . implode(', ', $tools) . "]\n---\n" . $body;
+    }
+    if ($tool === 'cursor') {
+        $lines = ["name: $name", "description: $description"];
+        if ($model) {
+            $lines[] = "model: $model";
+        }
+        if ($readOnly) {
+            $lines[] = 'readonly: true';
+        }
+        return "---\n" . implode("\n", $lines) . "\n---\n" . $body;
+    }
 
     $lines = ["name: $name", "description: $description"];
     if ($extra !== '') {
         $lines[] = $extra;
     }
-    foreach (['model', 'effort'] as $key) {
-        if (!empty($role[$key])) {
-            $lines[] = "$key: {$role[$key]}";
+    foreach (['model' => $model, 'effort' => $effort] as $key => $value) {
+        if (!empty($value)) {
+            $lines[] = "$key: $value";
         }
     }
-    $body = strtr($body, ['{{scope}}' => $scope, '{{name}}' => $name, '{{project}}' => (string) ($config['name'] ?? ''), '{{repo}}' => (string) $repo]);
     return "---\n" . implode("\n", $lines) . "\n---\n" . $body;
 }
 
-/** Generated agent files for the project's roles: relative path => content. */
-function role_files(string $ws): array
+/** Generated agent files for the project's roles, for one tool: relative path => content. */
+function role_files(string $ws, string $tool = 'claude'): array
 {
     $config = read_json("$ws/project/muster.json");
+    [$folder, $extension] = AGENT_FILES[$tool] ?? [null, null];
     $files = [];
-    foreach ($config['roles'] ?? [] as $name => $role) {
-        $content = is_array($role) ? render_role($name, $role, $config) : null;
+    foreach ($folder === null ? [] : ($config['roles'] ?? []) as $name => $role) {
+        $content = is_array($role) ? render_role($name, $role, $config, $tool) : null;
         if ($content !== null) {
-            $files[".claude/agents/$name.md"] = $content;
+            $files["$folder/$name.$extension"] = $content;
         }
     }
     return $files;
@@ -121,9 +166,26 @@ function cmd_role(array $opts): int
             }
             $entry['repo'] = $repo;
         }
-        foreach (['alias', 'model', 'effort'] as $key) {
-            if (isset($opts[$key]) && $opts[$key] !== '') {
-                $entry[$key] = $opts[$key];
+        if (isset($opts['alias']) && $opts['alias'] !== '') {
+            $entry['alias'] = $opts['alias'];
+        }
+        // --model <name> is Claude Code's; --model <tool>=<name> is that tool's, since a model name belongs to one tool.
+        foreach (['model' => 'models', 'effort' => 'efforts'] as $key => $perTool) {
+            foreach ((array) ($opts[$key] ?? []) as $value) {
+                if (!str_contains((string) $value, '=')) {
+                    $entry[$key] = $value;
+                    continue;
+                }
+                [$tool, $id] = explode('=', (string) $value, 2);
+                $tool = TOOL_ALIASES[$tool] ?? $tool;
+                if (!isset(TOOLS[$tool])) {
+                    stop("--$key $value names a tool Muster does not know: $tool. Tools: " . implode(', ', array_keys(TOOLS)), 2);
+                }
+                if ($tool === 'claude') {
+                    $entry[$key] = $id;
+                } else {
+                    $entry[$perTool][$tool] = $id;
+                }
             }
         }
         $name = isset($entry['repo']) ? "$kind-{$entry['repo']}" : $kind;
@@ -146,9 +208,6 @@ function cmd_role(array $opts): int
     $tools = $config['tools'] ?? ['claude'];
     foreach (sync_generated($ws, $tools, false, false) as $line) {
         out($line);
-    }
-    if (!in_array('claude', $tools, true)) {
-        out('Agent files are written for Claude Code only. Other tools get the role from project/muster.json.');
     }
     return 0;
 }

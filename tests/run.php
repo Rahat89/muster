@@ -277,7 +277,7 @@ mkdir($ws4);
 [$code, $out] = muster($core, $ws4, 'init', '--repo', $repoA, '--no-clone');
 $cfg4 = json_decode((string) file_get_contents("$ws4/project/muster.json"), true);
 check('init with no --tool sets the workspace up for the four tools', $code === 0 && ($cfg4['tools'] ?? null) === ['claude', 'codex', 'gemini', 'cursor'], $out);
-check('one AGENTS.md, a CLAUDE.md that imports it, and the skills in both skill folders', is_file("$ws4/AGENTS.md") && trim((string) @file_get_contents("$ws4/CLAUDE.md")) === '@AGENTS.md' && is_file("$ws4/.claude/skills/core-only/SKILL.md") && is_file("$ws4/.agents/skills/core-only/SKILL.md"));
+check('one AGENTS.md, a CLAUDE.md that imports it, and the skills in both skill folders', is_file("$ws4/AGENTS.md") && trim((string) @file_get_contents("$ws4/CLAUDE.md")) === '@AGENTS.md' && is_file("$ws4/.claude/skills/newcomer/SKILL.md") && is_file("$ws4/.agents/skills/newcomer/SKILL.md"));
 check('no GEMINI.md is written: the tool reads AGENTS.md', !file_exists("$ws4/GEMINI.md"));
 [$code, $out] = muster($core, $ws4, 'role', 'add', 'review', '--model', 'claude-m', '--model', 'codex=codex-small', '--effort', 'codex=low');
 $claudeAgent = (string) @file_get_contents("$ws4/.claude/agents/review.md");
@@ -299,7 +299,7 @@ check('role remove takes the role\'s file away for every tool', $code === 0 && !
 $ws5 = "$tmp/ws-gemini";
 mkdir($ws5);
 [$code, $out] = muster($core, $ws5, 'init', '--repo', $repoA, '--no-clone', '--tool', 'antigravity');
-check('antigravity is another name for gemini, and that tool alone gets AGENTS.md and .agents/skills', $code === 0 && (json_decode((string) file_get_contents("$ws5/project/muster.json"), true)['tools'] ?? null) === ['gemini'] && is_file("$ws5/AGENTS.md") && is_file("$ws5/.agents/skills/core-only/SKILL.md") && !file_exists("$ws5/CLAUDE.md") && !file_exists("$ws5/.claude"), $out);
+check('antigravity is another name for gemini, and that tool alone gets AGENTS.md and .agents/skills', $code === 0 && (json_decode((string) file_get_contents("$ws5/project/muster.json"), true)['tools'] ?? null) === ['gemini'] && is_file("$ws5/AGENTS.md") && is_file("$ws5/.agents/skills/newcomer/SKILL.md") && !file_exists("$ws5/CLAUDE.md") && !file_exists("$ws5/.claude"), $out);
 [$code, $out] = muster($core, $ws5, 'status');
 check('status says the instructions are within the size the tools load', $code === 0 && (bool) preg_match('/Instructions:\s+AGENTS\.md, \d+ lines/', $out) && !str_contains($out, 'WARN'), $out);
 file_put_contents("$ws5/AGENTS.md", (string) file_get_contents("$ws5/AGENTS.md") . str_repeat("- one more project rule that makes the file longer\n", 220));
