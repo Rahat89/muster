@@ -104,6 +104,17 @@ hooks only after you approve them once inside Codex: type `/hooks`.
 
 Small tasks run less of this; risky ones never skip the review. `muster help` lists every command.
 
+## Who builds, who reviews
+
+- The session you talk to plans, dispatches and reads results. It builds only trivial changes; a small task
+  goes to the build role, on the model you set for it (`muster role add build --repo <repo> --model <id>`),
+  so a costly main model is not spent on a few-line fix. `"main_builds": "small"` in `project/muster.json`
+  lets the main session build small tasks too.
+- The builder never reviews its own work. `muster step <slug> --built-by <role|main>` records who built,
+  and `muster gate --task <slug>` stays closed until a review by someone else is filed, and while a report
+  says "Fix first".
+- These names are declared by the tools, not detected: Muster checks what was recorded.
+
 ## The principles
 
 - **Proof, not guesses.** Every claim and every finding is backed by a file and line, a command and its

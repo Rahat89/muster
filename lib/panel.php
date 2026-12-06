@@ -65,11 +65,11 @@ function note_session(string $ws, string $run, ?string $tool): void
 function cmd_step(array $opts): int
 {
     $ws = workspace_dir($opts);
-    $usage = 'usage: muster step <slug> "<what is happening now>" [--item "<label>"]... [--at <n>] [--done] [--waiting "<what waits on the developer>"]... [--no-waiting] [--tool <tool>]';
+    $usage = 'usage: muster step <slug> "<what is happening now>" [--item "<label>"]... [--at <n>] [--done] [--waiting "<what waits on the developer>"]... [--no-waiting] [--built-by <role|main>] [--tool <tool>]';
     $slug = (string) ($opts['_'][0] ?? stop($usage, 2));
     $dir = find_run($ws, $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
     $text = isset($opts['_'][1]) ? trim((string) $opts['_'][1]) : null;
-    $changes = $text !== null || isset($opts['item']) || isset($opts['at']) || !empty($opts['done']) || isset($opts['waiting']) || !empty($opts['no-waiting']);
+    $changes = $text !== null || isset($opts['item']) || isset($opts['at']) || !empty($opts['done']) || isset($opts['waiting']) || !empty($opts['no-waiting']) || isset($opts['built-by']);
     if (!$changes || $text === '') {
         stop("nothing to record. $usage", 2);
     }
@@ -105,14 +105,25 @@ function cmd_step(array $opts): int
         $tool = TOOL_ALIASES[$tool] ?? $tool;
     }
 
-    $run['step'] = ['text' => $text ?? ($run['step']['text'] ?? ''), 'at' => date('c'), 'tool' => $tool];
+    foreach ((array) ($opts['built-by'] ?? []) as $name) {
+        if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', (string) $name)) {
+            stop("--built-by takes a role's name, or main for the session that plans the task: \"$name\" is neither", 2);
+        }
+        $run['built_by'] = array_values(array_unique(array_merge((array) ($run['built_by'] ?? []), [(string) $name])));
+    }
+    if ($text !== null || array_diff(array_keys($opts), ['_', 'built-by', 'dir'])) {
+        $run['step'] = ['text' => $text ?? ($run['step']['text'] ?? ''), 'at' => date('c'), 'tool' => $tool];
+    }
     $run['checklist'] = $list;
     $run['waiting'] = $waiting;
     write_json("$dir/run.json", $run);
     note_session($ws, basename($dir), $tool);
 
     $done = count(array_filter($list, fn ($item) => $item['state'] === 'done'));
-    out('step     ' . basename($dir) . ': ' . $run['step']['text'] . ($list ? " ($done/" . count($list) . ')' : ''));
+    out('step     ' . basename($dir) . ': ' . ($run['step']['text'] ?? 'no step text yet') . ($list ? " ($done/" . count($list) . ')' : ''));
+    if (!empty($run['built_by'])) {
+        out('built by ' . implode(', ', $run['built_by']));
+    }
     foreach ($waiting as $line) {
         out("waiting  $line");
     }
@@ -205,7 +216,10 @@ function panel_data(string $ws, array $config, array $opts): array
             'risky' => !empty($run['risky']), 'repos' => array_values((array) ($run['repos'] ?? [])), 'step' => $run['step']['text'] ?? null,
             'step_at' => $run['step']['at'] ?? null, 'step_age' => $at === null ? null : max(0, time() - $at), 'tool' => $sessionTool ?? ($run['step']['tool'] ?? null),
             'checklist' => $list, 'done' => count(array_filter($list, fn ($item) => ($item['state'] ?? '') === 'done')), 'total' => count($list), 'decision' => $run['decision'] ?? null,
+            'built_by' => array_values((array) ($run['built_by'] ?? [])),
         ];
+        [$reviewed, $line] = review_state($currentDir, $run);
+        $current['review'] = ['ok' => $reviewed, 'text' => $line];
         $need = needed_level($run);
         foreach ($current['repos'] as $repo) {
             $cwd = repo_entry($config, (string) $repo) === null ? null : task_checkout($ws, $config, (string) $repo, $run);
@@ -313,6 +327,9 @@ function panel_text(array $p, bool $color): string
         $mark = $row['gate'] === 'open' ? $c('32', 'gate open  ') : ($row['gate'] === 'closed' ? $c('31', 'gate closed') : $c('33', 'no checks  '));
         $lines[] = "  $mark {$row['repo']}" . $dim('  ' . ($row['branch'] ?? '') . ($row['commit'] ? " @ {$row['commit']}" : '') . ($row['dirty'] ? ', uncommitted changes' : ''));
         $lines[] = $dim('              ' . ($row['gate'] === 'open' ? "passed {$row['best']}, needs {$row['need']}" : "needs {$row['need']}: {$row['why']}"));
+    }
+    if ($cur !== null) {
+        $lines[] = '  ' . ($cur['review']['ok'] ? $c('32', 'review ok   ') : $c('31', 'review open ')) . $dim(' ' . $cur['review']['text']);
     }
     if (!$p['checks']) {
         $lines[] = $dim($cur === null ? '  No task.' : '  The task names no repo yet: muster run ' . $cur['slug'] . ' --repo <repo>');

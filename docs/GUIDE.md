@@ -144,6 +144,19 @@ pass it needs at its current commit.
 | `direct` | No pull request. The review is a file in the run folder, and the full check set must pass before the commit lands |
 | `project` (vigilant) | The project's own gate, as `project/workflow.md` states it |
 
+### What the gate asks of a task
+
+`muster gate --task <slug>` exits 1 until all of these hold:
+
+| Line | Needed |
+|---|---|
+| Checks | A pass at the task's commit, at the level its size needs, in each of its repos |
+| Fix | For a fix: the report checked against the code, and the test seen failing first |
+| Review | Above trivial: who built is recorded (`muster step <slug> --built-by <role|main>`), and a review report exists from someone else. At any size: no report says "Fix first" |
+
+The session you talk to builds only trivial tasks; `muster run <slug>` prints who builds. Set
+`"main_builds": "small"` in `project/muster.json` to let it build small ones.
+
 ## 8. Test sites
 
 One site per task, on its own port, removed when the task is tested.

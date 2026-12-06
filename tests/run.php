@@ -109,6 +109,14 @@ function muster(string $core, string $cwd, string ...$args): array
     return run(array_merge(['php', "$core/bin/muster"], $args), $cwd);
 }
 
+/** Record who built a task and file a passing review by a role that did not build it: what the gate asks of every task above trivial. */
+function reviewed(string $core, string $ws, string $slug): void
+{
+    muster($core, $ws, 'step', $slug, '--built-by', 'build');
+    $dir = glob("$ws/runs/*-$slug")[0];
+    put("$dir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+}
+
 rm_dir($tmp);
 mkdir($tmp, 0777, true);
 $repoA = fixture_repo('acme-booking');
@@ -668,6 +676,7 @@ $bigRun = json_decode((string) file_get_contents("$cws/runs/" . date('Y-m-d') . 
 check('run records the task\'s repos and size', $code === 0 && ($bigRun['repos'] ?? null) === ['acme-booking'] && ($bigRun['size'] ?? null) === 'standard', $out);
 [$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
 check('the merge gate is refused for a task that is not small without a full pass at HEAD', $code === 1 && str_contains($out, 'acme-booking') && (bool) preg_match('/full/', $out), $out);
+reviewed($core, $cws, 'big-task');
 [$code, $out] = muster($core, $cws, 'check', '--task', 'big-task');
 check('check --task runs the level the task needs in each of its repos and prints one line per repo', $code === 0 && (bool) preg_match('/^TASK\s+big-task\b.*pass/m', $out) && (bool) preg_match('/acme-booking\s+full\s+pass/', $out), $out);
 [$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
@@ -683,6 +692,7 @@ muster($core, $cws, 'run', 'tiny-task', '--repo', 'acme-booking', '--size', 'sma
 put("$crepo/tiny.php", "<?php\n");
 git($crepo, 'add', 'tiny.php');
 git($crepo, 'commit', '-q', '--no-verify', '-m', 'tiny');
+reviewed($core, $cws, 'tiny-task');
 [$c1] = muster($core, $cws, 'gate', '--task', 'tiny-task');
 muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
 [$c2] = muster($core, $cws, 'gate', '--task', 'tiny-task');
@@ -828,6 +838,7 @@ $prun = "$pws/runs/" . date('Y-m-d') . '-late-fee';
 check('run records the type of the task', $code === 0 && (json_decode((string) file_get_contents("$prun/run.json"), true)['type'] ?? null) === 'fix', $out);
 [$code, $out] = muster($core, $pws, 'run', 'odd-type', '--type', 'vibes');
 check('an unknown task type is refused', $code === 2 && str_contains($out, 'fix') && str_contains($out, 'feature'), $out);
+reviewed($core, $pws, 'late-fee');
 muster($core, $pws, 'check', 'acme-booking', '--level', 'fast');
 [$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
 check('the gate is closed for a fix whose report was never checked against the code', $code === 1 && (bool) preg_match('/verif/i', $out), $out);
@@ -848,6 +859,7 @@ check('with the verification and the failing line the gate is open', $code === 0
 check('verify with no action lists what was recorded', $code === 0 && str_contains($out, 'narrower') && str_contains($out, 'expected 1 charge'), $out);
 muster($core, $pws, 'run', 'ghost-bug', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
 muster($core, $pws, 'verify', 'ghost-bug', 'add', 'Calendar is blank', 'not-reproduced', '--evidence', 'Loaded with 3 bookings on main at HEAD: renders');
+reviewed($core, $pws, 'ghost-bug');
 [$code, $out] = muster($core, $pws, 'gate', '--task', 'ghost-bug');
 check('a report that did not reproduce needs no failing test: there is nothing to fix', $code === 0 && (bool) preg_match('/not.reproduced|nothing to fix/i', $out), $out);
 muster($core, $pws, 'run', 'css-typo', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
@@ -855,6 +867,7 @@ muster($core, $pws, 'verify', 'css-typo', 'add', 'Button is 2px off', 'confirmed
 [$code, $out] = muster($core, $pws, 'verify', 'css-typo', 'untestable');
 check('untestable needs its reason', $code === 2, $out);
 muster($core, $pws, 'verify', 'css-typo', 'untestable', 'Spacing only: shown by a screenshot');
+reviewed($core, $pws, 'css-typo');
 [$code, $out] = muster($core, $pws, 'gate', '--task', 'css-typo');
 check('a fix marked untestable with a reason passes the gate, and the gate says so', $code === 0 && (bool) preg_match('/untestable/i', $out), $out);
 
@@ -1099,6 +1112,7 @@ check('work refuses a repo the project does not have', $code === 2, $out);
 check('with no branch named, the checkout is detached at the base branch', $code === 0 && trim(git("$sTwo/work/acme-svc", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'HEAD', $out);
 [$code, $out] = muster($core, $sws, 'check', '--task', 't-one');
 check('the checks of a task run in the task\'s own checkout', $code === 0 && str_contains((string) file_get_contents("$sOne/logs/acme-svc-where.log"), 'work/acme-svc'), $out);
+reviewed($core, $sws, 't-one');
 [$code, $out] = muster($core, $sws, 'gate', '--task', 't-one');
 check('the gate of a task reads the pass at its own checkout', $code === 0, $out);
 put("$wt/new.js", "// change\n");
@@ -1759,6 +1773,76 @@ check('panel --json --session then shows that task, recorded by codex', ($p['cur
 [$code, $out] = muster($pcore, $pws, 'tool', 'add', 'codex');
 check('adding Codex says its hooks must be approved once inside Codex', str_contains($out, '/hooks'), $out);
 check('the instructions tell every tool to record its step', str_contains((string) file_get_contents("$pws/AGENTS.md"), 'muster step'));
+
+echo "who builds, and a review the builder did not write\n";
+$rcore = fresh_core('core-review');
+$rws = "$tmp/ws-review";
+mkdir($rws);
+muster($rcore, $rws, 'init', '--name', 'rev', '--repo', $repoA, '--tool', 'claude');
+$rc = json_decode((string) file_get_contents("$rws/project/muster.json"), true);
+$rc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true', 'level' => 'fast']]];
+$rsave = function (array $more = []) use (&$rc, $rws) {
+    $rc = array_merge($rc, $more);
+    $rc['roles'] = new stdClass();
+    file_put_contents("$rws/project/muster.json", json_encode($rc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$rsave();
+[$code, $out] = muster($rcore, $rws, 'run', 'small-one', '--repo', 'acme-booking', '--size', 'small');
+check('run says a small task is built by the build role, not by the session that plans it', $code === 0 && (bool) preg_match('/^Build:.*build role.*not this session/mi', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'run', 'typo', '--repo', 'acme-booking', '--size', 'trivial');
+check('run says a trivial task is built by the session itself', $code === 0 && (bool) preg_match('/^Build:.*this session builds/mi', $out), $out);
+$rsave(['main_builds' => 'small']);
+[$code, $out] = muster($rcore, $rws, 'run', 'small-one');
+check('with "main_builds": "small" the session may build a small task itself, and run says so for a run that exists', $code === 0 && (bool) preg_match('/^Build:.*this session or the build role/mi', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'run', 'big-one', '--repo', 'acme-booking', '--size', 'standard');
+check('a standard task is still built by the build role under that setting', (bool) preg_match('/^Build:.*build role.*not this session/mi', $out), $out);
+$rsave(['main_builds' => 'everything']);
+[$code, $out] = muster($rcore, $rws, 'run', 'small-one');
+check('an unknown "main_builds" is refused with the two allowed values', $code === 2 && str_contains($out, 'trivial') && str_contains($out, 'small'), $out);
+$rsave(['main_builds' => 'trivial']);
+
+muster($rcore, $rws, 'check', 'acme-booking', '--level', 'full');
+$rdir = glob("$rws/runs/*-small-one")[0];
+$rgate = fn (string $slug = 'small-one') => muster($rcore, $rws, 'gate', '--task', $slug);
+[$code, $out] = $rgate();
+check('the gate is closed for a small task when nobody recorded who built it', $code === 1 && (bool) preg_match('/review:.*who built/i', $out) && str_contains($out, '--built-by'), $out);
+[$code, $out] = muster($rcore, $rws, 'step', 'small-one', '--built-by', 'main');
+check('step --built-by records the builder', $code === 0 && (json_decode((string) file_get_contents("$rdir/run.json"), true)['built_by'] ?? null) === ['main'], $out);
+muster($rcore, $rws, 'step', 'small-one', '--built-by', 'main', '--built-by', 'build-acme-booking');
+check('a builder is recorded once, and a second one is added', (json_decode((string) file_get_contents("$rdir/run.json"), true)['built_by'] ?? null) === ['main', 'build-acme-booking']);
+[$code, $out] = muster($rcore, $rws, 'step', 'small-one', '--built-by', 'not a name');
+check('a builder name with spaces is refused', $code === 2, $out);
+[$code, $out] = $rgate();
+check('with a builder and no review the gate is closed and asks for a review by a role that did not build', $code === 1 && (bool) preg_match('/review:.*no review/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'review', 'by' => 'main', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $rgate();
+check('a review by the session that built does not open the gate, and the gate names it', $code === 1 && (bool) preg_match('/review:.*main.*built/i', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'report', 'small-one');
+check('report warns that a review by the builder does not count at the gate', $code === 0 && (bool) preg_match('/WARN.*main.*built/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'build-acme-booking', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $rgate();
+check('a report whose role is a builder is the builder\'s own too', $code === 1 && (bool) preg_match('/review:.*build-acme-booking.*built/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $rgate();
+check('a passing review by a role that did not build opens the gate', $code === 0 && (bool) preg_match('/review:.*by review.*Ship/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'findings' => [['severity' => 'blocker', 'title' => 'Wrong total']]]));
+[$code, $out] = $rgate();
+check('the gate is closed while the report says Fix first, whatever the checks say', $code === 1 && (bool) preg_match('/review:.*Fix first/i', $out), $out);
+muster($rcore, $rws, 'finding', 'small-one', 'review', '1', 'fixed', '--reason', 'total corrected');
+[$code, $out] = $rgate();
+check('once the finding is fixed the gate opens again', $code === 0, $out);
+[$code, $out] = $rgate('typo');
+check('a trivial task needs no separate review at the gate', $code === 0 && (bool) preg_match('/review:.*trivial/i', $out), $out);
+$tdir = glob("$rws/runs/*-typo")[0];
+put("$tdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'findings' => [['severity' => 'major', 'title' => 'Breaks the page']]]));
+[$code, $out] = $rgate('typo');
+check('but a trivial task with a failed review is held like any other', $code === 1 && (bool) preg_match('/review:.*Fix first/i', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'panel', '--json', '--task', 'small-one');
+$rp = json_decode($out, true);
+check('panel --json carries the review state of the current task', ($rp['current']['review']['ok'] ?? null) === true && ($rp['current']['built_by'] ?? null) === ['main', 'build-acme-booking'], $out);
+[$code, $out] = muster($rcore, $rws, 'panel', '--once', '--task', 'typo');
+check('the panel shows a failed review under the checks', (bool) preg_match('/review.*Fix first/i', $out), $out);
+check('the review skill tells the reviewer to say who it is', str_contains((string) file_get_contents("$rws/.claude/skills/review-task/SKILL.md"), '"by"'));
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
