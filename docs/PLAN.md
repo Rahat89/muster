@@ -301,4 +301,13 @@ Each one ends with something run on a real project, not with files written.
 | 6 | The Node template, a second project shape, `muster update` and `self-update` | A second project is set up, and a core update reaches the first without touching `project/` |
 | 7 | A built-in test environment: a light WordPress site per task from official images, with multisite and PHP 8.1 and newer side by side; design in `docs/ENV.md` | The browser check that could not be run on the first real task is run on a site Muster started, and `env down --all` leaves nothing behind |
 
-The repo goes public after the first version has been read through by its owner.
+Built after these milestones, outside their numbering (the guide, `docs/GUIDE.md`, describes each):
+
+| What | Done when it was |
+|---|---|
+| One workspace for Claude Code, Codex, Gemini and Cursor, with a role file in each tool's own form | A real small fix was carried through Muster in Claude Code, in Codex and in the Antigravity CLI, and Codex finished a task the Antigravity CLI started. Cursor was not run. |
+| The built-in Node site, a checkout per task, a Postgres server per task | Two tasks ran their tests side by side on a real Node project |
+| The panel: `muster panel`, `muster step`, stop hooks, the plugin docked in Claude Code | A real Claude Code session was held by the stop hook and recorded its step; a real Codex session recorded its step from the instructions alone. Codex's stop hook was not run live. |
+| The planning session delegates; the gate needs a review by someone who did not build | Covered by the tests only; no real session yet |
+
+Of the open decisions above: 3 is settled (all four tools by default) and 4 is done (the repo is public).

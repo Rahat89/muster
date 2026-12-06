@@ -19,4 +19,7 @@ it before changing anything.
 - Branch from `dev` and open pull requests into `dev`. `main` is the released branch.
 - Commits: one coherent change each, conventional prefix (`feat:`, `fix:`, `docs:`, `chore:`), imperative,
   under 72 characters.
+- Tests: `php tests/run.php` (set `MUSTER_TESTS_NO_DOCKER=1` to skip the ones that need Docker). A feature's
+  tests are committed and seen failing before its code. The panel docked in Claude Code has its own:
+  `claude plugin validate templates/panel/claude` and `claude plugin test templates/panel/claude`.
 - Writing style: plain and direct, no em dashes.
