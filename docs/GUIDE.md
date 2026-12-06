@@ -209,7 +209,34 @@ muster role add review --model <claude model> --model codex=<codex model>
 - **Keep `AGENTS.md` short.** Every tool loads it whole in every session. `muster status` shows its size
   and warns past 200 lines or 32 KB.
 
-## 11. Vigilant mode, in short
+## 11. The panel
+
+What you look at instead of asking "where are we": `muster panel`.
+
+| Block | What it shows |
+|---|---|
+| Current task | Its type and size, the tool working on it, the step and how long ago it was recorded, the checklist |
+| Waiting on you | What a tool recorded as needing your word, and every open decision |
+| Checks | Per repo of the task: the commit, the best pass there, and whether the gate is open |
+| Test sites | Each recorded site with its address |
+| Other tasks | One line each |
+| Repos | Branch, uncommitted files, ahead or behind the base branch as last fetched, open pull requests (asked every 10 minutes at most) |
+
+- **Claude Code:** the panel is docked beside the chat as soon as you open the workspace. `/muster-panel`
+  opens it again after you close it.
+- **Codex:** keep `muster panel` running in a split next to it. `--task <slug>` pins it to one task;
+  otherwise it follows the task whose step was written last.
+- **Kept current by the tool:** `muster step <slug> "<what is happening now>"`, with `--item` for the
+  checklist, `--at <n>` for the item in work, `--waiting "<line>"` for what needs you, `--done` at the end.
+  The workspace instructions tell every tool to do this.
+- **When the tool forgets:** a stop hook holds its turn once after 8 tool calls with no new step (set
+  `"panel": {"stale_calls": <n>}` in `project/muster.json` to change that). `muster update` writes the hooks
+  into `.claude/settings.json` and `.codex/hooks.json`, beside your own. In Codex, approve them once with
+  `/hooks`; until then Codex skips them and says nothing.
+- **A repo whose work branch is not the remote's default:** add `"base": "dev"` to its entry in
+  `project/muster.json`, so ahead and behind are counted against that branch.
+
+## 12. Vigilant mode, in short
 
 - No tracked file in a repo changes because of Muster. A command that did so exits 3 with `VIGILANT`.
 - The project's instruction files and rules win over Muster's. `muster context --repo <repo>` names what
@@ -218,7 +245,7 @@ muster role add review --model <claude model> --model codex=<codex model>
   itself in a commit or a pull request.
 - The review still happens before each commit, as a file in the run folder.
 
-## 12. Keeping it healthy
+## 13. Keeping it healthy
 
 | When | Command |
 |---|---|
@@ -229,7 +256,7 @@ muster role add review --model <claude model> --model codex=<codex model>
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
 | What is still open | `muster task list`, `muster env list` |
 
-## 13. Limits today
+## 14. Limits today
 
 - Tried on macOS only.
 - `muster init` checks out the default branch, not the working branch.

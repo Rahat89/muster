@@ -73,6 +73,22 @@ codex=<model>`.
 Proven by a real run: Claude Code, Codex and the Antigravity CLI. Cursor's files follow its documentation
 and have not been run.
 
+## The panel
+
+One overview of your work, the same in every tool: the current task with its step and checklist, what
+waits on you, check results and whether the gate is open, running test sites, the other open tasks, and
+each repo's branch, uncommitted files and open pull requests.
+
+| Where | How you see it |
+|---|---|
+| Claude Code | Docked beside the chat. `muster init` writes it as a plugin into the workspace; `/muster-panel` opens it again. It also lists the session's agents with their time and tokens. |
+| Codex | `muster panel` in a terminal split beside Codex: a live view that redraws every 3 seconds. Codex cannot dock a custom panel. |
+| Anything else | The same `muster panel`, or `muster panel --json`, the one source every view reads. |
+
+The coding tool keeps it current with `muster step <slug> "<what is happening now>"`. A stop hook in Claude
+Code and in Codex holds a turn once when the step has fallen 8 tool calls behind. Codex runs a workspace's
+hooks only after you approve them once inside Codex: type `/hooks`.
+
 ## How a task goes
 
 | Step | Command or skill |
@@ -107,6 +123,8 @@ Small tasks run less of this; risky ones never skip the review. `muster help` li
 - The security pattern rules cover PHP and JavaScript, not Go.
 - The built-in Node site's database is Postgres only.
 - Cursor support is written from its documentation and not run.
+- The panel: Codex's stop hook has not been run live, because Codex wants each hook approved by a person
+  first. The docked Claude Code panel is covered by its own tests, not by a recorded session.
 
 ## Docs
 
