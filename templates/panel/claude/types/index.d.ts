@@ -15,6 +15,8 @@ export type Current = {
   done: number
   total: number
   decision: string | null
+  built_by: string[]
+  review: { ok: boolean; text: string }
 }
 
 export type Check = {

@@ -37,6 +37,10 @@ are under `repos/`. Muster reads the project, follows it, and adds nothing to it
   when its rules say a session must. Muster keeps none of its own beside them.
 - Before a commit is made, the diff is reviewed (`review-task`), and the review is a file in the run folder.
   It adds no step others can see: what lands is an ordinary commit by the project's rules.
+- The session that plans a task does not build it, except a trivial one: `muster run <slug>` prints who
+  builds. Whoever builds records it (`muster step <slug> --built-by <role name, or main>`), and never
+  reviews its own work. `muster gate --task <slug>` stays closed until a review by someone else is filed,
+  and while a report says "Fix first".
 - Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
   doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
   in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a

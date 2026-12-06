@@ -48,7 +48,7 @@ const COMMANDS = [
     'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
-    'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting',
+    'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
@@ -138,7 +138,7 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting'];
+    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by'];
     $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {

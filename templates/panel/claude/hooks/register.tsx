@@ -189,6 +189,9 @@ export const register: Register = on => {
           </Box>
         ))}
 
+        {cur !== null && <Text color={cur.review.ok ? 'green' : 'red'}>{cur.review.ok ? 'review ok' : 'review open'}</Text>}
+        {cur !== null && <Text dimColor>{`  ${cur.review.text}`}</Text>}
+
         <Text> </Text>
         <Text bold color="cyan">
           TEST SITES

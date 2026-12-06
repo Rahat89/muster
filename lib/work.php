@@ -228,6 +228,55 @@ function find_run(string $ws, string $slug): ?string
     return $found[0] ?? null;
 }
 
+/** Who builds a task of this size in this project: the session that plans it, or a build role. */
+function who_builds(array $config, ?string $size): string
+{
+    $main = (string) ($config['main_builds'] ?? 'trivial');
+    if (!in_array($main, ['trivial', 'small'], true)) {
+        stop("unknown \"main_builds\" in project/muster.json: \"$main\". It is trivial (the planning session builds only trivial tasks; the default) or small (it may build small ones too).", 2);
+    }
+    if ($size === 'trivial') {
+        return 'this session builds it; a trivial task needs no separate review';
+    }
+    if ($size === 'small' && $main === 'small') {
+        return 'this session or the build role builds it; the review goes to a role that did not build';
+    }
+    return 'the build role builds it (build-<repo>, or build; add one with: muster role add build --repo <repo> --model <id>), not this session, which plans, dispatches and reads results; the review goes to a role that did not build';
+}
+
+/** The names that built a task, and the reports that count as a review of it. Returns [ok, line for the gate]. */
+function review_state(string $dir, array $run): array
+{
+    $reports = [];
+    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
+        $report = json_decode((string) file_get_contents($file), true);
+        if (!report_problems($report)) {
+            $reports[] = $report;
+        }
+    }
+    $decision = decision($reports);
+    if ($decision === 'Fix first') {
+        return [false, 'the report says Fix first. Fix what is open, or the developer accepts it with a reason (muster finding); nothing lands over a failed review'];
+    }
+    if (($run['size'] ?? 'standard') === 'trivial' && empty($run['risky'])) {
+        return [true, 'a trivial task needs no separate review: read the change yourself and say what you ran'];
+    }
+    $slug = $run['slug'] ?? basename($dir);
+    $builders = array_values((array) ($run['built_by'] ?? []));
+    if (!$builders) {
+        return [false, "nobody recorded who built this task, so no review can be shown to be someone else's. Record it: muster step $slug --built-by <the build role's name, or main for this session>"];
+    }
+    $who = fn (array $report): string => (string) ($report['by'] ?? $report['role']);
+    $others = array_values(array_unique(array_map($who, array_filter($reports, fn ($r) => !in_array($who($r), $builders, true) && !in_array($r['role'], $builders, true)))));
+    if (!$others) {
+        $own = array_values(array_unique(array_map($who, $reports)));
+        return [false, $own
+            ? 'the only review is by ' . implode(', ', $own) . ', who built it. The builder does not review its own work: give the review-task skill to the review role, or to another coding tool'
+            : 'no review report yet. The review-task skill, by a role that did not build (built by ' . implode(', ', $builders) . ')'];
+    }
+    return [true, 'by ' . implode(', ', $others) . " (built by " . implode(', ', $builders) . "), decision: $decision"];
+}
+
 function cmd_run(array $opts): int
 {
     $ws = workspace_dir($opts);
@@ -262,12 +311,16 @@ function cmd_run(array $opts): int
     }
     $existing = find_run($ws, $slug);
     if ($existing !== null) {
+        $merged = $facts + read_json("$existing/run.json");
+        $build = who_builds($config, $merged['size'] ?? null);
         if ($facts) {
-            write_json("$existing/run.json", $facts + read_json("$existing/run.json"));
+            write_json("$existing/run.json", $merged);
         }
         out('exists   ' . substr($existing, strlen($ws) + 1));
+        out("Build:   $build");
         return 0;
     }
+    $build = who_builds($config, $facts['size'] ?? null);
     $date = date('Y-m-d');
     $dir = "$ws/runs/$date-$slug";
     mkdir("$dir/reports", 0777, true);
@@ -275,6 +328,7 @@ function cmd_run(array $opts): int
     write_file("$dir/brief.md", strtr($brief, ['{{slug}}' => $slug, '{{date}}' => $date]));
     write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'decision' => null] + $facts);
     out('created  ' . substr($dir, strlen($ws) + 1));
+    out("Build:   $build");
     out('Next: fill in brief.md (the plan-task skill does this with you).');
     return 0;
 }
@@ -574,6 +628,12 @@ function cmd_report(array $opts): int
     write_json("$dir/run.json", $run);
 
     out("Decision: $decision");
+    foreach ($reports as $report) {
+        $by = (string) ($report['by'] ?? $report['role']);
+        if (in_array($by, (array) ($run['built_by'] ?? []), true) || in_array($report['role'], (array) ($run['built_by'] ?? []), true)) {
+            out("WARN     the {$report['role']} report is by $by, who built this task: it does not count as its review at the gate.");
+        }
+    }
     out(count($reports) . ' report' . (count($reports) === 1 ? '' : 's') . ' read. Page: ' . substr($dir, strlen($ws) + 1) . '/report.html');
     return 0;
 }

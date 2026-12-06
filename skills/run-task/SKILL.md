@@ -36,7 +36,7 @@ testing can be done by you or by the project's roles (`muster role list`). One t
 | Size | Plan | Build | Check | Review | Test | Report page |
 |---|---|---|---|---|---|---|
 | Trivial (a few lines of text, a pure deletion) | one line in the run folder | you | quick | your own read, with the commands you ran | only if a user can see it | no |
-| Small | short brief | one role or you | quick | one review that also runs the checks | only what the two rules below demand | yes |
+| Small | short brief | the build role (you only when `muster run` says this session may) | quick | one review that also runs the checks | only what the two rules below demand | yes |
 | Standard | full brief | one role per repo | full | separate review | separate test | yes |
 | Large | full brief, confirmed before building | one role per repo, each in its own worktree | full | separate review | separate test | yes |
 
@@ -61,6 +61,12 @@ always gets the separate review, at any size.
   of the brief; at each step change, `muster step <slug> "<step>" --at <n>`; when something needs the
   developer's word (a question, an open pull request), `--waiting "<line>"`, and `--no-waiting` once they
   answered; `--done` at the end. The developer reads the panel instead of asking.
+- **You plan, dispatch and read results; the build role builds.** `muster run <slug>` prints who builds a
+  task of its size in this project. You build a trivial task yourself. A small one goes to the build role,
+  on the model the project set for it, unless `project/muster.json` says `"main_builds": "small"`. Building
+  in the planning session spends its long context, on its model, on every command.
+- **Record who built**: `muster step <slug> --built-by <role name, or main>`. The gate stays closed for a
+  task above trivial until a review by someone else is filed, and while a report says "Fix first".
 - **The builder does not review its own work.** The review is done by a different role, and where the
   project has a second coding tool, by a different model.
 - **A finding needs proof**: a file and line and a way to see it. A finding without proof is asked again
