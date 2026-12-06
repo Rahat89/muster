@@ -21,11 +21,13 @@ const BLOCK_END = '<!-- muster:end -->';
 const TOOLS = ['claude' => '.claude/skills', 'codex' => '.agents/skills', 'gemini' => '.agents/skills', 'cursor' => '.agents/skills'];
 const TOOL_ALIASES = ['antigravity' => 'gemini', 'agy' => 'gemini'];
 /** Where each tool reads a role's agent file, and in which form. */
+const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) only in a folder it trusts: answer its trust question on first open, or run `codex exec --trust` here once. Without that it ignores them and says nothing.';
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
     'init' => 'create a workspace in this folder: --repo <git link> (repeat), --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
+    'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
     'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--model <tool>=<id>] [--effort <level>] (written as an agent file for each tool of the workspace), role remove <name>, role list',
     'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
@@ -501,6 +503,47 @@ function cmd_update(array $opts): int
     return 0;
 }
 
+/** The coding tools of an existing workspace: any of them can be added or taken away at any time. */
+function cmd_tool(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $tools = array_values($config['tools'] ?? ['claude']);
+    $action = $opts['_'][0] ?? 'list';
+    if ($action === 'list') {
+        foreach (array_keys(TOOLS) as $tool) {
+            out(sprintf('%-8s %s', $tool, in_array($tool, $tools, true) ? 'on:  skills in ' . TOOLS[$tool] . ', roles in ' . AGENT_FILES[$tool][0] : 'off: muster tool add ' . $tool));
+        }
+        return 0;
+    }
+    if (!in_array($action, ['add', 'remove'], true)) {
+        stop("unknown action: tool $action. Use add, remove or list.", 2);
+    }
+    $name = (string) ($opts['_'][1] ?? stop("which tool? muster tool $action <" . implode('|', array_keys(TOOLS)) . '>', 2));
+    $name = TOOL_ALIASES[$name] ?? $name;
+    if (!isset(TOOLS[$name])) {
+        stop("unknown coding tool: $name. Allowed: " . implode(', ', array_keys(TOOLS)), 2);
+    }
+    if ($action === 'add') {
+        $tools = array_values(array_unique(array_merge($tools, [$name])));
+    } else {
+        $tools = array_values(array_diff($tools, [$name]));
+        if (!$tools) {
+            stop("$name is the only coding tool of this workspace. Add another first: muster tool add <tool>", 2);
+        }
+    }
+    $config['tools'] = $tools;
+    save_config($ws, $config);
+    foreach (sync_generated($ws, $tools, false, false) as $line) {
+        out($line);
+    }
+    out('Tools:    ' . implode(', ', $tools));
+    if ($action === 'add' && $name === 'codex') {
+        out(CODEX_TRUST_NOTE);
+    }
+    return 0;
+}
+
 function cmd_status(array $opts): int
 {
     $ws = workspace_dir($opts);
@@ -558,13 +601,15 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version'], true) ? null : watch_start($opts);
         switch ($command) {
             case 'mode':
                 return cmd_mode($opts);
+            case 'tool':
+                return cmd_tool($opts);
             case 'verify':
                 return cmd_verify($opts);
             case 'propose':

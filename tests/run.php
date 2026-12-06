@@ -299,7 +299,7 @@ check('role remove takes the role\'s file away for every tool', $code === 0 && !
 [$code, $out] = muster($core, $ws2, 'role', 'add', 'review');
 check('adding a role where Codex is a tool says Codex reads role files only in a trusted folder', $code === 0 && (bool) preg_match('/Codex.*trust/i', $out), $out);
 [$code, $out] = muster($core, $ws2, 'tool', 'list');
-check('tool list shows the workspace\'s tools', $code === 0 && str_contains($out, 'codex') && !preg_match('/^claude\b/m', $out), $out);
+check('tool list shows every tool as on or off for this workspace', $code === 0 && (bool) preg_match('/^codex\s+on:/m', $out) && (bool) preg_match('/^claude\s+off:/m', $out), $out);
 [$code, $out] = muster($core, $ws2, 'tool', 'add', 'claude');
 check('tool add writes that tool\'s files into an existing workspace: instructions, skills and the roles already there', $code === 0 && trim((string) @file_get_contents("$ws2/CLAUDE.md")) === '@AGENTS.md' && is_file("$ws2/.claude/skills/newcomer/SKILL.md") && is_file("$ws2/.claude/agents/review.md") && (json_decode((string) file_get_contents("$ws2/project/muster.json"), true)['tools'] ?? null) === ['codex', 'claude'], $out);
 [$code, $out] = muster($core, $ws2, 'tool', 'add', 'nosuchtool');

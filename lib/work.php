@@ -209,6 +209,9 @@ function cmd_role(array $opts): int
     foreach (sync_generated($ws, $tools, false, false) as $line) {
         out($line);
     }
+    if ($action === 'add' && in_array('codex', $tools, true)) {
+        out(CODEX_TRUST_NOTE);
+    }
     return 0;
 }
 
