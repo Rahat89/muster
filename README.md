@@ -115,6 +115,25 @@ Small tasks run less of this; risky ones never skip the review. `muster help` li
   says "Fix first".
 - These names are declared by the tools, not detected: Muster checks what was recorded.
 
+## Several repos
+
+A change to an API in one repo can break a feature in another that uses it, and the task often names
+neither. `muster consumers <slug> search "<endpoint, field, hook or setting>"` looks in every repo of the
+project and records what it found; each repo outside the task that uses it gets a verdict with evidence
+(not affected, affected, unknown). The gate stays closed until that is done. The search is by name, so it
+finds direct use only.
+
+## Checks, not more rules
+
+- **A correction given twice becomes a check.** `muster pattern add <key> "<what>" --kind correction` logs
+  it; the second time, the gate closes until a test or gate that fails on it was seen failing and recorded
+  (`muster pattern check`), or you dismiss it with a reason.
+- **One-way doors.** Merging, a force push, publishing, dropping a database, and what you add under
+  `"one_way"` in `project/muster.json`. Before such a command Claude Code asks you, and Codex is blocked
+  (once you approved its hooks). `muster doors` lists them; `muster doors test "<command>"` tries one.
+- **A feature map.** `project/features.md`: every feature as its user meets it, where it is, and the steps
+  that show it works. QA follows it.
+
 ## The principles
 
 - **Proof, not guesses.** Every claim and every finding is backed by a file and line, a command and its

@@ -37,6 +37,15 @@ number of repos.>
 
 <For anything that crosses repos: the exact endpoints, fields, types and error shapes. Otherwise "one repo".>
 
+## Connected repos
+
+<What this change alters that another repo can use: each endpoint, field, type, error shape, hook, option or
+shared setting, by name. For each, `muster consumers <slug> search "<name>"` looks in every repo of the
+project, also the ones this task does not name. Each repo found outside the task: not affected (why),
+affected (it joins the task), or unknown (a question for the developer). A change that only adds is safe;
+a rename, a removal or a changed type is not: say how the old shape keeps working until every user has
+moved. Or: nothing leaves the repo, and why.>
+
 ## Tasks per repo
 
 <Ordered, each small enough for one commit, each leaving the repo working. The base branch and the task

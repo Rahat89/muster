@@ -85,6 +85,13 @@ the overview:
 
 Give the file and line on both sides. If you see only one side, say which side is missing.
 
+## The feature map
+
+Fill `project/features.md`: one row per thing a user can do, in the user's own words, with where they
+find it (screen, menu path, address, command), the repo and entry point behind it, and the steps that show
+it works. Take the features from the product's own pages, menus, routes and documentation, with the source
+for each; do not invent one. Mark a row "not checked" when you could not see the feature run.
+
 ## Routers
 
 Above the cards, write three short maps in `project/routers/`, each 15 to 35 lines: `plans.md` (which
