@@ -272,3 +272,147 @@ function habit_warnings(string $ws, array $config): array
     }
     return $warnings;
 }
+
+// ---------------------------------------------------------------- connected repos
+
+const CONSUMER_VERDICTS = ['not-affected', 'affected', 'unknown'];
+
+/**
+ * Whether a task's change was looked for in the project's other repos. A fix in one repo can break a
+ * feature in another that uses the same endpoint, field, hook or setting, and the task rarely names that
+ * repo. Returns [ok, line for the gate], or null when the question does not apply.
+ */
+function connected_state(array $config, array $run): ?array
+{
+    $all = array_column($config['repos'] ?? [], 'name');
+    if (count($all) < 2 || (($run['size'] ?? 'standard') === 'trivial' && empty($run['risky']))) {
+        return null;
+    }
+    $slug = $run['slug'] ?? '?';
+    $record = $run['consumers'] ?? [];
+    if (!empty($record['none'])) {
+        return [true, 'ok: nothing leaves the repo (' . $record['none'] . ')'];
+    }
+    if (empty($record['searches'])) {
+        return [false, "nobody looked for what this change alters in the project's other repos. For each endpoint, field, hook or setting it changes: muster consumers $slug search \"<its name>\". When it alters nothing another repo can use: muster consumers $slug none --reason \"<why>\""];
+    }
+    $verdicts = [];
+    foreach ($record['verdicts'] ?? [] as $v) {
+        $verdicts[$v['repo'] . "\n" . $v['term']] = $v['verdict'];
+    }
+    $open = [];
+    foreach ($record['searches'] as $term => $found) {
+        foreach ($all as $repo) {
+            $count = $found[$repo] ?? null;
+            if (in_array($repo, (array) ($run['repos'] ?? []), true) || $count === 0) {
+                continue;
+            }
+            $verdict = $verdicts["$repo\n$term"] ?? null;
+            if ($verdict === 'not-affected') {
+                continue;
+            }
+            $open[] = match ($verdict) {
+                'affected' => "$repo uses \"$term\" and is affected, so it is part of this task: muster run $slug --repo $repo (with the task's other repos)",
+                'unknown' => "$repo uses \"$term\" and nobody could tell whether it breaks: the developer's call",
+                default => $count === null
+                    ? "$repo was not searched for \"$term\" (not cloned): rule on it with muster consumers $slug verdict $repo \"$term\" <" . implode('|', CONSUMER_VERDICTS) . '> --evidence "<proof>"'
+                    : "$repo uses \"$term\" in $count line(s) and is not in this task: muster consumers $slug verdict $repo \"$term\" <" . implode('|', CONSUMER_VERDICTS) . '> --evidence "<file and line, and why>"',
+            };
+        }
+    }
+    return $open ? [false, implode('; ', $open)] : [true, 'ok: ' . count($record['searches']) . ' name(s) searched in ' . count($all) . ' repos, every user outside the task ruled on'];
+}
+
+function cmd_consumers(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $args = $opts['_'] ?? [];
+    $slug = (string) ($args[0] ?? stop('usage: muster consumers <slug> search "<name>" | verdict <repo> "<name>" <' . implode('|', CONSUMER_VERDICTS) . '> --evidence "<proof>" | none --reason "<why>"', 2));
+    $dir = find_run($ws, $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
+    $run = read_json("$dir/run.json");
+    $record = ($run['consumers'] ?? []) + ['none' => null, 'searches' => [], 'verdicts' => []];
+    $action = $args[1] ?? 'list';
+
+    if ($action === 'search') {
+        $term = (string) ($args[2] ?? stop('search for what? The name of the endpoint, field, hook or setting the change alters.', 2));
+        if (strlen($term) < 3) {
+            stop("\"$term\" is too short to search for: it would match everywhere. Give the full name.", 2);
+        }
+        $found = [];
+        foreach ($config['repos'] ?? [] as $repo) {
+            $name = $repo['name'];
+            $inTask = in_array($name, (array) ($run['repos'] ?? []), true);
+            $cwd = "$ws/{$repo['path']}";
+            if (!is_dir($cwd)) {
+                $found[$name] = null;
+                out(sprintf('%-28s not cloned, so not searched%s', $name, $inTask ? '' : '  (not in this task)'));
+                continue;
+            }
+            // Tracked files only, as plain text: no dependency folders, no build output.
+            [$code, $lines] = run(['git', 'grep', '-n', '-I', '-F', '-e', $term], $cwd, 60);
+            $hits = $code === 0 && $lines !== '' ? explode("\n", $lines) : [];
+            $found[$name] = count($hits);
+            out(sprintf('%-28s %d%s', $name, count($hits), $inTask || !$hits ? '' : '  (not in this task: rule on it)'));
+            foreach (array_slice($hits, 0, 8) as $hit) {
+                out('    ' . (strlen($hit) > 160 ? substr($hit, 0, 160) . '...' : $hit));
+            }
+            if (count($hits) > 8) {
+                out('    ... and ' . (count($hits) - 8) . " more: git -C {$repo['path']} grep -n -F -e \"$term\"");
+            }
+        }
+        $record['searches'][$term] = $found;
+        $record['none'] = null;
+        out('A search by name finds direct use only. Read each card\'s "Works with" for what reaches this through a helper.');
+    } elseif ($action === 'verdict') {
+        [$repo, $term, $verdict] = [$args[2] ?? null, $args[3] ?? null, $args[4] ?? null];
+        if ($repo === null || $term === null || !in_array($verdict, CONSUMER_VERDICTS, true)) {
+            stop('usage: muster consumers <slug> verdict <repo> "<name>" <' . implode('|', CONSUMER_VERDICTS) . '> --evidence "<proof>"', 2);
+        }
+        if (repo_entry($config, (string) $repo) === null) {
+            stop("$repo is not a repo of this project. Repos: " . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+        }
+        if (empty($opts['evidence'])) {
+            stop('a verdict needs what it rests on: --evidence "<file and line, and why it is or is not affected>"', 2);
+        }
+        $record['verdicts'] = array_values(array_filter($record['verdicts'], fn ($v) => !($v['repo'] === $repo && $v['term'] === $term)));
+        $record['verdicts'][] = ['repo' => (string) $repo, 'term' => (string) $term, 'verdict' => $verdict, 'evidence' => (string) $opts['evidence'], 'date' => date('Y-m-d')];
+        out("verdict  $repo, \"$term\": $verdict");
+    } elseif ($action === 'none') {
+        if (empty($opts['reason'])) {
+            stop('saying that nothing leaves the repo needs its reason: --reason "<what the change alters, and why no other repo can use it>"', 2);
+        }
+        $record['none'] = (string) $opts['reason'];
+        out('recorded nothing leaves the repo: ' . $record['none']);
+    } elseif ($action !== 'list') {
+        stop("unknown action: consumers $action. Use search, verdict, none, or nothing to list.", 2);
+    }
+
+    if ($action !== 'list') {
+        $run['consumers'] = $record;
+        write_json("$dir/run.json", $run);
+        $md = "# Connected repos: {$slug}\n\nWhat this task changes that another repo can use, where it was looked for, and what was ruled.\n\n";
+        if ($record['none'] !== null) {
+            $md .= "Nothing leaves the repo: {$record['none']}\n\n";
+        }
+        $md .= "| Name | Repo | Lines found | Verdict | Evidence |\n|---|---|---|---|---|\n";
+        foreach ($record['searches'] as $term => $found) {
+            foreach ($found as $repo => $count) {
+                $v = current(array_filter($record['verdicts'], fn ($v) => $v['repo'] === $repo && $v['term'] === (string) $term)) ?: null;
+                $md .= '| `' . $term . "` | $repo | " . ($count === null ? 'not searched' : $count) . ' | ' . ($v['verdict'] ?? (in_array($repo, (array) ($run['repos'] ?? []), true) ? 'in the task' : '')) . ' | ' . str_replace(['|', "\n"], ['\\|', ' '], (string) ($v['evidence'] ?? '')) . " |\n";
+            }
+        }
+        write_file("$dir/consumers.md", $md);
+        return 0;
+    }
+
+    foreach ($record['searches'] as $term => $found) {
+        out("\"$term\": " . implode(', ', array_map(fn ($repo, $count) => "$repo " . ($count ?? 'not searched'), array_keys($found), $found)));
+    }
+    foreach ($record['verdicts'] as $v) {
+        out("verdict  {$v['repo']}, \"{$v['term']}\": {$v['verdict']} ({$v['evidence']})");
+    }
+    $state = connected_state($config, $run);
+    out($state === null ? 'Not asked for this task (one repo in the project, or a trivial task).' : 'Gate: ' . $state[1]);
+    return 0;
+}

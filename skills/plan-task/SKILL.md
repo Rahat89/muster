@@ -96,6 +96,18 @@ Fill in every section of `brief.md`. "Not applicable" is an answer; a blank is n
   test: say "no test" for that criterion.
 - **Contract between repos**: for anything that crosses repos, the exact endpoints, fields, types and
   error shapes, so each repo can be built without asking the other.
+- **Connected repos**: in a project with more than one repo, a task that names two repos can still break
+  a third that uses the same call. List by name everything the change alters that leaves its repo (an
+  endpoint or query, a field, a type, an error shape, a hook, an option, a shared setting) and run
+  `muster consumers <slug> search "<name>"` for each: it looks in every repo of the project and records
+  what it found. For each repo outside the task that uses it, read the lines it printed and rule:
+  `muster consumers <slug> verdict <repo> "<name>" not-affected|affected|unknown --evidence "<file and
+  line, and why>"`. Affected: add the repo to the task (`muster run <slug> --repo ...`), with its own
+  tasks and tests. Unknown: it is an open question for the developer, and the brief is not ready. Prefer
+  a change that only adds; for a rename, a removal or a changed type, plan how the old shape keeps
+  working until every user has moved. When the change alters nothing another repo can use:
+  `muster consumers <slug> none --reason "<why>"`. The search finds direct use by name only, so also read
+  the cards' "Works with" sections. The gate stays closed for a task above trivial until this is done.
 - **Tasks per repo**: ordered, each small enough for one commit, each leaving the repo working, with the
   base branch and the task branch.
 - **Built files**: whether the repo commits built or generated files that this change affects (the card's

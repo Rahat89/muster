@@ -220,6 +220,8 @@ function panel_data(string $ws, array $config, array $opts): array
         ];
         [$reviewed, $line] = review_state($currentDir, $run);
         $current['review'] = ['ok' => $reviewed, 'text' => $line];
+        $connected = connected_state($config, $run);
+        $current['connected'] = $connected === null ? null : ['ok' => $connected[0], 'text' => $connected[1]];
         $need = needed_level($run);
         foreach ($current['repos'] as $repo) {
             $cwd = repo_entry($config, (string) $repo) === null ? null : task_checkout($ws, $config, (string) $repo, $run);
@@ -330,6 +332,9 @@ function panel_text(array $p, bool $color): string
     }
     if ($cur !== null) {
         $lines[] = '  ' . ($cur['review']['ok'] ? $c('32', 'review ok   ') : $c('31', 'review open ')) . $dim(' ' . $cur['review']['text']);
+    }
+    if ($cur !== null && $cur['connected'] !== null) {
+        $lines[] = '  ' . ($cur['connected']['ok'] ? $c('32', 'other repos ') : $c('31', 'other repos ')) . $dim(' ' . $cur['connected']['text']);
     }
     if (!$p['checks']) {
         $lines[] = $dim($cur === null ? '  No task.' : '  The task names no repo yet: muster run ' . $cur['slug'] . ' --repo <repo>');

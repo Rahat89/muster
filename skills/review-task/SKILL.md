@@ -28,6 +28,11 @@ it. You change no code.
 7. Run the repo's checks (`muster check <repo> --level fast --run <run>`). Read the failures.
 8. Run `muster invariants --repo <repo>` on the task's branch. A promise it names as touched whose guard
    test was not run, or does not pass, is a blocker.
+   In a project with more than one repo, check the connected repos on the real diff, which often touches
+   more than the plan said: for each endpoint, field, type, hook, option or shared setting the diff changes,
+   it must be in `runs/<run>/consumers.md`. For one that is missing, run `muster consumers <run> search
+   "<name>"` yourself and report a user the brief missed as a finding, with the file and line in the other
+   repo. Where a repo was ruled "not affected" and has tests for that call, run them once and say so.
 9. For a fix, read `runs/<run>/verification.md`. A fix with no verification row, or with neither a quoted
    failing line nor a reason it is untestable, is a major finding. Run the test against the base branch
    when you can: it must fail there.

@@ -38,6 +38,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
   builds. Whoever builds records it (`muster step <slug> --built-by <role name, or main>`), and never
   reviews its own work. `muster gate --task <slug>` stays closed until a review by someone else is filed,
   and while a report says "Fix first".
+- In a project with several repos, a change to something another repo can use (an endpoint, a field, a
+  hook, a setting) is looked for in every repo before it is built: `muster consumers <slug> search
+  "<name>"`, then a verdict for each repo outside the task that uses it. The gate needs it.
 - Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
   doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
   in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a

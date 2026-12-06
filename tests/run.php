@@ -1871,9 +1871,9 @@ $xgate = fn (string $slug = 'rename-count') => muster($xcore, $xws, 'gate', '--t
 [$code, $out] = $xgate();
 check('in a workspace with several repos the gate is closed until the connected repos were searched', $code === 1 && (bool) preg_match('/connected repos:.*muster consumers rename-count search/i', $out), $out);
 [$code, $out] = muster($xcore, $xws, 'consumers', 'rename-count', 'search', 'slot_count');
-check('consumers search looks in every repo of the workspace, not only the task\'s, and counts the lines found', $code === 0 && (bool) preg_match('/shop-api\s+1\b/', $out) && (bool) preg_match('/shop-plugin\s+1\b/', $out) && (bool) preg_match('/shop-site\s+2\b/', $out) && (bool) preg_match('/shop-docs\s+0\b/', $out), $out);
+check('consumers search looks in every repo of the workspace, not only the task\'s, and counts the lines found', $code === 0 && (bool) preg_match('/shop-api\s+2\b/', $out) && (bool) preg_match('/shop-plugin\s+1\b/', $out) && (bool) preg_match('/shop-site\s+2\b/', $out) && (bool) preg_match('/shop-docs\s+0\b/', $out), $out);
 check('consumers search shows where, with file and line, and marks the repo the task did not name', str_contains($out, 'src/slots.js:1') && (bool) preg_match('/shop-site.*not in this task/i', $out), $out);
-check('the search is recorded in run.json', ($xrun()['consumers']['searches']['slot_count'] ?? null) === ['shop-api' => 1, 'shop-plugin' => 1, 'shop-site' => 2, 'shop-docs' => 0], json_encode($xrun()));
+check('the search is recorded in run.json', ($xrun()['consumers']['searches']['slot_count'] ?? null) === ['shop-api' => 2, 'shop-plugin' => 1, 'shop-site' => 2, 'shop-docs' => 0], json_encode($xrun()));
 [$code, $out] = $xgate();
 check('a repo outside the task that uses the changed thing keeps the gate closed until someone rules on it', $code === 1 && (bool) preg_match('/connected repos:.*shop-site.*slot_count/i', $out) && !preg_match('/connected repos:.*shop-docs/i', $out), $out);
 [$code, $out] = muster($xcore, $xws, 'consumers', 'rename-count', 'verdict', 'shop-site', 'slot_count', 'fine');

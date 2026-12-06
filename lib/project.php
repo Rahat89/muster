@@ -197,6 +197,11 @@ function cmd_gate(array $opts): int
         }
         $closed = $closed && !$gaps;
     }
+    $connected = connected_state($config, $run);
+    if ($connected !== null) {
+        out('- connected repos: ' . $connected[1]);
+        $closed = $closed && $connected[0];
+    }
     [$reviewed, $line] = review_state($dir, $run);
     out("- review: $line");
     $closed = $closed && $reviewed;

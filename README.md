@@ -115,6 +115,14 @@ Small tasks run less of this; risky ones never skip the review. `muster help` li
   says "Fix first".
 - These names are declared by the tools, not detected: Muster checks what was recorded.
 
+## Several repos
+
+A change to an API in one repo can break a feature in another that uses it, and the task often names
+neither. `muster consumers <slug> search "<endpoint, field, hook or setting>"` looks in every repo of the
+project and records what it found; each repo outside the task that uses it gets a verdict with evidence
+(not affected, affected, unknown). The gate stays closed until that is done. The search is by name, so it
+finds direct use only.
+
 ## The principles
 
 - **Proof, not guesses.** Every claim and every finding is backed by a file and line, a command and its
