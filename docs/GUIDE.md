@@ -153,6 +153,7 @@ pass it needs at its current commit.
 | Checks | A pass at the task's commit, at the level its size needs, in each of its repos |
 | Fix | For a fix: the report checked against the code, and the test seen failing first |
 | Connected repos | In a project with several repos, above trivial: what the change alters was searched for in every repo (`muster consumers <slug> search "<name>"`), and each repo outside the task that uses it has a verdict with evidence. An affected repo joins the task; an unknown one is your call |
+| Corrections | No correction given twice is left without a check (`muster pattern suggest` shows which) |
 | Review | Above trivial: who built is recorded (`muster step <slug> --built-by <role|main>`), and a review report exists from someone else. At any size: no report says "Fix first" |
 
 The session you talk to builds only trivial tasks; `muster run <slug>` prints who builds. Set
@@ -268,6 +269,8 @@ What you look at instead of asking "where are we": `muster panel`.
 | Before a release, or on a schedule | `muster secrets scan`, `muster audit leads <repo>`, `muster audit deps <repo>` |
 | The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
+| You corrected the tool on the same thing again | The tool logs it (`--kind correction`); the second time it must write a check that fails on it |
+| An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |
 | What is still open | `muster task list`, `muster env list` |
 
 ## 14. Limits today

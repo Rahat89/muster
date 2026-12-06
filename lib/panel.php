@@ -14,7 +14,18 @@ namespace Muster;
 const STALE_CALLS = 8;
 /** Where each tool reads its hooks. The other tools have no stop hook Muster has proven. */
 const HOOK_FILES = ['claude' => '.claude/settings.json', 'codex' => '.codex/hooks.json'];
-const HOOK_EVENTS = ['PostToolUse' => 'tool', 'Stop' => 'stop'];
+const HOOK_EVENTS = ['PreToolUse' => 'pre', 'PostToolUse' => 'tool', 'Stop' => 'stop'];
+/**
+ * Actions that cannot be taken back. A coding tool does not go through one on its own: the developer is
+ * asked, or the command is blocked. A project adds its own under "one_way" in project/muster.json.
+ */
+const ONE_WAY_DOORS = [
+    'merge a pull request' => '\bgh\s+pr\s+merge\b',
+    'force push' => '\bgit\s+push\b.*\s(--force(-with-lease)?|-f)(\s|=|$)',
+    'publish a package' => '\b(npm|pnpm|yarn)\s+publish\b',
+    'publish a release' => '\bgh\s+release\s+create\b',
+    'drop or reset a database' => '\bwp\s+db\s+(reset|drop)\b|\bmigrate:(fresh|reset)\b|\bdrop\s+(database|table)\b|\btruncate\s+table\b',
+];
 const PR_REFRESH_SECONDS = 600;
 
 // ---------------------------------------------------------------- the step record
@@ -401,6 +412,58 @@ function cmd_panel(array $opts): int
     }
 }
 
+// ---------------------------------------------------------------- one-way doors
+
+/** The doors of a project: name => pattern. $bad collects the names whose pattern is not valid. */
+function doors(array $config, ?array &$bad = null): array
+{
+    $doors = ONE_WAY_DOORS;
+    $bad = [];
+    foreach ((array) ($config['one_way'] ?? []) as $door) {
+        $name = (string) ($door['name'] ?? '');
+        $match = (string) ($door['match'] ?? '');
+        if ($name === '' || $match === '' || @preg_match('~' . str_replace('~', '\\~', $match) . '~i', '') === false) {
+            $bad[] = $name !== '' ? $name : '(no name)';
+            continue;
+        }
+        $doors[$name] = $match;
+    }
+    return $doors;
+}
+
+/** The name of the one-way door a shell command goes through, or null. */
+function door_of(array $config, string $command): ?string
+{
+    foreach (doors($config) as $name => $match) {
+        if (preg_match('~' . str_replace('~', '\\~', $match) . '~i', $command) === 1) {
+            return $name;
+        }
+    }
+    return null;
+}
+
+function cmd_doors(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $doors = doors($config, $bad);
+    if ($bad) {
+        stop('a one-way door in project/muster.json ("one_way") needs a "name" and a "match" that is a valid regular expression. Not usable: ' . implode(', ', $bad), 2);
+    }
+    if (($opts['_'][0] ?? 'list') === 'test') {
+        $command = (string) ($opts['_'][1] ?? stop('usage: muster doors test "<command>"', 2));
+        $door = door_of($config, $command);
+        out($door === null ? 'Not a one-way door.' : "One-way door: $door. A coding tool does not run this on its own.");
+        return $door === null ? 0 : 1;
+    }
+    out('One-way doors: a coding tool is stopped before a command that matches one (Claude Code asks you; Codex is blocked).');
+    foreach ($doors as $name => $match) {
+        out(sprintf('  %-28s %s%s', $name, $match, isset(ONE_WAY_DOORS[$name]) ? '' : '  (this project)'));
+    }
+    out('Add your own under "one_way" in project/muster.json: [{"name": "send the newsletter", "match": "newsletter:send"}]. Try one: muster doors test "<command>"');
+    return 0;
+}
+
 // ---------------------------------------------------------------- the hooks
 
 /**
@@ -418,6 +481,27 @@ function cmd_hook(array $opts): int
         $ws = realpath((string) ($input['cwd'] ?? getcwd()));
         while ($ws !== false && $ws !== '/' && !is_file("$ws/project/muster.json")) {
             $ws = dirname($ws);
+        }
+        if ($event === 'pre') {
+            if ($ws === false || !is_file("$ws/project/muster.json")) {
+                return 0;
+            }
+            $command = $input['tool_input']['command'] ?? null;
+            $command = is_array($command) ? implode(' ', array_map('strval', $command)) : $command;
+            // Only a command that is about to be run is judged: not text written to a file.
+            $runs = in_array($input['tool_name'] ?? '', ['Bash', 'shell', 'exec_command', 'local_shell', 'unified_exec'], true);
+            $door = is_string($command) && $runs ? door_of(read_json("$ws/project/muster.json"), $command) : null;
+            if ($door === null) {
+                return 0;
+            }
+            $reason = "Muster: this command goes through a one-way door of this project ($door). It cannot be taken back, so the developer decides.";
+            $named = (array) ($opts['tool'] ?? []);
+            if (($named ? end($named) : 'claude') === 'claude') {
+                out((string) json_encode(['hookSpecificOutput' => ['hookEventName' => 'PreToolUse', 'permissionDecision' => 'ask', 'permissionDecisionReason' => $reason]], JSON_UNESCAPED_SLASHES));
+                return 0;
+            }
+            fwrite(STDERR, "$reason Do not run it another way: tell the developer the exact command and stop.\n");
+            return 2;
         }
         $file = $ws === false || !is_file("$ws/project/muster.json") ? null : session_file($ws, (string) ($input['session_id'] ?? ''));
         if ($file === null) {
@@ -527,5 +611,5 @@ function sync_hooks(string $ws, string $tool, bool $wanted, bool $check): ?strin
     if (!$check) {
         write_file($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
     }
-    return ($exists ? 'updated  ' : 'added    ') . "$rel (Muster's hooks: the step record behind the panel)";
+    return ($exists ? 'updated  ' : 'added    ') . "$rel (Muster's hooks: the panel's step record and the one-way doors)";
 }

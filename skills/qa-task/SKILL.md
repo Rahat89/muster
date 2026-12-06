@@ -11,6 +11,8 @@ You test a change that is already built. You do not fix what you find and you do
 
 1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff. Test what the diff touched, not
    the whole product.
+   Find each feature the diff touches in `project/features.md`: it says where the user finds it and the
+   steps that show it works. Follow those steps. A feature the diff touches that has no row gets one.
 2. Always run the repo's checks (`muster check <repo> --run <run>`).
 3. **Start the test environment** when a check needs a running site: `muster env up <run>`. It prints the
    site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details

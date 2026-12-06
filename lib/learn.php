@@ -50,6 +50,24 @@ function all_skills(string $ws): array
     return $skills;
 }
 
+/**
+ * Corrections the developer gave more than once that no check holds yet. A line in a rules file can be
+ * read and skipped; a test or a gate cannot. Returns key => how many times it was given.
+ */
+function open_corrections(string $ws, array $config): array
+{
+    $threshold = max(1, (int) ($config['correction_threshold'] ?? 2));
+    $guards = read_json("$ws/project/patterns-guards.json");
+    $dismissed = read_json("$ws/project/patterns-dismissed.json");
+    $counts = [];
+    foreach (read_jsonl("$ws/project/patterns.jsonl") as $entry) {
+        if (($entry['kind'] ?? null) === 'correction') {
+            $counts[$entry['key']] = ($counts[$entry['key']] ?? 0) + 1;
+        }
+    }
+    return array_filter($counts, fn ($n, $key) => $n >= $threshold && !isset($guards[$key]) && !isset($dismissed[$key]), ARRAY_FILTER_USE_BOTH);
+}
+
 function cmd_pattern(array $opts): int
 {
     $ws = workspace_dir($opts);
@@ -61,6 +79,9 @@ function cmd_pattern(array $opts): int
     $threshold = max(1, (int) ($config['pattern_threshold'] ?? 3));
     $entries = read_jsonl($file);
     $dismissed = read_json($dismissedFile);
+    $guardsFile = "$ws/project/patterns-guards.json";
+    $guards = read_json($guardsFile);
+    $correctionThreshold = max(1, (int) ($config['correction_threshold'] ?? 2));
     $skills = all_skills($ws);
     $byKey = [];
     foreach ($entries as $entry) {
@@ -72,7 +93,14 @@ function cmd_pattern(array $opts): int
         }
         return $key;
     };
-    $open = fn (string $key): bool => count($byKey[$key] ?? []) >= $threshold && !isset($skills[$key]) && !isset($dismissed[$key]);
+    // By reference: `add` appends to $byKey before it asks.
+    $isCorrection = function (string $key) use (&$byKey): bool {
+        return in_array('correction', array_column($byKey[$key] ?? [], 'kind'), true);
+    };
+    $needs = fn (string $key): int => $isCorrection($key) ? $correctionThreshold : $threshold;
+    $open = function (string $key) use (&$byKey, $needs, $skills, $dismissed, $guards): bool {
+        return count($byKey[$key] ?? []) >= $needs($key) && !isset($skills[$key]) && !isset($dismissed[$key]) && !isset($guards[$key]);
+    };
 
     if ($action === 'add') {
         $key = $checkKey($args[1] ?? null);
@@ -82,8 +110,8 @@ function cmd_pattern(array $opts): int
         }
         $entry = ['date' => date('Y-m-d'), 'key' => $key, 'what' => $what];
         if (isset($opts['kind'])) {
-            if (!in_array($opts['kind'], ['procedure', 'defect'], true)) {
-                stop('a pattern\'s kind is procedure (the default: something done again and again) or defect (the same kind of bug again)', 2);
+            if (!in_array($opts['kind'], ['procedure', 'defect', 'correction'], true)) {
+                stop('a pattern\'s kind is procedure (the default: something done again and again), defect (the same kind of bug again) or correction (the developer corrected the same thing again)', 2);
             }
             $entry['kind'] = $opts['kind'];
         }
@@ -100,8 +128,10 @@ function cmd_pattern(array $opts): int
         append_jsonl($file, $entry);
         $byKey[$key][] = $entry;
         $count = count($byKey[$key]);
-        out("logged   $key: $count of $threshold");
-        if ($count >= $threshold && !isset($skills[$key]) && !isset($dismissed[$key])) {
+        out("logged   $key: $count of " . $needs($key));
+        if ($isCorrection($key) && $open($key)) {
+            out("The developer has now corrected this $count times. Make it a check, not another rule in a file: write a test or a gate that fails when it happens again, see it fail, then record it: muster pattern check $key --guard \"<the test or gate>\" --failing \"<the line seen failing>\". Until then the gate is closed.");
+        } elseif ($open($key)) {
             out(($entry['kind'] ?? null) === 'defect'
                 ? "This kind of defect has now been found $count times. Stop fixing instances: propose a guard for the class. muster pattern suggest"
                 : "This has now been done $count times. A skill can be suggested from it: muster pattern suggest");
@@ -115,7 +145,7 @@ function cmd_pattern(array $opts): int
         }
         ksort($byKey);
         foreach ($byKey as $key => $rows) {
-            $state = isset($skills[$key]) ? 'has a skill' : (isset($dismissed[$key]) ? 'dismissed: ' . $dismissed[$key]['reason'] : ($open($key) ? 'a skill can be suggested' : ''));
+            $state = isset($guards[$key]) ? 'guarded by ' . $guards[$key]['guard'] : (isset($skills[$key]) ? 'has a skill' : (isset($dismissed[$key]) ? 'dismissed: ' . $dismissed[$key]['reason'] : ($open($key) ? ($isCorrection($key) ? 'needs a check' : 'a skill can be suggested') : '')));
             out(sprintf('%-30s %3d  last %s  %s', $key, count($rows), end($rows)['date'], $state));
         }
         return 0;
@@ -132,7 +162,10 @@ function cmd_pattern(array $opts): int
             foreach ($rows as $row) {
                 out('  ' . $row['date'] . (isset($row['repo']) ? "  {$row['repo']}" : '') . '  ' . $row['what']);
             }
-            if (in_array('defect', array_column($rows, 'kind'), true)) {
+            if ($isCorrection($key)) {
+                out('  The developer corrected the same thing again. A rule in a file can be read and skipped: write a test or a gate');
+                out("  that fails when it happens again, see it fail, and record it: muster pattern check $key --guard \"<the test or gate>\" --failing \"<the line seen failing>\"");
+            } elseif (in_array('defect', array_column($rows, 'kind'), true)) {
                 out('  The same kind of defect keeps returning. Read the codebase for the whole class, count the instances nobody filed,');
                 out("  and propose a guard task (a shared helper, a lint rule or a test that makes the class impossible or loud): muster run guard-$key");
             } else {
@@ -171,6 +204,23 @@ function cmd_pattern(array $opts): int
         return 0;
     }
 
+    if ($action === 'check') {
+        $key = $checkKey($args[1] ?? null);
+        if (!isset($byKey[$key])) {
+            stop("no pattern called $key is logged. See: muster pattern list", 2);
+        }
+        if (empty($opts['guard'])) {
+            stop('name the check that now holds this: --guard "<the test file and case, or the gate>"', 2);
+        }
+        if (empty($opts['failing'])) {
+            stop('a check counts once it was seen failing on the thing it guards: --failing "<the failing line>"', 2);
+        }
+        $guards[$key] = ['guard' => (string) $opts['guard'], 'failing' => (string) $opts['failing'], 'date' => date('Y-m-d')];
+        write_json($guardsFile, $guards);
+        out("guarded  $key by {$opts['guard']}");
+        return 0;
+    }
+
     if ($action === 'dismiss') {
         $key = $checkKey($args[1] ?? null);
         if (empty($opts['reason'])) {
@@ -182,7 +232,7 @@ function cmd_pattern(array $opts): int
         return 0;
     }
 
-    stop("unknown action: pattern $action. Use add, list, suggest, skill or dismiss.", 2);
+    stop("unknown action: pattern $action. Use add, list, suggest, skill, check or dismiss.", 2);
 }
 
 function cmd_skill(array $opts): int
