@@ -21,7 +21,7 @@ const BLOCK_END = '<!-- muster:end -->';
 const TOOLS = ['claude' => '.claude/skills', 'codex' => '.agents/skills', 'gemini' => '.agents/skills', 'cursor' => '.agents/skills'];
 const TOOL_ALIASES = ['antigravity' => 'gemini', 'agy' => 'gemini'];
 /** Where each tool reads a role's agent file, and in which form. */
-const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) only in a folder it trusts: answer its trust question on first open, or run `codex exec --trust` here once. Without that it ignores them and says nothing.';
+const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) only in a folder it trusts: answer its trust question on first open, or run `codex exec --trust` here once. Without that it ignores them and says nothing. Its hooks (.codex/hooks.json, which keep the panel\'s step current) run only after you approve them once inside Codex: type /hooks there.';
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
     'init' => 'create a workspace in this folder: --repo <git link> (repeat), --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir',

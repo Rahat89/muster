@@ -48,6 +48,20 @@ function tool_from_environment(): ?string
     return getenv('CURSOR_AGENT') ? 'cursor' : null;
 }
 
+/**
+ * Tie the session a command runs in to a task, when the tool names its session in the environment. The
+ * tool's hook does the same from its side; this way works where the hook was not approved.
+ */
+function note_session(string $ws, string $run, ?string $tool): void
+{
+    foreach (['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID'] as $name) {
+        $file = getenv($name) === false ? null : session_file($ws, (string) getenv($name));
+        if ($file !== null) {
+            write_json($file, ['task' => $run, 'tool' => $tool, 'at' => date('c')] + read_json($file) + ['calls' => 0, 'step_seen' => 0]);
+        }
+    }
+}
+
 function cmd_step(array $opts): int
 {
     $ws = workspace_dir($opts);
@@ -95,6 +109,7 @@ function cmd_step(array $opts): int
     $run['checklist'] = $list;
     $run['waiting'] = $waiting;
     write_json("$dir/run.json", $run);
+    note_session($ws, basename($dir), $tool);
 
     $done = count(array_filter($list, fn ($item) => $item['state'] === 'done'));
     out('step     ' . basename($dir) . ': ' . $run['step']['text'] . ($list ? " ($done/" . count($list) . ')' : ''));
