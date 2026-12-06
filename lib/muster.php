@@ -48,6 +48,9 @@ const COMMANDS = [
     'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
+    'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting',
+    'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
+    'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect], pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
     'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
@@ -67,6 +70,7 @@ require_once __DIR__ . '/vigilant.php';
 require_once __DIR__ . '/habits.php';
 require_once __DIR__ . '/propose.php';
 require_once __DIR__ . '/tasksite.php';
+require_once __DIR__ . '/panel.php';
 
 class Stop extends \Exception
 {
@@ -134,8 +138,8 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'model', 'effort'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove'];
+    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -278,6 +282,12 @@ function desired_files(string $ws, array $tools): array
             }
         }
         $desired += role_files($ws, $tool);
+        if ($tool === 'claude') {
+            // The panel docked in Claude Code: a plugin that tool loads from a skills folder.
+            foreach (files_in(core_dir() . '/templates/panel/claude') as $rel => $abs) {
+                $desired[".claude/skills/muster-panel/$rel"] = (string) file_get_contents($abs);
+            }
+        }
     }
     ksort($desired);
     return $desired;
@@ -368,6 +378,12 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
         $report[] = ($current === null ? 'added    ' : 'updated  ') . 'AGENTS.md (the Muster block)';
         if (!$check) {
             write_file($agentsPath, $next);
+        }
+    }
+    foreach (array_keys(HOOK_FILES) as $tool) {
+        $line = sync_hooks($ws, $tool, in_array($tool, $tools, true), $check);
+        if ($line !== null) {
+            $report[] = $line;
         }
     }
     if (in_array('claude', $tools, true) && !is_file("$ws/CLAUDE.md")) {
@@ -601,15 +617,21 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
-        $watch = in_array($command, ['init', 'mode', 'help', 'version'], true) ? null : watch_start($opts);
+        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel'], true) ? null : watch_start($opts);
         switch ($command) {
             case 'mode':
                 return cmd_mode($opts);
             case 'tool':
                 return cmd_tool($opts);
+            case 'step':
+                return cmd_step($opts);
+            case 'panel':
+                return cmd_panel($opts);
+            case 'hook':
+                return cmd_hook($opts);
             case 'verify':
                 return cmd_verify($opts);
             case 'propose':

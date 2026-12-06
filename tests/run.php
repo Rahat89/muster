@@ -1603,6 +1603,10 @@ function run_in(array $cmd, string $cwd, string $stdin): array
     $out = stream_get_contents($pipes[1]);
     return [proc_close($p), (string) $out];
 }
+// A step records the coding tool it was run from; the tests must not depend on which tool runs them.
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
 $pcore = fresh_core('core-panel');
 $pws = "$tmp/ws-panel";
 mkdir($pws);
@@ -1626,7 +1630,7 @@ $r = $prun();
 check('step is recorded in run.json with its time and tool', ($r['step']['text'] ?? null) === 'Writing the failing test' && ($r['step']['tool'] ?? null) === 'codex' && strtotime((string) ($r['step']['at'] ?? '')) > time() - 60, json_encode($r));
 check('step --item writes the checklist and --at marks the item in work', ($r['checklist'] ?? null) === [['label' => 'Failing test', 'state' => 'now'], ['label' => 'Fix', 'state' => 'todo'], ['label' => 'Checks and review', 'state' => 'todo']], json_encode($r));
 check('step keeps what the run already recorded', ($r['repos'] ?? null) === ['acme-booking'] && ($r['size'] ?? null) === 'small' && ($r['type'] ?? null) === 'fix');
-[$code, $out] = muster($pcore, $pws, 'step', 'fix-slot', 'Making it pass', '--at', '2', '--waiting', 'PR 12 is open: say merge');
+[$code, $out] = muster($pcore, $pws, 'step', 'fix-slot', 'Making it pass', '--at', '2', '--waiting', 'PR 12 is open: say merge', '--tool', 'codex');
 $r = $prun();
 check('step --at moves the mark: earlier items done, later ones to do', $code === 0 && array_column($r['checklist'] ?? [], 'state') === ['done', 'now', 'todo'], $out);
 check('step --waiting records what waits on the developer', ($r['waiting'] ?? null) === ['PR 12 is open: say merge'], json_encode($r));
@@ -1653,11 +1657,11 @@ check('panel --json: the other open task is listed, the current one is not repea
 check('panel --json: a repo with no checks configured says so', ($p['checks'][0]['repo'] ?? null) === 'acme-booking' && ($p['checks'][0]['gate'] ?? null) === 'no checks', $out);
 
 $pc = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
-$pc['checks'] = ['acme-booking' => [['name' => 'ok', 'command' => 'true', 'level' => 'quick']]];
+$pc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true', 'level' => 'quick']]];
 $pc['roles'] = new stdClass();
 file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 [$code, $p, $out] = $pjson();
-check('panel --json: with checks configured and no pass, the gate is closed and says which level is needed', ($p['checks'][0]['gate'] ?? null) === 'closed' && ($p['checks'][0]['best'] ?? 'x') === null && in_array($p['checks'][0]['need'] ?? null, ['quick', 'fast', 'full'], true) && strlen((string) ($p['checks'][0]['commit'] ?? '')) === 7, $out);
+check('panel --json: with checks configured and no pass, the gate is closed and says which level is needed', ($p['checks'][0]['gate'] ?? null) === 'closed' && array_key_exists('best', $p['checks'][0] ?? []) && $p['checks'][0]['best'] === null && in_array($p['checks'][0]['need'] ?? null, ['quick', 'fast', 'full'], true) && strlen((string) ($p['checks'][0]['commit'] ?? '')) === 7, $out);
 [$code, $cout] = muster($pcore, $pws, 'check', 'acme-booking', '--level', 'full');
 [$code2, $p, $out] = $pjson();
 check('panel --json: after a full pass at the commit the gate is open', $code === 0 && ($p['checks'][0]['gate'] ?? null) === 'open' && ($p['checks'][0]['best'] ?? null) === 'full', $cout . $out);
