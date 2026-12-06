@@ -42,11 +42,12 @@ In a new, empty folder:
 
 ```
 mkdir ~/Sites/<project>-workspace && cd ~/Sites/<project>-workspace
-muster init --name <project> --repo <git link> --repo <git link> --tool claude
+muster init --name <project> --repo <git link> --repo <git link>
 ```
 
 Add `--mode vigilant` for a project with its own workflow, and `--website`, `--blog`, `--docs` with the
-public links when there are any.
+public links when there are any. The workspace is written for Claude Code, Codex, Gemini and Cursor unless
+you name some with `--tool`.
 
 Then:
 
@@ -179,7 +180,36 @@ muster work <slug> <repo> --remove          # after the task is closed
 A worktree with uncommitted work is never removed for you. A suite that is sensitive to timing can fail
 when two full runs share the machine: run the failing file again alone before reading it as real.
 
-## 10. Vigilant mode, in short
+## 10. Any coding tool, and switching in the middle
+
+One workspace serves Claude Code, Codex, Gemini (the Antigravity CLI) and Cursor.
+
+| Tool | Instructions | Skills | Roles |
+|---|---|---|---|
+| Claude Code | `CLAUDE.md`, one line that imports `AGENTS.md` | `.claude/skills` | `.claude/agents/<role>.md` |
+| Codex | `AGENTS.md` | `.agents/skills` | `.codex/agents/<role>.toml` |
+| Gemini | `AGENTS.md` | `.agents/skills` | `.agents/agents/<role>.md` |
+| Cursor | `AGENTS.md` | `.agents/skills` | `.cursor/agents/<role>.md` |
+
+```
+muster tool list
+muster tool add codex
+muster tool remove cursor
+muster role add review --model <claude model> --model codex=<codex model>
+```
+
+- **Switching tools in a task.** A task's state is its run folder: the brief, `run.json`, the reports, the
+  pass records. Open the other tool in the workspace and say "continue <slug>". It reads the run folder
+  and `muster check status`, and goes on.
+- **Codex and trust.** Codex reads `.codex/agents` only in a folder it trusts. Answer its trust question
+  on first open, or run `codex exec --trust` in the workspace once. Untrusted, it ignores the role files
+  and says nothing.
+- **A model name belongs to one tool.** `--model <name>` is Claude Code's; `--model codex=<name>` is
+  Codex's. Gemini's role files carry no model: choose it for the session.
+- **Keep `AGENTS.md` short.** Every tool loads it whole in every session. `muster status` shows its size
+  and warns past 200 lines or 32 KB.
+
+## 11. Vigilant mode, in short
 
 - No tracked file in a repo changes because of Muster. A command that did so exits 3 with `VIGILANT`.
 - The project's instruction files and rules win over Muster's. `muster context --repo <repo>` names what
@@ -188,7 +218,7 @@ when two full runs share the machine: run the failing file again alone before re
   itself in a commit or a pull request.
 - The review still happens before each commit, as a file in the run folder.
 
-## 11. Keeping it healthy
+## 12. Keeping it healthy
 
 | When | Command |
 |---|---|
@@ -199,11 +229,12 @@ when two full runs share the machine: run the failing file again alone before re
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
 | What is still open | `muster task list`, `muster env list` |
 
-## 12. Limits today
+## 13. Limits today
 
 - Tried on macOS only.
 - `muster init` checks out the default branch, not the working branch.
 - `muster mode` judges a project by file names only. Read its recommendation, then decide.
 - `muster self-update` has not been exercised. Update with `git pull` in the Muster folder.
 - The security pattern scan has rules for PHP and JavaScript, not Go.
-- The second-model runner is not built. Muster works with Claude Code today.
+- Cursor's files follow its documentation and have not been run. Claude Code, Codex and the Antigravity
+  CLI have each run a real task.
