@@ -1,0 +1,209 @@
+# Muster: the workflow guide
+
+How to start on a project with Muster and carry a task from the first line to the shared branch. Every
+command here exists; `muster help` lists them all.
+
+## 1. What you get
+
+Muster is a harness for day-to-day development. You tell it the task. It does not decide what is worth
+building.
+
+- **One workspace folder per project**, beside the code, never inside it. The project's repos are cloned
+  under `repos/`.
+- **`project/`** is yours: the repo cards, the rules, the checks, the workflow. `muster update` never
+  touches it.
+- **`runs/`** holds one folder per task: the brief, logs, review and test reports. It is not committed.
+- **`AGENTS.md` and the skills** are generated for your coding tool. `muster update` rewrites them.
+
+## 2. Install, once per machine
+
+Needs PHP 8.1 or newer and git. The secret guard needs gitleaks. The test sites need Docker. A Node site
+also needs Node on the machine.
+
+```
+git clone <the Muster repo link> ~/.muster
+ln -s ~/.muster/bin/muster /usr/local/bin/muster
+muster version
+```
+
+## 3. Choose the mode
+
+| Mode | Use it when | What Muster does |
+|---|---|---|
+| `setup` (the default) | The project has little or no tooling of its own | Brings its own flow: brief, task branch, review, test, pull request |
+| `vigilant` | The project already has a good workflow, or the repos are not yours to shape | Reads the project's workflow and follows it. Changes no tracked file in any repo |
+
+`muster mode` in a workspace says what the repos already have and which mode it recommends. `muster mode
+setup` or `muster mode vigilant` changes it later.
+
+## 4. Start a new project
+
+In a new, empty folder:
+
+```
+mkdir ~/Sites/<project>-workspace && cd ~/Sites/<project>-workspace
+muster init --name <project> --repo <git link> --repo <git link> --tool claude
+```
+
+Add `--mode vigilant` for a project with its own workflow, and `--website`, `--blog`, `--docs` with the
+public links when there are any.
+
+Then:
+
+1. **Switch each repo to its working branch.** `muster init` checks out the repo's default branch. If work
+   happens on another one (`dev`), check it out once by hand in `repos/<repo>`.
+2. **Open your coding tool in the workspace folder and say "set up this project".** The `setup` skill runs
+   the steps below with you. You approve each part.
+
+| Step | What happens | Where it lands |
+|---|---|---|
+| Read | Every repo is read, and one fact card is written per repo. Each fact has its file and line | `project/cards/` |
+| Workflow (vigilant) | The project's own branch model, commit rules, merge gate and release steps, as found | `project/workflow.md`, checked with `muster workflow` |
+| Checks | `muster propose <repo>` reads lock files, scripts and Makefiles and prints setup lines and gates. You correct them, then `muster propose <repo> --write` | `project/muster.json` |
+| Time the gates | Each gate is run once and its limit set from the measured time | `"timeout"` per gate |
+| Test site | The project's site recipe: WordPress, Laravel or Node | `"env"` in `project/muster.json` |
+| Merge gate | How a change reaches the shared branch in this project | `"merge_gate"` |
+| Rules and promises | What done means, and what the product must never break | `project/done.md`, `project/invariants.md` |
+| Secret guard | `muster secrets status`, then `muster secrets guard`. In vigilant mode it installs only with `--yes` | each repo's local git hooks |
+
+Finish with:
+
+```
+muster prepare <repo>              # installs, so checks can run
+muster check <repo> --level full   # the first full pass
+muster check verify                # names any gate whose script is gone
+muster status
+```
+
+A project is ready when the full check passes and you have read and corrected the cards.
+
+## 5. A task, start to finish
+
+Tell your coding tool the task. It runs the `run-task` skill (or `follow-project` in vigilant mode). The
+commands underneath:
+
+| Step | What | Command or skill |
+|---|---|---|
+| 1. Open | A run folder for the task | `muster run <slug> --repo <repo> --size small --type fix` |
+| 2. Plan | Scope, facts, your decisions one question at a time, the brief | `plan-task`; the brief is shown as a page with `muster page runs/<run>/brief.md` |
+| 3. Build | Tests first and seen failing, then the code, small commits | `muster prepare <repo>`, `build-task` |
+| 4. Check | The repo's own lint, types, tests and builds | `muster check --task <slug>` |
+| 5. Review | The diff against the brief, by a role that did not write it | `review-task` |
+| 6. Test | The change as a user meets it, on the task's own site | `muster env up <slug>`, `qa-task` |
+| 7. Report | One page, the decision first | `muster report <slug>` |
+| 8. Gate | Whether the task may go to the shared branch | `muster gate --task <slug>` |
+| 9. Close | Stop the site, close the run | `muster env down <slug>`, `muster task close <slug>` |
+
+**For a bug fix**, two more lines before the code: `muster verify <slug> add "<the report>" confirmed
+--evidence "<proof>"` records that the report was checked against the code, and `muster verify <slug>
+failing "<line>"` records the test seen failing first.
+
+### What each size runs
+
+| Size | Plan | Check level | Review | Test |
+|---|---|---|---|---|
+| Trivial | One line | quick | Your own read | Only if a user can see it |
+| Small | Short brief | fast | One review that also runs the checks | Only what the two rules below demand |
+| Standard | Full brief | full | Separate review | Separate test |
+| Large | Full brief, confirmed before building | full | Separate review | Separate test |
+
+Two rules hold at any size: a change a user can see is run in a headless browser with screenshots, and a
+new or changed call a client uses is called once for real against production settings. A change in a risky
+area (sign-in, permissions, payments, licensing, data changes) always gets the separate review.
+
+## 6. Reading a check run
+
+```
+muster check <repo>                  # the fast level
+muster check <repo> --level full
+muster check --task <slug>           # the level the task's size needs, in each of its repos
+muster check status <repo> --level full
+```
+
+| Line | Meaning |
+|---|---|
+| `PASS`, `FAIL` | As they say. The log path is printed under a failure |
+| `TIME` | The gate ran past its limit |
+| `SETUP` | A precondition is missing. The line under it names the command that fixes it |
+| `PEND` | A gate that has never passed on the base branch. Shown, does not fail the run |
+| `HOST` | Runs only in the project's hosted checks. Not covered on this machine |
+
+A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted
+changes, or when the gate list changes.
+
+## 7. The merge gate
+
+`muster gate` prints the project's gate. `muster gate --task <slug>` also says whether each repo has the
+pass it needs at its current commit.
+
+| Gate | What it means |
+|---|---|
+| `reviewed-pr` (default) | One pull request per repo. Only you merge, on your word for that pull request |
+| `self-merge-pr` | The pull request is the record. Its author may merge once every check passed and the review has no open blocker |
+| `direct` | No pull request. The review is a file in the run folder, and the full check set must pass before the commit lands |
+| `project` (vigilant) | The project's own gate, as `project/workflow.md` states it |
+
+## 8. Test sites
+
+One site per task, on its own port, removed when the task is tested.
+
+```
+muster env up <slug> --dry-run   # the plan, every secret hidden
+muster env up <slug>
+muster env list
+muster env logs <slug>
+muster env exec <slug> -- <command>
+muster env down <slug>
+muster env down --all
+```
+
+| Stack | Where it runs | Database |
+|---|---|---|
+| WordPress | Docker, PHP 8.1 and newer side by side, multisite when asked | In Docker |
+| Laravel | Docker, served with the app's own `artisan serve` | In Docker |
+| Node | On the machine, with the installed Node | The task's own Postgres container |
+
+The settings, with examples: [ENV.md](ENV.md).
+
+## 9. Several tasks at once
+
+Give each task its own checkout, so two tasks never share a working tree:
+
+```
+muster work <slug> <repo> --branch <name>   # a git worktree inside the run folder
+muster env up <slug>                        # its own site and database
+muster check --task <slug>                  # the gates, in that checkout
+muster work <slug> <repo> --remove          # after the task is closed
+```
+
+A worktree with uncommitted work is never removed for you. A suite that is sensitive to timing can fail
+when two full runs share the machine: run the failing file again alone before reading it as real.
+
+## 10. Vigilant mode, in short
+
+- No tracked file in a repo changes because of Muster. A command that did so exits 3 with `VIGILANT`.
+- The project's instruction files and rules win over Muster's. `muster context --repo <repo>` names what
+  to read, in order, with the gates and the merge gate.
+- Muster adds no branch, pull request or review round the project does not use, and leaves no sign of
+  itself in a commit or a pull request.
+- The review still happens before each commit, as a file in the run folder.
+
+## 11. Keeping it healthy
+
+| When | Command |
+|---|---|
+| After updating Muster | `muster update` in each workspace (`--check` shows what would change) |
+| A repo changed a lot | "update the card for <repo>", then `muster scan` |
+| Before a release, or on a schedule | `muster secrets scan`, `muster audit leads <repo>`, `muster audit deps <repo>` |
+| The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |
+| A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
+| What is still open | `muster task list`, `muster env list` |
+
+## 12. Limits today
+
+- Tried on macOS only.
+- `muster init` checks out the default branch, not the working branch.
+- `muster mode` judges a project by file names only. Read its recommendation, then decide.
+- `muster self-update` has not been exercised. Update with `git pull` in the Muster folder.
+- The security pattern scan has rules for PHP and JavaScript, not Go.
+- The second-model runner is not built. Muster works with Claude Code today.

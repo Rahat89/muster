@@ -58,6 +58,8 @@ decide.
   audit skills per stack, and a second opinion from a different model.
 - **More than one model.** Roles are assigned to tools in config, and the models exchange files, not chat.
 
+How to start on a project and carry a task through: [docs/GUIDE.md](docs/GUIDE.md).
+
 The full plan, with what has been checked and what has not: [docs/PLAN.md](docs/PLAN.md).
 
 ## Licence
