@@ -33,6 +33,10 @@ Who builds: `muster run <slug>` prints it for the task's size. Whoever builds re
    what the project's files cannot answer, one question at a time, before any code.
 2. For a task in two or more repos, write the contract between them in the run folder first. Each repo's
    part goes into that repo in the project's own format, and reads complete without this workspace.
+   In a project with more than one repo, first look for what the change alters in every repo, also the
+   ones the task does not name: `muster consumers <slug> search "<endpoint, field, hook or setting>"`,
+   then a verdict for each repo outside the task that uses it (`muster consumers <slug>` shows what is
+   open). It writes only to the run folder.
 3. Do the work the project's way: its branch model, its test rules, its commit format and cadence. Where
    the project has a rule, follow it as written. Where it has none, the rules in `project/rules.md` apply.
 4. Run the project's own checks: `muster check --task <slug>`. Read every line, including `SETUP`, `PEND`

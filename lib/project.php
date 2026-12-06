@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace Muster;
 
-const PROJECT_TEMPLATES = ['decisions' => 'decisions.md', 'done' => 'done.md', 'handoff' => 'handoff.md', 'invariants' => 'invariants.md', 'rules' => 'rules.md'];
+const PROJECT_TEMPLATES = ['decisions' => 'decisions.md', 'done' => 'done.md', 'handoff' => 'handoff.md', 'invariants' => 'invariants.md', 'features' => 'features.md', 'rules' => 'rules.md'];
 const DECISION_STATUSES = ['locked', 'provisional', 'open', 'rejected'];
 const MERGE_GATES = [
     'project' => [
@@ -196,6 +196,15 @@ function cmd_gate(array $opts): int
             out("- fix: $note");
         }
         $closed = $closed && !$gaps;
+    }
+    foreach (open_corrections($ws, $config) as $key => $times) {
+        out("- correction: \"$key\" was given $times times and no check holds it. Write the test or gate, see it fail, then: muster pattern check $key --guard \"<it>\" --failing \"<the line>\" (or muster pattern dismiss $key --reason \"<why no check can hold it>\")");
+        $closed = false;
+    }
+    $connected = connected_state($config, $run);
+    if ($connected !== null) {
+        out('- connected repos: ' . $connected[1]);
+        $closed = $closed && $connected[0];
     }
     [$reviewed, $line] = review_state($dir, $run);
     out("- review: $line");

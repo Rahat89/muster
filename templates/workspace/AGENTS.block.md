@@ -10,6 +10,7 @@ This folder is a Muster workspace: the top level of one project. The project's r
   what it exchanges with the other repos. Read the card before opening files in a repo.
 - `project/decisions.md`: the project's rulings, each locked, provisional, open or rejected. Read it before
   planning or building. Work that touches an open one stops until the developer rules.
+- `project/features.md`: every feature as its user meets it, with where it is and how to check it.
 - `project/done.md`: what every task must meet. `project/handoff.md`: the current state, kept current.
 - `project/rules.md`: this project's own rules. They add to the rules below and win where they differ.
 - `project/skills/`: this project's own skills. One with the same name as a Muster skill replaces it.
@@ -38,6 +39,16 @@ This folder is a Muster workspace: the top level of one project. The project's r
   builds. Whoever builds records it (`muster step <slug> --built-by <role name, or main>`), and never
   reviews its own work. `muster gate --task <slug>` stays closed until a review by someone else is filed,
   and while a report says "Fix first".
+- In a project with several repos, a change to something another repo can use (an endpoint, a field, a
+  hook, a setting) is looked for in every repo before it is built: `muster consumers <slug> search
+  "<name>"`, then a verdict for each repo outside the task that uses it. The gate needs it.
+- When the developer corrects you on something they corrected before, log it: `muster pattern add <key>
+  "<what was corrected>" --kind correction`. The second time, it becomes a check and not another rule: a
+  test or a gate that fails when it happens again, seen failing, recorded with `muster pattern check`. The
+  gate is closed until then.
+- Some actions cannot be taken back: merging, a force push, publishing, dropping a database, and the
+  project's own (`muster doors`). You are stopped before one. Never reach it another way: say the exact
+  command and let the developer decide.
 - Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
   doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
   in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a

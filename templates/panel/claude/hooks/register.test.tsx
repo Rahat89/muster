@@ -13,7 +13,7 @@ const PANEL = {
   current: {
     run: '2026-01-02-fix-slot', slug: 'fix-slot', size: 'small', type: 'fix', risky: false, repos: ['acme-booking'],
     step: 'Making it pass', step_age: 30, tool: 'claude', done: 1, total: 2, decision: null,
-    built_by: ['build-acme-booking'], review: { ok: false, text: 'no review report yet' },
+    built_by: ['build-acme-booking'], review: { ok: false, text: 'no review report yet' }, connected: { ok: false, text: 'shop-site uses "slot_count"' },
     checklist: [{ label: 'Failing test', state: 'done' }, { label: 'Fix', state: 'now' }],
   },
   waiting: [{ task: '2026-01-02-fix-slot', text: 'PR 12 is open: say merge' }],
@@ -49,6 +49,7 @@ test('the pane draws what muster panel --json printed for this session', async (
   expect((await ui.find({ type: 'Text', text: /say merge/ }))?.text).toBe('! PR 12 is open: say merge')
   expect((await ui.find({ type: 'Text', text: /gate closed/ }))?.text).toBe('gate closed · acme-booking')
   expect((await ui.find({ type: 'Text', text: /^review/ }))?.text).toBe('review open')
+  expect((await ui.find({ type: 'Text', text: /^other repos/ }))?.text).toBe('other repos open')
   expect((await ui.find({ type: 'Text', text: /uncommitted/ }))?.text).toBe('  fix/slot · 2 uncommitted · 1 ahead origin/main · 3 open PRs')
   await ui.unmount()
 })

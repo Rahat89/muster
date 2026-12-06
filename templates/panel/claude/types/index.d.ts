@@ -17,6 +17,7 @@ export type Current = {
   decision: string | null
   built_by: string[]
   review: { ok: boolean; text: string }
+  connected: { ok: boolean; text: string } | null
 }
 
 export type Check = {
