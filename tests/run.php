@@ -1748,6 +1748,16 @@ check('a hook given something that is not JSON stays silent and exits 0', $code 
 check('a hook outside a workspace stays silent and exits 0', $code === 0 && trim($out) === '', $out);
 [$code, $out] = $hook('tool', ['session_id' => '../../evil', 'cwd' => $pws, 'tool_name' => 'Bash', 'tool_input' => ['command' => 'ls']]);
 check('a session id cannot name a file outside the sessions folder', $code === 0 && !file_exists("$pws/runs/evil.json") && !file_exists("$pws/evil.json"), $out);
+putenv('CODEX_THREAD_ID=thread-7');
+muster($pcore, $pws, 'run', 'from-codex', '--repo', 'acme-booking');
+[$code, $out] = muster($pcore, $pws, 'step', 'from-codex', 'Started in Codex');
+putenv('CODEX_THREAD_ID');
+$s = json_decode((string) @file_get_contents("$pws/runs/panel/sessions/thread-7.json"), true);
+check('a step run inside a tool that names its session ties that session to the task, with no hook', $code === 0 && str_ends_with((string) ($s['task'] ?? ''), '-from-codex') && ($s['tool'] ?? null) === 'codex', $out . json_encode($s));
+[$code, $p, $out] = $pjson('--session', 'thread-7');
+check('panel --json --session then shows that task, recorded by codex', ($p['current']['slug'] ?? null) === 'from-codex' && ($p['current']['tool'] ?? null) === 'codex', $out);
+[$code, $out] = muster($pcore, $pws, 'tool', 'add', 'codex');
+check('adding Codex says its hooks must be approved once inside Codex', str_contains($out, '/hooks'), $out);
 check('the instructions tell every tool to record its step', str_contains((string) file_get_contents("$pws/AGENTS.md"), 'muster step'));
 
 rm_dir($tmp);
