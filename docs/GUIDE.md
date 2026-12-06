@@ -102,8 +102,8 @@ failing "<line>"` records the test seen failing first.
 
 | Size | Plan | Check level | Review | Test |
 |---|---|---|---|---|
-| Trivial | One line | quick | Your own read | Only if a user can see it |
-| Small | Short brief | fast | One review that also runs the checks | Only what the two rules below demand |
+| Trivial | One line | quick while working, fast before the gate | Your own read | Only if a user can see it |
+| Small | Short brief | quick while working, fast before the gate | One review that also runs the checks | Only what the two rules below demand |
 | Standard | Full brief | full | Separate review | Separate test |
 | Large | Full brief, confirmed before building | full | Separate review | Separate test |
 
