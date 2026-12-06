@@ -285,7 +285,10 @@ function desired_files(string $ws, array $tools): array
         if ($tool === 'claude') {
             // The panel docked in Claude Code: a plugin that tool loads from a skills folder.
             foreach (files_in(core_dir() . '/templates/panel/claude') as $rel => $abs) {
-                $desired[".claude/skills/muster-panel/$rel"] = (string) file_get_contents($abs);
+                // Its own tests and the type files a tool writes beside it stay in the core.
+                if (!str_contains($rel, '.test.') && !str_starts_with($rel, '.claude-plugin/types/')) {
+                    $desired[".claude/skills/muster-panel/$rel"] = (string) file_get_contents($abs);
+                }
             }
         }
     }

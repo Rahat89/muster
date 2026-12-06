@@ -1701,6 +1701,7 @@ $cmds = fn ($file, string $event) => array_merge([], ...array_map(fn ($g) => arr
 check('init writes the two hooks for Claude Code into .claude/settings.json', in_array('muster hook tool --tool claude', $cmds($claudeSettings, 'PostToolUse'), true) && in_array('muster hook stop --tool claude', $cmds($claudeSettings, 'Stop'), true), json_encode($claudeSettings));
 check('init writes the two hooks for Codex into .codex/hooks.json', in_array('muster hook tool --tool codex', $cmds($codexHooks, 'PostToolUse'), true) && in_array('muster hook stop --tool codex', $cmds($codexHooks, 'Stop'), true), json_encode($codexHooks));
 check('init writes the Claude Code panel plugin into the workspace', is_file("$pws/.claude/skills/muster-panel/.claude-plugin/plugin.json") && is_file("$pws/.claude/skills/muster-panel/hooks/hooks.json") && is_file("$pws/.claude/skills/muster-panel/hooks/register.tsx"));
+check('the panel plugin\'s contract is written and its own tests are not', is_file("$pws/.claude/skills/muster-panel/types/index.d.ts") && !glob("$pws/.claude/skills/muster-panel/hooks/*.test.*"));
 check('the panel plugin is not written for the other tools', !file_exists("$pws/.agents/skills/muster-panel"));
 $claudeSettings['permissions'] = ['allow' => ['Bash(ls:*)']];
 $claudeSettings['hooks']['Stop'][] = ['hooks' => [['type' => 'command', 'command' => 'echo mine']]];
