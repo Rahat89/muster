@@ -296,6 +296,18 @@ check('a role that writes code gets the writing tools in its Gemini file and is 
 check('a model for a tool the workspace does not know is refused', $code === 2 && str_contains($out, 'nosuchtool'), $out);
 [$code, $out] = muster($core, $ws4, 'role', 'remove', 'review');
 check('role remove takes the role\'s file away for every tool', $code === 0 && !file_exists("$ws4/.claude/agents/review.md") && !file_exists("$ws4/.codex/agents/review.toml") && !file_exists("$ws4/.agents/agents/review.md") && !file_exists("$ws4/.cursor/agents/review.md"), $out);
+[$code, $out] = muster($core, $ws2, 'role', 'add', 'review');
+check('adding a role where Codex is a tool says Codex reads role files only in a trusted folder', $code === 0 && (bool) preg_match('/Codex.*trust/i', $out), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'list');
+check('tool list shows the workspace\'s tools', $code === 0 && str_contains($out, 'codex') && !preg_match('/^claude\b/m', $out), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'add', 'claude');
+check('tool add writes that tool\'s files into an existing workspace: instructions, skills and the roles already there', $code === 0 && trim((string) @file_get_contents("$ws2/CLAUDE.md")) === '@AGENTS.md' && is_file("$ws2/.claude/skills/newcomer/SKILL.md") && is_file("$ws2/.claude/agents/review.md") && (json_decode((string) file_get_contents("$ws2/project/muster.json"), true)['tools'] ?? null) === ['codex', 'claude'], $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'add', 'nosuchtool');
+check('tool add refuses a tool Muster does not know', $code === 2 && str_contains($out, 'gemini'), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'remove', 'claude');
+check('tool remove takes that tool\'s generated files away and leaves the other tool\'s', $code === 0 && !file_exists("$ws2/.claude/skills/newcomer/SKILL.md") && !file_exists("$ws2/.claude/agents/review.md") && is_file("$ws2/.agents/skills/newcomer/SKILL.md") && is_file("$ws2/.codex/agents/review.toml"), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'remove', 'codex');
+check('the last tool of a workspace cannot be removed', $code === 2, $out);
 $ws5 = "$tmp/ws-gemini";
 mkdir($ws5);
 [$code, $out] = muster($core, $ws5, 'init', '--repo', $repoA, '--no-clone', '--tool', 'antigravity');
