@@ -40,6 +40,13 @@ it. You change no code.
 12. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
 
+## Who may review
+
+The builder does not review its own work. `run.json` in the run folder names who built (`built_by`). If
+that is you, stop and say so: the review goes to a role that did not build, or to another coding tool.
+`muster gate --task <slug>` does not count a review whose `by` or `role` is one of the builders, and it
+stays closed while the report says "Fix first".
+
 ## Review, then disprove
 
 A review has two stages, done by different roles. Both are read only.
@@ -67,6 +74,7 @@ Write `runs/<run>/reports/<your role name>.json`:
 ```json
 {
   "role": "<your role name>",
+  "by": "<your role name; main when the session that plans the task does this review itself>",
   "tool": "<the coding tool you run in>",
   "model": "<your model>",
   "verdict": "pass | notes | fail",

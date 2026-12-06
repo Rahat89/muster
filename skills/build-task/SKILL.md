@@ -56,6 +56,9 @@ Commit a built or generated file only when the brief says to, and only the files
 
 ## At the end of the session
 
+Record that you built: `muster step <slug> --built-by <your role name>` (`main` when you are the session
+that plans the task). The gate uses it to tell a review from the builder's own, and stays closed without it.
+
 Update `project/handoff.md`: what is done, what is next, what waits on whom. Move what you replace to its
 History section, marked as superseded. A handoff that does not match the work is a defect.
 

@@ -109,6 +109,14 @@ function muster(string $core, string $cwd, string ...$args): array
     return run(array_merge(['php', "$core/bin/muster"], $args), $cwd);
 }
 
+/** Record who built a task and file a passing review by a role that did not build it: what the gate asks of every task above trivial. */
+function reviewed(string $core, string $ws, string $slug): void
+{
+    muster($core, $ws, 'step', $slug, '--built-by', 'build');
+    $dir = glob("$ws/runs/*-$slug")[0];
+    put("$dir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+}
+
 rm_dir($tmp);
 mkdir($tmp, 0777, true);
 $repoA = fixture_repo('acme-booking');
@@ -146,7 +154,7 @@ mkdir($ws2);
 check('init without a repo, not in a terminal, exits 2 and says what is missing', $code === 2 && str_contains($out, '--repo'), $out);
 check('nothing is written when init is refused', !file_exists("$ws2/project") && !file_exists("$ws2/AGENTS.md"));
 [$code, $out] = muster($core, $ws2, 'init', '--repo', $repoA, '--tool', 'notatool');
-check('an unknown coding tool is refused with the allowed names', $code === 2 && str_contains($out, 'claude') && str_contains($out, 'codex'), $out);
+check('an unknown coding tool is refused with the allowed names', $code === 2 && str_contains($out, 'claude') && str_contains($out, 'codex') && str_contains($out, 'gemini') && str_contains($out, 'cursor'), $out);
 [$code, $out] = muster($core, $ws2, 'init', '--repo', $repoA, '--no-clone', '--tool', 'codex');
 check('init with only Codex writes no Claude Code files', $code === 0 && !file_exists("$ws2/CLAUDE.md") && !file_exists("$ws2/.claude") && is_file("$ws2/.agents/skills/core-only/SKILL.md"), $out);
 check('--no-clone leaves repos/ empty', !is_dir("$ws2/repos/acme-booking"));
@@ -269,6 +277,54 @@ $cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
 check('role remove takes the role out of the config and removes its agent file', $code === 0 && !isset($cfg['roles']['review']) && !file_exists("$ws/.claude/agents/review.md"), $out);
 [$code, $out] = muster($core, $ws2, 'role', 'add', 'build', '--repo', 'acme-booking');
 check('a project without Claude Code saves the role and writes no Claude Code files', $code === 0 && !file_exists("$ws2/.claude") && isset(json_decode((string) file_get_contents("$ws2/project/muster.json"), true)['roles']['build-acme-booking']), $out);
+
+echo "any coding tool\n";
+check('a project with only Codex gets the role as a Codex agent file', (bool) preg_match('/^name = "build-acme-booking"$/m', (string) @file_get_contents("$ws2/.codex/agents/build-acme-booking.toml")));
+$ws4 = "$tmp/ws-anytool";
+mkdir($ws4);
+[$code, $out] = muster($core, $ws4, 'init', '--repo', $repoA, '--no-clone');
+$cfg4 = json_decode((string) file_get_contents("$ws4/project/muster.json"), true);
+check('init with no --tool sets the workspace up for the four tools', $code === 0 && ($cfg4['tools'] ?? null) === ['claude', 'codex', 'gemini', 'cursor'], $out);
+check('one AGENTS.md, a CLAUDE.md that imports it, and the skills in both skill folders', is_file("$ws4/AGENTS.md") && trim((string) @file_get_contents("$ws4/CLAUDE.md")) === '@AGENTS.md' && is_file("$ws4/.claude/skills/newcomer/SKILL.md") && is_file("$ws4/.agents/skills/newcomer/SKILL.md"));
+check('no GEMINI.md is written: the tool reads AGENTS.md', !file_exists("$ws4/GEMINI.md"));
+[$code, $out] = muster($core, $ws4, 'role', 'add', 'review', '--model', 'claude-m', '--model', 'codex=codex-small', '--effort', 'codex=low');
+$claudeAgent = (string) @file_get_contents("$ws4/.claude/agents/review.md");
+$codexAgent = (string) @file_get_contents("$ws4/.codex/agents/review.toml");
+$geminiAgent = (string) @file_get_contents("$ws4/.agents/agents/review.md");
+$cursorAgent = (string) @file_get_contents("$ws4/.cursor/agents/review.md");
+check('a role is written as an agent file for each of the four tools', $code === 0 && $claudeAgent !== '' && $codexAgent !== '' && $geminiAgent !== '' && $cursorAgent !== '', $out);
+check('the Codex file has a name, a description and the instructions, and names the skill', (bool) preg_match('/^name = "review"$/m', $codexAgent) && (bool) preg_match('/^description = ".+"$/m', $codexAgent) && str_contains($codexAgent, 'developer_instructions = ') && str_contains($codexAgent, 'review-task'), $codexAgent);
+check('a model given for one tool goes into that tool\'s file only', (bool) preg_match('/^model = "codex-small"$/m', $codexAgent) && (bool) preg_match('/^model_reasoning_effort = "low"$/m', $codexAgent) && (bool) preg_match('/^model: claude-m$/m', $claudeAgent) && !str_contains($claudeAgent, 'codex-small') && !str_contains($geminiAgent, 'claude-m') && !str_contains($cursorAgent, 'claude-m'), $codexAgent . $claudeAgent);
+check('the Gemini file is a subagent with its tools named, and a read-only role gets no writing tool', (bool) preg_match('/^subagent: true$/m', $geminiAgent) && (bool) preg_match('/^mainAgent: false$/m', $geminiAgent) && (bool) preg_match('/^tools: \[.*read_file.*\]$/m', $geminiAgent) && !str_contains($geminiAgent, 'write_file') && !str_contains($geminiAgent, 'edit_file'), $geminiAgent);
+check('the Cursor file marks a read-only role read only', (bool) preg_match('/^name: review$/m', $cursorAgent) && (bool) preg_match('/^readonly: true$/m', $cursorAgent), $cursorAgent);
+check('no tool\'s file carries another tool\'s own settings', !str_contains($codexAgent, 'tools:') && !preg_match('/^(tools|skills): /m', $cursorAgent) && !preg_match('/^skills: /m', $geminiAgent), $cursorAgent);
+muster($core, $ws4, 'role', 'add', 'build', '--repo', 'acme-booking');
+check('a role that writes code gets the writing tools in its Gemini file and is not read only in Cursor', str_contains((string) @file_get_contents("$ws4/.agents/agents/build-acme-booking.md"), 'write_file') && !str_contains((string) @file_get_contents("$ws4/.cursor/agents/build-acme-booking.md"), 'readonly: true'));
+[$code, $out] = muster($core, $ws4, 'role', 'add', 'qa', '--model', 'nosuchtool=x');
+check('a model for a tool the workspace does not know is refused', $code === 2 && str_contains($out, 'nosuchtool'), $out);
+[$code, $out] = muster($core, $ws4, 'role', 'remove', 'review');
+check('role remove takes the role\'s file away for every tool', $code === 0 && !file_exists("$ws4/.claude/agents/review.md") && !file_exists("$ws4/.codex/agents/review.toml") && !file_exists("$ws4/.agents/agents/review.md") && !file_exists("$ws4/.cursor/agents/review.md"), $out);
+[$code, $out] = muster($core, $ws2, 'role', 'add', 'review');
+check('adding a role where Codex is a tool says Codex reads role files only in a trusted folder', $code === 0 && (bool) preg_match('/Codex.*trust/i', $out), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'list');
+check('tool list shows every tool as on or off for this workspace', $code === 0 && (bool) preg_match('/^codex\s+on:/m', $out) && (bool) preg_match('/^claude\s+off:/m', $out), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'add', 'claude');
+check('tool add writes that tool\'s files into an existing workspace: instructions, skills and the roles already there', $code === 0 && trim((string) @file_get_contents("$ws2/CLAUDE.md")) === '@AGENTS.md' && is_file("$ws2/.claude/skills/newcomer/SKILL.md") && is_file("$ws2/.claude/agents/review.md") && (json_decode((string) file_get_contents("$ws2/project/muster.json"), true)['tools'] ?? null) === ['codex', 'claude'], $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'add', 'nosuchtool');
+check('tool add refuses a tool Muster does not know', $code === 2 && str_contains($out, 'gemini'), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'remove', 'claude');
+check('tool remove takes that tool\'s generated files away and leaves the other tool\'s', $code === 0 && !file_exists("$ws2/.claude/skills/newcomer/SKILL.md") && !file_exists("$ws2/.claude/agents/review.md") && is_file("$ws2/.agents/skills/newcomer/SKILL.md") && is_file("$ws2/.codex/agents/review.toml"), $out);
+[$code, $out] = muster($core, $ws2, 'tool', 'remove', 'codex');
+check('the last tool of a workspace cannot be removed', $code === 2, $out);
+$ws5 = "$tmp/ws-gemini";
+mkdir($ws5);
+[$code, $out] = muster($core, $ws5, 'init', '--repo', $repoA, '--no-clone', '--tool', 'antigravity');
+check('antigravity is another name for gemini, and that tool alone gets AGENTS.md and .agents/skills', $code === 0 && (json_decode((string) file_get_contents("$ws5/project/muster.json"), true)['tools'] ?? null) === ['gemini'] && is_file("$ws5/AGENTS.md") && is_file("$ws5/.agents/skills/newcomer/SKILL.md") && !file_exists("$ws5/CLAUDE.md") && !file_exists("$ws5/.claude"), $out);
+[$code, $out] = muster($core, $ws5, 'status');
+check('status says the instructions are within the size the tools load', $code === 0 && (bool) preg_match('/Instructions:\s+AGENTS\.md, \d+ lines/', $out) && !str_contains($out, 'WARN'), $out);
+file_put_contents("$ws5/AGENTS.md", (string) file_get_contents("$ws5/AGENTS.md") . str_repeat("- one more project rule that makes the file longer\n", 220));
+[$code, $out] = muster($core, $ws5, 'status');
+check('status warns when AGENTS.md passes 200 lines', $code === 0 && (bool) preg_match('/WARN.*AGENTS\.md.*200 lines/', $out), $out);
 
 echo "check\n";
 $cfg = json_decode((string) file_get_contents("$ws/project/muster.json"), true);
@@ -620,6 +676,7 @@ $bigRun = json_decode((string) file_get_contents("$cws/runs/" . date('Y-m-d') . 
 check('run records the task\'s repos and size', $code === 0 && ($bigRun['repos'] ?? null) === ['acme-booking'] && ($bigRun['size'] ?? null) === 'standard', $out);
 [$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
 check('the merge gate is refused for a task that is not small without a full pass at HEAD', $code === 1 && str_contains($out, 'acme-booking') && (bool) preg_match('/full/', $out), $out);
+reviewed($core, $cws, 'big-task');
 [$code, $out] = muster($core, $cws, 'check', '--task', 'big-task');
 check('check --task runs the level the task needs in each of its repos and prints one line per repo', $code === 0 && (bool) preg_match('/^TASK\s+big-task\b.*pass/m', $out) && (bool) preg_match('/acme-booking\s+full\s+pass/', $out), $out);
 [$code, $out] = muster($core, $cws, 'gate', '--task', 'big-task');
@@ -635,6 +692,7 @@ muster($core, $cws, 'run', 'tiny-task', '--repo', 'acme-booking', '--size', 'sma
 put("$crepo/tiny.php", "<?php\n");
 git($crepo, 'add', 'tiny.php');
 git($crepo, 'commit', '-q', '--no-verify', '-m', 'tiny');
+reviewed($core, $cws, 'tiny-task');
 [$c1] = muster($core, $cws, 'gate', '--task', 'tiny-task');
 muster($core, $cws, 'check', 'acme-booking', '--level', 'fast');
 [$c2] = muster($core, $cws, 'gate', '--task', 'tiny-task');
@@ -780,6 +838,7 @@ $prun = "$pws/runs/" . date('Y-m-d') . '-late-fee';
 check('run records the type of the task', $code === 0 && (json_decode((string) file_get_contents("$prun/run.json"), true)['type'] ?? null) === 'fix', $out);
 [$code, $out] = muster($core, $pws, 'run', 'odd-type', '--type', 'vibes');
 check('an unknown task type is refused', $code === 2 && str_contains($out, 'fix') && str_contains($out, 'feature'), $out);
+reviewed($core, $pws, 'late-fee');
 muster($core, $pws, 'check', 'acme-booking', '--level', 'fast');
 [$code, $out] = muster($core, $pws, 'gate', '--task', 'late-fee');
 check('the gate is closed for a fix whose report was never checked against the code', $code === 1 && (bool) preg_match('/verif/i', $out), $out);
@@ -800,6 +859,7 @@ check('with the verification and the failing line the gate is open', $code === 0
 check('verify with no action lists what was recorded', $code === 0 && str_contains($out, 'narrower') && str_contains($out, 'expected 1 charge'), $out);
 muster($core, $pws, 'run', 'ghost-bug', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
 muster($core, $pws, 'verify', 'ghost-bug', 'add', 'Calendar is blank', 'not-reproduced', '--evidence', 'Loaded with 3 bookings on main at HEAD: renders');
+reviewed($core, $pws, 'ghost-bug');
 [$code, $out] = muster($core, $pws, 'gate', '--task', 'ghost-bug');
 check('a report that did not reproduce needs no failing test: there is nothing to fix', $code === 0 && (bool) preg_match('/not.reproduced|nothing to fix/i', $out), $out);
 muster($core, $pws, 'run', 'css-typo', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
@@ -807,6 +867,7 @@ muster($core, $pws, 'verify', 'css-typo', 'add', 'Button is 2px off', 'confirmed
 [$code, $out] = muster($core, $pws, 'verify', 'css-typo', 'untestable');
 check('untestable needs its reason', $code === 2, $out);
 muster($core, $pws, 'verify', 'css-typo', 'untestable', 'Spacing only: shown by a screenshot');
+reviewed($core, $pws, 'css-typo');
 [$code, $out] = muster($core, $pws, 'gate', '--task', 'css-typo');
 check('a fix marked untestable with a reason passes the gate, and the gate says so', $code === 0 && (bool) preg_match('/untestable/i', $out), $out);
 
@@ -1051,6 +1112,7 @@ check('work refuses a repo the project does not have', $code === 2, $out);
 check('with no branch named, the checkout is detached at the base branch', $code === 0 && trim(git("$sTwo/work/acme-svc", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'HEAD', $out);
 [$code, $out] = muster($core, $sws, 'check', '--task', 't-one');
 check('the checks of a task run in the task\'s own checkout', $code === 0 && str_contains((string) file_get_contents("$sOne/logs/acme-svc-where.log"), 'work/acme-svc'), $out);
+reviewed($core, $sws, 't-one');
 [$code, $out] = muster($core, $sws, 'gate', '--task', 't-one');
 check('the gate of a task reads the pass at its own checkout', $code === 0, $out);
 put("$wt/new.js", "// change\n");
@@ -1544,6 +1606,243 @@ put("$tmp/posts/nofm.md", "Just text.\n");
 check('a file with no front matter is an error', $code === 1 && str_contains($out, 'front matter'), $out);
 [$code, $out] = run(['php', $checker]);
 check('the checker with no file exits 2 and prints its usage', $code === 2 && str_contains($out, 'Usage'), $out);
+
+echo "panel: the step record, the panel's one source, the live view, the hooks\n";
+/** Run a command with text on its standard input (a coding tool's hook gets its event that way). */
+function run_in(array $cmd, string $cwd, string $stdin): array
+{
+    $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $cwd);
+    fwrite($pipes[0], $stdin);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    return [proc_close($p), (string) $out];
+}
+// A step records the coding tool it was run from; the tests must not depend on which tool runs them.
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$pcore = fresh_core('core-panel');
+$pws = "$tmp/ws-panel";
+mkdir($pws);
+[$code, $out] = muster($pcore, $pws, 'init', '--name', 'panelproj', '--repo', $repoA, '--tool', 'claude', '--tool', 'codex');
+check('panel: init exits 0', $code === 0, $out);
+$pjson = function (string ...$args) use ($pcore, $pws) {
+    [$code, $out] = muster($pcore, $pws, 'panel', '--json', ...$args);
+    return [$code, json_decode($out, true), $out];
+};
+[$code, $p, $out] = $pjson();
+check('panel --json with no task exits 0 and is JSON with every block', $code === 0 && is_array($p) && array_key_exists('current', $p) && $p['current'] === null
+    && ($p['project'] ?? null) === 'panelproj' && ($p['waiting'] ?? null) === [] && ($p['checks'] ?? null) === [] && ($p['sites'] ?? null) === [] && ($p['tasks'] ?? null) === [] && is_array($p['repos'] ?? null), $out);
+check('panel --json lists the repo with its branch, clean, level with its base', ($p['repos'][0]['name'] ?? null) === 'acme-booking' && ($p['repos'][0]['branch'] ?? null) === 'main'
+    && ($p['repos'][0]['uncommitted'] ?? null) === 0 && ($p['repos'][0]['ahead'] ?? null) === 0 && ($p['repos'][0]['behind'] ?? null) === 0, $out);
+
+muster($pcore, $pws, 'run', 'fix-slot', '--repo', 'acme-booking', '--size', 'small', '--type', 'fix');
+[$code, $out] = muster($pcore, $pws, 'step', 'fix-slot', 'Writing the failing test', '--item', 'Failing test', '--item', 'Fix', '--item', 'Checks and review', '--at', '1', '--tool', 'codex');
+check('step exits 0 and names the run and the step', $code === 0 && str_contains($out, 'fix-slot') && str_contains($out, 'Writing the failing test'), $out);
+$prun = fn () => json_decode((string) file_get_contents(glob("$pws/runs/*-fix-slot/run.json")[0]), true);
+$r = $prun();
+check('step is recorded in run.json with its time and tool', ($r['step']['text'] ?? null) === 'Writing the failing test' && ($r['step']['tool'] ?? null) === 'codex' && strtotime((string) ($r['step']['at'] ?? '')) > time() - 60, json_encode($r));
+check('step --item writes the checklist and --at marks the item in work', ($r['checklist'] ?? null) === [['label' => 'Failing test', 'state' => 'now'], ['label' => 'Fix', 'state' => 'todo'], ['label' => 'Checks and review', 'state' => 'todo']], json_encode($r));
+check('step keeps what the run already recorded', ($r['repos'] ?? null) === ['acme-booking'] && ($r['size'] ?? null) === 'small' && ($r['type'] ?? null) === 'fix');
+[$code, $out] = muster($pcore, $pws, 'step', 'fix-slot', 'Making it pass', '--at', '2', '--waiting', 'PR 12 is open: say merge', '--tool', 'codex');
+$r = $prun();
+check('step --at moves the mark: earlier items done, later ones to do', $code === 0 && array_column($r['checklist'] ?? [], 'state') === ['done', 'now', 'todo'], $out);
+check('step --waiting records what waits on the developer', ($r['waiting'] ?? null) === ['PR 12 is open: say merge'], json_encode($r));
+muster($pcore, $pws, 'step', 'fix-slot', '--waiting', 'PR 12 is open: say merge');
+$r = $prun();
+check('the same waiting line is not recorded twice, and a step with no text keeps the text', ($r['waiting'] ?? null) === ['PR 12 is open: say merge'] && ($r['step']['text'] ?? null) === 'Making it pass', json_encode($r));
+[$code, $out] = muster($pcore, $pws, 'step', 'fix-slot', 'x', '--at', '9');
+check('step --at past the checklist is refused with the number of items', $code === 2 && str_contains($out, '3'), $out);
+[$code, $out] = muster($pcore, $pws, 'step', 'no-such-task', 'x');
+check('step for an unknown run is refused', $code === 2 && str_contains($out, 'no-such-task'), $out);
+[$code, $out] = muster($pcore, $pws, 'step', 'fix-slot');
+check('step with nothing to record is refused with its usage', $code === 2 && str_contains($out, 'muster step'), $out);
+
+put("$pws/project/decisions.md", "| ID | Date | Status | By | Decision | Notes |\n|---|---|---|---|---|---|\n| D1 | 2026-01-01 | open | dev | Which payment provider | blocks checkout |\n| D2 | 2026-01-01 | locked | dev | Use PHP 8.1 | |\n");
+muster($pcore, $pws, 'run', 'other-task', '--repo', 'acme-booking');
+[$code, $p, $out] = $pjson();
+$cur = $p['current'] ?? [];
+check('panel --json: the current task is the one whose step was written last', str_ends_with((string) ($cur['run'] ?? ''), '-fix-slot') && ($cur['slug'] ?? null) === 'fix-slot' && ($cur['step'] ?? null) === 'Making it pass' && ($cur['tool'] ?? null) === 'codex', $out);
+check('panel --json: the current task carries size, type, repos, checklist and the count done', ($cur['size'] ?? null) === 'small' && ($cur['type'] ?? null) === 'fix' && ($cur['repos'] ?? null) === ['acme-booking']
+    && count($cur['checklist'] ?? []) === 3 && ($cur['done'] ?? null) === 1 && ($cur['total'] ?? null) === 3 && is_int($cur['step_age'] ?? null), $out);
+$wtexts = array_column($p['waiting'] ?? [], 'text');
+check('panel --json: waiting holds the task\'s line and the open decision, not the locked one', in_array('PR 12 is open: say merge', $wtexts, true) && (bool) preg_grep('/D1.*Which payment provider/', $wtexts) && !preg_grep('/D2/', $wtexts), $out);
+check('panel --json: the other open task is listed, the current one is not repeated', count($p['tasks'] ?? []) === 1 && ($p['tasks'][0]['slug'] ?? null) === 'other-task', $out);
+check('panel --json: a repo with no checks configured says so', ($p['checks'][0]['repo'] ?? null) === 'acme-booking' && ($p['checks'][0]['gate'] ?? null) === 'no checks', $out);
+
+$pc = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+$pc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true', 'level' => 'quick']]];
+$pc['roles'] = new stdClass();
+file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $p, $out] = $pjson();
+check('panel --json: with checks configured and no pass, the gate is closed and says which level is needed', ($p['checks'][0]['gate'] ?? null) === 'closed' && array_key_exists('best', $p['checks'][0] ?? []) && $p['checks'][0]['best'] === null && in_array($p['checks'][0]['need'] ?? null, ['quick', 'fast', 'full'], true) && strlen((string) ($p['checks'][0]['commit'] ?? '')) === 7, $out);
+[$code, $cout] = muster($pcore, $pws, 'check', 'acme-booking', '--level', 'full');
+[$code2, $p, $out] = $pjson();
+check('panel --json: after a full pass at the commit the gate is open', $code === 0 && ($p['checks'][0]['gate'] ?? null) === 'open' && ($p['checks'][0]['best'] ?? null) === 'full', $cout . $out);
+put("$pws/repos/acme-booking/new-file.txt", "x\n");
+[$code, $p, $out] = $pjson();
+check('panel --json: an uncommitted file is counted for the repo and closes the gate', ($p['repos'][0]['uncommitted'] ?? null) === 1 && ($p['checks'][0]['gate'] ?? null) === 'closed' && ($p['checks'][0]['dirty'] ?? null) === true, $out);
+unlink("$pws/repos/acme-booking/new-file.txt");
+git("$pws/repos/acme-booking", 'commit', '-q', '--allow-empty', '-m', 'local work');
+[$code, $p, $out] = $pjson();
+check('panel --json: a local commit shows the repo as 1 ahead of its base', ($p['repos'][0]['ahead'] ?? null) === 1 && ($p['repos'][0]['behind'] ?? null) === 0, $out);
+[$code, $p, $out] = $pjson('--task', 'other-task');
+check('panel --json --task shows that task as current', ($p['current']['slug'] ?? null) === 'other-task' && ($p['tasks'][0]['slug'] ?? null) === 'fix-slot', $out);
+[$code, $out] = muster($pcore, $pws, 'panel', '--json', '--task', 'nope');
+check('panel --task with an unknown run is refused', $code === 2 && str_contains($out, 'nope'), $out);
+$orun = glob("$pws/runs/*-other-task/run.json")[0];
+$o = json_decode((string) file_get_contents($orun), true);
+$o['env'] = ['address' => 'http://127.0.0.1:8123', 'started' => date('c', time() - 120)];
+file_put_contents($orun, json_encode($o));
+[$code, $p, $out] = $pjson();
+check('panel --json: a recorded test site is listed with its task and address', ($p['sites'][0]['address'] ?? null) === 'http://127.0.0.1:8123' && str_ends_with((string) ($p['sites'][0]['task'] ?? ''), '-other-task'), $out);
+
+[$code, $out] = muster($pcore, $pws, 'panel', '--once');
+check('panel --once prints every block once and exits 0', $code === 0 && str_contains($out, 'CURRENT TASK') && str_contains($out, 'WAITING ON YOU') && str_contains($out, 'CHECKS') && str_contains($out, 'TEST SITES') && str_contains($out, 'OTHER TASKS') && str_contains($out, 'REPOS'), $out);
+check('panel --once shows the step, the checklist count and the waiting line', str_contains($out, 'Making it pass') && str_contains($out, '1/3') && str_contains($out, 'PR 12 is open: say merge') && str_contains($out, 'Failing test') && str_contains($out, 'http://127.0.0.1:8123'), $out);
+check('panel --once has no screen-control codes when it is not a terminal', !str_contains($out, "\033["), $out);
+muster($pcore, $pws, 'step', 'fix-slot', '--done', '--no-waiting');
+$r = $prun();
+check('step --done marks every item done and --no-waiting clears the waiting lines', array_unique(array_column($r['checklist'] ?? [], 'state')) === ['done'] && ($r['waiting'] ?? null) === [], json_encode($r));
+muster($pcore, $pws, 'task', 'close', 'fix-slot');
+[$code, $p, $out] = $pjson();
+check('panel --json: a closed task is neither current nor listed', ($p['current']['slug'] ?? null) === 'other-task' && ($p['tasks'] ?? null) === [], $out);
+
+// The hooks: a coding tool calls `muster hook tool` after each tool call and `muster hook stop` when it wants to end its turn.
+$claudeSettings = json_decode((string) @file_get_contents("$pws/.claude/settings.json"), true);
+$codexHooks = json_decode((string) @file_get_contents("$pws/.codex/hooks.json"), true);
+$cmds = fn ($file, string $event) => array_merge([], ...array_map(fn ($g) => array_column($g['hooks'] ?? [], 'command'), $file['hooks'][$event] ?? []));
+check('init writes the two hooks for Claude Code into .claude/settings.json', in_array('muster hook tool --tool claude', $cmds($claudeSettings, 'PostToolUse'), true) && in_array('muster hook stop --tool claude', $cmds($claudeSettings, 'Stop'), true), json_encode($claudeSettings));
+check('init writes the two hooks for Codex into .codex/hooks.json', in_array('muster hook tool --tool codex', $cmds($codexHooks, 'PostToolUse'), true) && in_array('muster hook stop --tool codex', $cmds($codexHooks, 'Stop'), true), json_encode($codexHooks));
+check('init writes the Claude Code panel plugin into the workspace', is_file("$pws/.claude/skills/muster-panel/.claude-plugin/plugin.json") && is_file("$pws/.claude/skills/muster-panel/hooks/hooks.json") && is_file("$pws/.claude/skills/muster-panel/hooks/register.tsx"));
+check('the panel plugin\'s contract is written and its own tests are not', is_file("$pws/.claude/skills/muster-panel/types/index.d.ts") && !glob("$pws/.claude/skills/muster-panel/hooks/*.test.*"));
+check('the panel plugin is not written for the other tools', !file_exists("$pws/.agents/skills/muster-panel"));
+$claudeSettings['permissions'] = ['allow' => ['Bash(ls:*)']];
+$claudeSettings['hooks']['Stop'][] = ['hooks' => [['type' => 'command', 'command' => 'echo mine']]];
+file_put_contents("$pws/.claude/settings.json", json_encode($claudeSettings, JSON_PRETTY_PRINT));
+[$code, $out] = muster($pcore, $pws, 'update');
+$after = json_decode((string) file_get_contents("$pws/.claude/settings.json"), true);
+check('update keeps the developer\'s own settings and hooks beside Muster\'s, and adds nothing twice', $code === 0 && ($after['permissions']['allow'] ?? null) === ['Bash(ls:*)'] && in_array('echo mine', $cmds($after, 'Stop'), true)
+    && count(array_keys($cmds($after, 'Stop'), 'muster hook stop --tool claude', true)) === 1 && count(array_keys($cmds($after, 'PostToolUse'), 'muster hook tool --tool claude', true)) === 1, $out . json_encode($after));
+[$code, $out] = muster($pcore, $pws, 'update', '--check');
+check('a second update finds nothing to change', $code === 0 && str_contains($out, 'Nothing to change'), $out);
+[$code, $out] = muster($pcore, $pws, 'tool', 'remove', 'codex');
+check('removing a tool removes its hooks file when only Muster\'s hooks were in it', $code === 0 && !file_exists("$pws/.codex/hooks.json"), $out);
+muster($pcore, $pws, 'tool', 'add', 'codex');
+check('adding the tool back writes its hooks again', is_file("$pws/.codex/hooks.json"));
+
+$hook = fn (string $event, array $input, string $tool = 'codex') => run_in(['php', "$pcore/bin/muster", 'hook', $event, '--tool', $tool], $pws, json_encode($input));
+$sfile = "$pws/runs/panel/sessions/sess-1.json";
+[$code, $out] = $hook('tool', ['session_id' => 'sess-1', 'cwd' => $pws, 'tool_name' => 'Bash', 'tool_input' => ['command' => 'ls']]);
+check('hook tool prints nothing, exits 0 and counts the call for the session', $code === 0 && trim($out) === '' && (json_decode((string) @file_get_contents($sfile), true)['calls'] ?? null) === 1 && (json_decode((string) @file_get_contents($sfile), true)['tool'] ?? null) === 'codex', $out);
+[$code, $out] = $hook('stop', ['session_id' => 'sess-1', 'cwd' => $pws, 'stop_hook_active' => false]);
+check('hook stop lets a session with no task end its turn', $code === 0 && trim($out) === '', $out);
+muster($pcore, $pws, 'step', 'other-task', 'Reading the code');
+$hook('tool', ['session_id' => 'sess-1', 'cwd' => $pws, 'tool_name' => 'Bash', 'tool_input' => ['command' => 'cd x && muster step other-task "Reading the code"']]);
+$s = json_decode((string) file_get_contents($sfile), true);
+check('hook tool ties the session to the task it ran `muster step` for, and starts the count again', str_ends_with((string) ($s['task'] ?? ''), '-other-task') && ($s['calls'] ?? null) === 0, json_encode($s));
+[$code, $p, $out] = $pjson('--session', 'sess-1');
+check('panel --json --session shows that session\'s task and tool', ($p['current']['slug'] ?? null) === 'other-task' && ($p['current']['tool'] ?? null) === 'codex', $out);
+for ($i = 0; $i < 7; $i++) {
+    $hook('tool', ['session_id' => 'sess-1', 'cwd' => "$pws/repos/acme-booking", 'tool_name' => 'apply_patch', 'tool_input' => []]);
+}
+[$code, $out] = $hook('stop', ['session_id' => 'sess-1', 'cwd' => $pws, 'stop_hook_active' => false]);
+check('hook stop lets the turn end while the step is fresh enough (7 calls)', $code === 0 && trim($out) === '', $out);
+$hook('tool', ['session_id' => 'sess-1', 'cwd' => $pws, 'tool_name' => 'Bash', 'tool_input' => ['command' => 'ls']]);
+[$code, $out] = $hook('stop', ['session_id' => 'sess-1', 'cwd' => $pws, 'stop_hook_active' => true]);
+check('hook stop never blocks a turn that a stop hook already continued', $code === 0 && trim($out) === '', $out);
+[$code, $out] = $hook('stop', ['session_id' => 'sess-1', 'cwd' => $pws, 'stop_hook_active' => false]);
+$d = json_decode($out, true);
+check('hook stop blocks once after 8 calls with no step, and says which command to run', $code === 0 && ($d['decision'] ?? null) === 'block' && str_contains((string) ($d['reason'] ?? ''), 'muster step other-task'), $out);
+[$code, $out] = $hook('stop', ['session_id' => 'sess-1', 'cwd' => $pws, 'stop_hook_active' => false]);
+check('hook stop does not block a second time for the same calls', $code === 0 && trim($out) === '', $out);
+[$code, $out] = run_in(['php', "$pcore/bin/muster", 'hook', 'stop', '--tool', 'claude'], $pws, 'not json');
+check('a hook given something that is not JSON stays silent and exits 0', $code === 0 && trim($out) === '', $out);
+[$code, $out] = run_in(['php', "$pcore/bin/muster", 'hook', 'tool', '--tool', 'claude'], $tmp, json_encode(['session_id' => 'x', 'cwd' => $tmp]));
+check('a hook outside a workspace stays silent and exits 0', $code === 0 && trim($out) === '', $out);
+[$code, $out] = $hook('tool', ['session_id' => '../../evil', 'cwd' => $pws, 'tool_name' => 'Bash', 'tool_input' => ['command' => 'ls']]);
+check('a session id cannot name a file outside the sessions folder', $code === 0 && !file_exists("$pws/runs/evil.json") && !file_exists("$pws/evil.json"), $out);
+putenv('CODEX_THREAD_ID=thread-7');
+muster($pcore, $pws, 'run', 'from-codex', '--repo', 'acme-booking');
+[$code, $out] = muster($pcore, $pws, 'step', 'from-codex', 'Started in Codex');
+putenv('CODEX_THREAD_ID');
+$s = json_decode((string) @file_get_contents("$pws/runs/panel/sessions/thread-7.json"), true);
+check('a step run inside a tool that names its session ties that session to the task, with no hook', $code === 0 && str_ends_with((string) ($s['task'] ?? ''), '-from-codex') && ($s['tool'] ?? null) === 'codex', $out . json_encode($s));
+[$code, $p, $out] = $pjson('--session', 'thread-7');
+check('panel --json --session then shows that task, recorded by codex', ($p['current']['slug'] ?? null) === 'from-codex' && ($p['current']['tool'] ?? null) === 'codex', $out);
+[$code, $out] = muster($pcore, $pws, 'tool', 'add', 'codex');
+check('adding Codex says its hooks must be approved once inside Codex', str_contains($out, '/hooks'), $out);
+check('the instructions tell every tool to record its step', str_contains((string) file_get_contents("$pws/AGENTS.md"), 'muster step'));
+
+echo "who builds, and a review the builder did not write\n";
+$rcore = fresh_core('core-review');
+$rws = "$tmp/ws-review";
+mkdir($rws);
+muster($rcore, $rws, 'init', '--name', 'rev', '--repo', $repoA, '--tool', 'claude');
+$rc = json_decode((string) file_get_contents("$rws/project/muster.json"), true);
+$rc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true', 'level' => 'fast']]];
+$rsave = function (array $more = []) use (&$rc, $rws) {
+    $rc = array_merge($rc, $more);
+    $rc['roles'] = new stdClass();
+    file_put_contents("$rws/project/muster.json", json_encode($rc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$rsave();
+[$code, $out] = muster($rcore, $rws, 'run', 'small-one', '--repo', 'acme-booking', '--size', 'small');
+check('run says a small task is built by the build role, not by the session that plans it', $code === 0 && (bool) preg_match('/^Build:.*build role.*not this session/mi', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'run', 'typo', '--repo', 'acme-booking', '--size', 'trivial');
+check('run says a trivial task is built by the session itself', $code === 0 && (bool) preg_match('/^Build:.*this session builds/mi', $out), $out);
+$rsave(['main_builds' => 'small']);
+[$code, $out] = muster($rcore, $rws, 'run', 'small-one');
+check('with "main_builds": "small" the session may build a small task itself, and run says so for a run that exists', $code === 0 && (bool) preg_match('/^Build:.*this session or the build role/mi', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'run', 'big-one', '--repo', 'acme-booking', '--size', 'standard');
+check('a standard task is still built by the build role under that setting', (bool) preg_match('/^Build:.*build role.*not this session/mi', $out), $out);
+$rsave(['main_builds' => 'everything']);
+[$code, $out] = muster($rcore, $rws, 'run', 'small-one');
+check('an unknown "main_builds" is refused with the two allowed values', $code === 2 && str_contains($out, 'trivial') && str_contains($out, 'small'), $out);
+$rsave(['main_builds' => 'trivial']);
+
+muster($rcore, $rws, 'check', 'acme-booking', '--level', 'full');
+$rdir = glob("$rws/runs/*-small-one")[0];
+$rgate = fn (string $slug = 'small-one') => muster($rcore, $rws, 'gate', '--task', $slug);
+[$code, $out] = $rgate();
+check('the gate is closed for a small task when nobody recorded who built it', $code === 1 && (bool) preg_match('/review:.*who built/i', $out) && str_contains($out, '--built-by'), $out);
+[$code, $out] = muster($rcore, $rws, 'step', 'small-one', '--built-by', 'main');
+check('step --built-by records the builder', $code === 0 && (json_decode((string) file_get_contents("$rdir/run.json"), true)['built_by'] ?? null) === ['main'], $out);
+muster($rcore, $rws, 'step', 'small-one', '--built-by', 'main', '--built-by', 'build-acme-booking');
+check('a builder is recorded once, and a second one is added', (json_decode((string) file_get_contents("$rdir/run.json"), true)['built_by'] ?? null) === ['main', 'build-acme-booking']);
+[$code, $out] = muster($rcore, $rws, 'step', 'small-one', '--built-by', 'not a name');
+check('a builder name with spaces is refused', $code === 2, $out);
+[$code, $out] = $rgate();
+check('with a builder and no review the gate is closed and asks for a review by a role that did not build', $code === 1 && (bool) preg_match('/review:.*no review/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'review', 'by' => 'main', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $rgate();
+check('a review by the session that built does not open the gate, and the gate names it', $code === 1 && (bool) preg_match('/review:.*main.*built/i', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'report', 'small-one');
+check('report warns that a review by the builder does not count at the gate', $code === 0 && (bool) preg_match('/WARN.*main.*built/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'build-acme-booking', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $rgate();
+check('a report whose role is a builder is the builder\'s own too', $code === 1 && (bool) preg_match('/review:.*build-acme-booking.*built/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $rgate();
+check('a passing review by a role that did not build opens the gate', $code === 0 && (bool) preg_match('/review:.*by review.*Ship/i', $out), $out);
+put("$rdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'findings' => [['severity' => 'blocker', 'title' => 'Wrong total']]]));
+[$code, $out] = $rgate();
+check('the gate is closed while the report says Fix first, whatever the checks say', $code === 1 && (bool) preg_match('/review:.*Fix first/i', $out), $out);
+muster($rcore, $rws, 'finding', 'small-one', 'review', '1', 'fixed', '--reason', 'total corrected');
+[$code, $out] = $rgate();
+check('once the finding is fixed the gate opens again', $code === 0, $out);
+[$code, $out] = $rgate('typo');
+check('a trivial task needs no separate review at the gate', $code === 0 && (bool) preg_match('/review:.*trivial/i', $out), $out);
+$tdir = glob("$rws/runs/*-typo")[0];
+put("$tdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'findings' => [['severity' => 'major', 'title' => 'Breaks the page']]]));
+[$code, $out] = $rgate('typo');
+check('but a trivial task with a failed review is held like any other', $code === 1 && (bool) preg_match('/review:.*Fix first/i', $out), $out);
+[$code, $out] = muster($rcore, $rws, 'panel', '--json', '--task', 'small-one');
+$rp = json_decode($out, true);
+check('panel --json carries the review state of the current task', ($rp['current']['review']['ok'] ?? null) === true && ($rp['current']['built_by'] ?? null) === ['main', 'build-acme-booking'], $out);
+[$code, $out] = muster($rcore, $rws, 'panel', '--once', '--task', 'typo');
+check('the panel shows a failed review under the checks', (bool) preg_match('/review.*Fix first/i', $out), $out);
+check('the review skill tells the reviewer to say who it is', str_contains((string) file_get_contents("$rws/.claude/skills/review-task/SKILL.md"), '"by"'));
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";

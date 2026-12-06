@@ -37,8 +37,12 @@ function known_roles(): array
     return $roles;
 }
 
-/** The agent file for one role, from its template. The plain name is the name; the alias is extra. */
-function render_role(string $name, array $role, array $config): ?string
+/**
+ * The agent file for one role in one tool's own form, from the role's template. The body is the same for
+ * every tool: who the role is, where it works, and which skill holds the procedure. Only the wrapping
+ * differs. The plain name is the name; the alias is extra.
+ */
+function render_role(string $name, array $role, array $config, string $tool = 'claude'): ?string
 {
     $template = @file_get_contents(core_dir() . "/templates/agents/{$role['role']}.md");
     if ($template === false || !preg_match('/^---\n(.*?)\n---\n(.*)$/s', $template, $m)) {
@@ -47,6 +51,9 @@ function render_role(string $name, array $role, array $config): ?string
     [, $front, $body] = $m;
     $description = preg_match('/^description:[ \t]*(.+)$/m', $front, $d) ? trim($d[1]) : $role['role'];
     $extra = trim((string) preg_replace('/^description:.*\n?/m', '', $front));
+    // A template that lists its tools without one that writes is a read-only role.
+    $grants = preg_match('/^tools:[ \t]*(.+)$/m', $front, $t) ? array_map('trim', explode(',', $t[1])) : null;
+    $readOnly = $grants !== null && !array_intersect($grants, ['Edit', 'Write', 'MultiEdit']);
 
     $repo = $role['repo'] ?? null;
     $path = $repo !== null ? (repo_entry($config, $repo)['path'] ?? "repos/$repo") : null;
@@ -62,29 +69,67 @@ function render_role(string $name, array $role, array $config): ?string
     if (!empty($role['alias'])) {
         $scope = "In this project you are also called {$role['alias']}. $scope";
     }
+    $body = strtr($body, ['{{scope}}' => $scope, '{{name}}' => $name, '{{project}}' => (string) ($config['name'] ?? ''), '{{repo}}' => (string) $repo]);
+    // A model name belongs to one tool: "model" and "effort" are Claude Code's, "models" and "efforts" hold the others'.
+    $model = $tool === 'claude' ? ($role['model'] ?? null) : ($role['models'][$tool] ?? null);
+    $effort = $tool === 'claude' ? ($role['effort'] ?? null) : ($role['efforts'][$tool] ?? null);
+
+    if ($tool === 'codex') {
+        $quote = fn (string $v): string => '"' . addcslashes($v, "\\\"") . '"';
+        $lines = ['name = ' . $quote($name), 'description = ' . $quote($description)];
+        if ($model) {
+            $lines[] = 'model = ' . $quote((string) $model);
+        }
+        if ($effort) {
+            $lines[] = 'model_reasoning_effort = ' . $quote((string) $effort);
+        }
+        if ($readOnly) {
+            $body = rtrim($body) . "\n\nThis role is read only: change no file outside the run folder.\n";
+        }
+        $fence = str_repeat("'", 3);
+        return implode("\n", $lines) . "\ndeveloper_instructions = $fence\n" . str_replace($fence, "'' '", $body) . "$fence\n";
+    }
+    if ($tool === 'gemini') {
+        // Without a tools line this tool gives a subagent a small read-only set, so it is always written.
+        $map = ['Read' => ['read_file'], 'Glob' => ['read_file'], 'Grep' => ['read_file'], 'Edit' => ['edit_file'], 'MultiEdit' => ['edit_file'],
+            'Write' => ['write_file'], 'Bash' => ['run_command', 'manage_task'], 'WebSearch' => ['search_web'], 'WebFetch' => ['search_web']];
+        $tools = $grants === null ? ['read_file', 'edit_file', 'write_file', 'run_command', 'manage_task', 'search_web']
+            : array_values(array_unique(array_merge(...array_map(fn ($g) => $map[$g] ?? [], $grants))));
+        return "---\nname: $name\ndescription: $description\nsubagent: true\nmainAgent: false\ntools: [" . implode(', ', $tools) . "]\n---\n" . $body;
+    }
+    if ($tool === 'cursor') {
+        $lines = ["name: $name", "description: $description"];
+        if ($model) {
+            $lines[] = "model: $model";
+        }
+        if ($readOnly) {
+            $lines[] = 'readonly: true';
+        }
+        return "---\n" . implode("\n", $lines) . "\n---\n" . $body;
+    }
 
     $lines = ["name: $name", "description: $description"];
     if ($extra !== '') {
         $lines[] = $extra;
     }
-    foreach (['model', 'effort'] as $key) {
-        if (!empty($role[$key])) {
-            $lines[] = "$key: {$role[$key]}";
+    foreach (['model' => $model, 'effort' => $effort] as $key => $value) {
+        if (!empty($value)) {
+            $lines[] = "$key: $value";
         }
     }
-    $body = strtr($body, ['{{scope}}' => $scope, '{{name}}' => $name, '{{project}}' => (string) ($config['name'] ?? ''), '{{repo}}' => (string) $repo]);
     return "---\n" . implode("\n", $lines) . "\n---\n" . $body;
 }
 
-/** Generated agent files for the project's roles: relative path => content. */
-function role_files(string $ws): array
+/** Generated agent files for the project's roles, for one tool: relative path => content. */
+function role_files(string $ws, string $tool = 'claude'): array
 {
     $config = read_json("$ws/project/muster.json");
+    [$folder, $extension] = AGENT_FILES[$tool] ?? [null, null];
     $files = [];
-    foreach ($config['roles'] ?? [] as $name => $role) {
-        $content = is_array($role) ? render_role($name, $role, $config) : null;
+    foreach ($folder === null ? [] : ($config['roles'] ?? []) as $name => $role) {
+        $content = is_array($role) ? render_role($name, $role, $config, $tool) : null;
         if ($content !== null) {
-            $files[".claude/agents/$name.md"] = $content;
+            $files["$folder/$name.$extension"] = $content;
         }
     }
     return $files;
@@ -121,9 +166,26 @@ function cmd_role(array $opts): int
             }
             $entry['repo'] = $repo;
         }
-        foreach (['alias', 'model', 'effort'] as $key) {
-            if (isset($opts[$key]) && $opts[$key] !== '') {
-                $entry[$key] = $opts[$key];
+        if (isset($opts['alias']) && $opts['alias'] !== '') {
+            $entry['alias'] = $opts['alias'];
+        }
+        // --model <name> is Claude Code's; --model <tool>=<name> is that tool's, since a model name belongs to one tool.
+        foreach (['model' => 'models', 'effort' => 'efforts'] as $key => $perTool) {
+            foreach ((array) ($opts[$key] ?? []) as $value) {
+                if (!str_contains((string) $value, '=')) {
+                    $entry[$key] = $value;
+                    continue;
+                }
+                [$tool, $id] = explode('=', (string) $value, 2);
+                $tool = TOOL_ALIASES[$tool] ?? $tool;
+                if (!isset(TOOLS[$tool])) {
+                    stop("--$key $value names a tool Muster does not know: $tool. Tools: " . implode(', ', array_keys(TOOLS)), 2);
+                }
+                if ($tool === 'claude') {
+                    $entry[$key] = $id;
+                } else {
+                    $entry[$perTool][$tool] = $id;
+                }
             }
         }
         $name = isset($entry['repo']) ? "$kind-{$entry['repo']}" : $kind;
@@ -147,8 +209,8 @@ function cmd_role(array $opts): int
     foreach (sync_generated($ws, $tools, false, false) as $line) {
         out($line);
     }
-    if (!in_array('claude', $tools, true)) {
-        out('Agent files are written for Claude Code only. Other tools get the role from project/muster.json.');
+    if ($action === 'add' && in_array('codex', $tools, true)) {
+        out(CODEX_TRUST_NOTE);
     }
     return 0;
 }
@@ -164,6 +226,55 @@ function find_run(string $ws, string $slug): ?string
     $found = glob("$ws/runs/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-$slug", GLOB_ONLYDIR) ?: [];
     rsort($found);
     return $found[0] ?? null;
+}
+
+/** Who builds a task of this size in this project: the session that plans it, or a build role. */
+function who_builds(array $config, ?string $size): string
+{
+    $main = (string) ($config['main_builds'] ?? 'trivial');
+    if (!in_array($main, ['trivial', 'small'], true)) {
+        stop("unknown \"main_builds\" in project/muster.json: \"$main\". It is trivial (the planning session builds only trivial tasks; the default) or small (it may build small ones too).", 2);
+    }
+    if ($size === 'trivial') {
+        return 'this session builds it; a trivial task needs no separate review';
+    }
+    if ($size === 'small' && $main === 'small') {
+        return 'this session or the build role builds it; the review goes to a role that did not build';
+    }
+    return 'the build role builds it (build-<repo>, or build; add one with: muster role add build --repo <repo> --model <id>), not this session, which plans, dispatches and reads results; the review goes to a role that did not build';
+}
+
+/** The names that built a task, and the reports that count as a review of it. Returns [ok, line for the gate]. */
+function review_state(string $dir, array $run): array
+{
+    $reports = [];
+    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
+        $report = json_decode((string) file_get_contents($file), true);
+        if (!report_problems($report)) {
+            $reports[] = $report;
+        }
+    }
+    $decision = decision($reports);
+    if ($decision === 'Fix first') {
+        return [false, 'the report says Fix first. Fix what is open, or the developer accepts it with a reason (muster finding); nothing lands over a failed review'];
+    }
+    if (($run['size'] ?? 'standard') === 'trivial' && empty($run['risky'])) {
+        return [true, 'a trivial task needs no separate review: read the change yourself and say what you ran'];
+    }
+    $slug = $run['slug'] ?? basename($dir);
+    $builders = array_values((array) ($run['built_by'] ?? []));
+    if (!$builders) {
+        return [false, "nobody recorded who built this task, so no review can be shown to be someone else's. Record it: muster step $slug --built-by <the build role's name, or main for this session>"];
+    }
+    $who = fn (array $report): string => (string) ($report['by'] ?? $report['role']);
+    $others = array_values(array_unique(array_map($who, array_filter($reports, fn ($r) => !in_array($who($r), $builders, true) && !in_array($r['role'], $builders, true)))));
+    if (!$others) {
+        $own = array_values(array_unique(array_map($who, $reports)));
+        return [false, $own
+            ? 'the only review is by ' . implode(', ', $own) . ', who built it. The builder does not review its own work: give the review-task skill to the review role, or to another coding tool'
+            : 'no review report yet. The review-task skill, by a role that did not build (built by ' . implode(', ', $builders) . ')'];
+    }
+    return [true, 'by ' . implode(', ', $others) . " (built by " . implode(', ', $builders) . "), decision: $decision"];
 }
 
 function cmd_run(array $opts): int
@@ -200,12 +311,16 @@ function cmd_run(array $opts): int
     }
     $existing = find_run($ws, $slug);
     if ($existing !== null) {
+        $merged = $facts + read_json("$existing/run.json");
+        $build = who_builds($config, $merged['size'] ?? null);
         if ($facts) {
-            write_json("$existing/run.json", $facts + read_json("$existing/run.json"));
+            write_json("$existing/run.json", $merged);
         }
         out('exists   ' . substr($existing, strlen($ws) + 1));
+        out("Build:   $build");
         return 0;
     }
+    $build = who_builds($config, $facts['size'] ?? null);
     $date = date('Y-m-d');
     $dir = "$ws/runs/$date-$slug";
     mkdir("$dir/reports", 0777, true);
@@ -213,6 +328,7 @@ function cmd_run(array $opts): int
     write_file("$dir/brief.md", strtr($brief, ['{{slug}}' => $slug, '{{date}}' => $date]));
     write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'decision' => null] + $facts);
     out('created  ' . substr($dir, strlen($ws) + 1));
+    out("Build:   $build");
     out('Next: fill in brief.md (the plan-task skill does this with you).');
     return 0;
 }
@@ -512,6 +628,12 @@ function cmd_report(array $opts): int
     write_json("$dir/run.json", $run);
 
     out("Decision: $decision");
+    foreach ($reports as $report) {
+        $by = (string) ($report['by'] ?? $report['role']);
+        if (in_array($by, (array) ($run['built_by'] ?? []), true) || in_array($report['role'], (array) ($run['built_by'] ?? []), true)) {
+            out("WARN     the {$report['role']} report is by $by, who built this task: it does not count as its review at the gate.");
+        }
+    }
     out(count($reports) . ' report' . (count($reports) === 1 ? '' : 's') . ' read. Page: ' . substr($dir, strlen($ws) + 1) . '/report.html');
     return 0;
 }

@@ -197,6 +197,9 @@ function cmd_gate(array $opts): int
         }
         $closed = $closed && !$gaps;
     }
+    [$reviewed, $line] = review_state($dir, $run);
+    out("- review: $line");
+    $closed = $closed && $reviewed;
     if (!$closed) {
         out('The gate is closed for this task until every line above is met.');
     }
