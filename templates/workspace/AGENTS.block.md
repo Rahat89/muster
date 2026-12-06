@@ -34,6 +34,16 @@ This folder is a Muster workspace: the top level of one project. The project's r
   edits a report by hand to change a decision.
 - When you follow a skill, record it with `muster skill used <name>`. When a task repeated a procedure that
   will come up again, log it with `muster pattern add <key> "<what was done>"` (the `suggest-skill` skill).
+- Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
+  doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
+  in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a
+  question), `--no-waiting` clears those, `--done` ends it. Run it when the step changes, not after every
+  command. `muster panel` shows the result.
+- Any coding tool can do the work. Claude Code, Codex, Gemini and Cursor read this file and the same skills,
+  and each role is an agent file in each tool's own form (`muster tool list`). A task's state is its run
+  folder, not a tool's memory: to go on with a task another tool or session started, read `runs/<run>/`
+  (the brief, `run.json`, the reports) and `muster check status <repo>` first. When your tool has no agent
+  for a role, do that role's skill yourself in a fresh session.
 - `muster gate` says what stands between a change and the shared branch in this project. Follow it as
   written. Where it is a reviewed pull request, the pull request is left open and only the developer says
   "merge".

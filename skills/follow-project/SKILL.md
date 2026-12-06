@@ -22,6 +22,9 @@ them. Muster gives you context and checks from outside the repos; it adds nothin
 
 ## The task
 
+Keep the developer's panel current as you go: `muster step <slug> "<what is happening now>"`, with
+`--waiting "<line>"` for anything that needs their word. It writes only to the run folder.
+
 1. Write down, in the run folder, what will change and how it will be shown to work. Ask the developer
    what the project's files cannot answer, one question at a time, before any code.
 2. For a task in two or more repos, write the contract between them in the run folder first. Each repo's

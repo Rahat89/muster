@@ -57,6 +57,10 @@ always gets the separate review, at any size.
   look at the disk (new commits, changed files, a growing log), not at the role's own status. No change
   for ten minutes is a stall: stop it, read what it left, and take over.
 - **Logs go to files.** Read the summary line and the failures, not the stream.
+- **Keep the panel current.** At the start, `muster step <slug> "<step>" --item "<label>"` for each task
+  of the brief; at each step change, `muster step <slug> "<step>" --at <n>`; when something needs the
+  developer's word (a question, an open pull request), `--waiting "<line>"`, and `--no-waiting` once they
+  answered; `--done` at the end. The developer reads the panel instead of asking.
 - **The builder does not review its own work.** The review is done by a different role, and where the
   project has a second coding tool, by a different model.
 - **A finding needs proof**: a file and line and a way to see it. A finding without proof is asked again

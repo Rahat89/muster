@@ -16,7 +16,8 @@ with what you already found:
 1. The repo links, every repo that belongs to the project.
 2. The website, blog and documentation links. Look in the repos' own files first (a site address in a
    config file, links in a readme) and offer what you found with its source.
-3. The coding tools the project uses (`claude`, `codex`).
+3. The coding tools the project uses (`claude`, `codex`, `gemini`, `cursor`). With no answer the workspace
+   is written for all four, so a task can move between them.
 
 Then run it, for example:
 
@@ -102,4 +103,6 @@ Then run `muster update` so every coding tool gets the new skills, and report wh
 
 - **A new repo**: add it to `repos` in `project/muster.json`, clone it under `repos/`, run `read-project`
   for that repo, and propose what it needs.
-- **A new coding tool**: add it to `tools` in `project/muster.json` and run `muster update`.
+- **A new coding tool**: `muster tool add <tool>`. It writes the instructions, the skills and every role
+  for that tool. `muster tool list` shows which are on. Codex reads its role files only in a folder it
+  trusts, so say so when Codex is added.

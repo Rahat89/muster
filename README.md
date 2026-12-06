@@ -1,64 +1,136 @@
 # Muster
 
-A top-level development harness for PHP projects that live in one repo or in several: a WordPress plugin
-with a SaaS backend and a website, a free plugin with its Pro plugin, or a solo PHP or Laravel project.
-JavaScript and TypeScript are supported in full. Node services come next.
+A development harness for day-to-day work on real projects, in one repo or several: a WordPress plugin
+with its SaaS backend and website, a Laravel app, a Node service. You give the task. Muster gives your
+coding tool the project's facts, the steps, the checks and the gate, and keeps the proof.
 
-It is for someone who manages many parts of a product at once: the code, the website, the blog and the
-documentation. Muster gathers all of it in one workspace and gives the developer reusable skills to plan,
-build, review and check work across them.
+It works with **Claude Code, Codex, Gemini (the Antigravity CLI) and Cursor** from one workspace. Start a
+task in one tool and finish it in another: a task's state is in files, not in a tool's memory.
 
-**Status: early.** The `muster` command can create a workspace, scan its repos and keep it updated, and
-the skills for setup, reading a project, planning, building, reviewing, testing and blog posts exist, with
-roles, a checks runner, a report page, a secrets guard and scan, a security audit, and a built-in test
-site per task (WordPress with multisite and PHP 8.1 and newer side by side, and a first Laravel recipe;
-needs Docker), and a log of repeated work that suggests new skills. The second-model runner is not
-built yet.
+**Status: early.** It is used on its author's own projects. No task by anyone else has been run through
+it yet. It is tried on macOS only. Expect rough edges, and read [what is not proven](#limits-today).
+
+## What it does
+
+- **One workspace per project, beside the code.** Your repos are cloned under `repos/`. Nothing of Muster's
+  has to live inside them.
+- **A card per repo.** The stack, the commands and where things live, each fact with its file and line, so
+  a coding tool reads one page before opening code.
+- **Skills for the work:** plan a task, build it tests first, review it, test it as a user meets it, audit
+  it for security. Plain `SKILL.md` folders, the same for every tool.
+- **A check set per repo.** The repo's own lint, type, test and build commands, as gates with levels
+  (quick, fast, full), measured time limits and a pass recorded per commit.
+- **A merge gate.** What stands between a change and the shared branch in this project, and whether the
+  task has the pass it needs. Only you merge.
+- **A test site per task.** WordPress and Laravel in Docker, a Node app on the machine with its own
+  Postgres. Several tasks can run side by side, each with its own checkout, site and database.
+- **Secrets and security.** A commit guard and a history scan (gitleaks), pattern rules for PHP and
+  JavaScript, and an audit skill that asks for proof with every finding.
+- **Two modes.** `setup` brings a full flow to a project that has none. `vigilant` follows a project that
+  already has its own workflow and changes no tracked file in it.
 
 ## Install
 
-Muster needs PHP 8.1 or newer and git. The secrets guard needs gitleaks, and the built-in test site needs
-Docker; everything else works without them.
+Needs PHP 8.1 or newer and git. Optional: gitleaks for the secret guard, Docker for the test sites, Node
+for a Node site.
 
 ```
-git clone <this repo's link> ~/.muster
+git clone https://github.com/Rahat89/muster.git ~/.muster
 ln -s ~/.muster/bin/muster /usr/local/bin/muster
+muster version
 ```
 
-Then, in a new folder for your project:
+## Start a project
 
 ```
-muster init --repo <git link> --repo <git link> --website <url> --blog <url> --docs <url> --tool claude --tool codex
+mkdir ~/Sites/my-project-workspace && cd ~/Sites/my-project-workspace
+muster init --name my-project --repo <git link> --repo <git link>
 ```
 
-Open your coding tool in that folder and run the `setup` skill. To update: `muster self-update`, then
-`muster update` in each workspace.
+Then open your coding tool in that folder and say **"set up this project"**. It reads the repos, writes the
+cards, proposes the checks and the test site, and you approve each part. Add `--mode vigilant` for a
+project that already has its own workflow.
 
-## The idea
+After that, a task is one sentence to your coding tool. The full walk-through, from a new project to a
+landed change: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
-- You install Muster once on your machine.
-- You run `muster init` in a new folder for your project. It asks for your repo links, then your website,
-  blog and documentation links, and which coding tools you use.
-- It reads the project, writes a card per repo, and proposes the skills, roles and checks the project needs.
-- You correct and approve. Everything of yours goes in `project/`. What Muster generates is marked, and
-  `muster update` rewrites only that, so updates never touch your work.
-- It is not tied to one coding tool: instructions are in `AGENTS.md` and skills are plain skill folders,
-  written out for each tool you chose.
+## Any coding tool
 
-Muster is for developers who know their project and want to shape how the work is done. It proposes, you
-decide.
+`muster init` sets a workspace up for all four tools unless you name some with `--tool`. `muster tool
+list`, `muster tool add <tool>` and `muster tool remove <tool>` change that at any time.
 
-## What makes it different
+| Tool | Instructions | Skills | Roles (build, review, QA) |
+|---|---|---|---|
+| Claude Code | `CLAUDE.md`, one line that imports `AGENTS.md` | `.claude/skills` | `.claude/agents/<role>.md` |
+| Codex | `AGENTS.md` | `.agents/skills` | `.codex/agents/<role>.toml`, read only in a folder Codex trusts |
+| Gemini (Antigravity CLI) | `AGENTS.md` | `.agents/skills` | `.agents/agents/<role>.md` |
+| Cursor | `AGENTS.md` | `.agents/skills` | `.cursor/agents/<role>.md` |
 
-- **Many repos, one scope.** Routing, contracts between repos and one place for the project's context.
-- **Skills over agents.** Knowledge lives in reusable skills. Agents are thin roles created from templates,
-  and only the ones your project needs.
-- **Proof, not guesses.** Every claim and every finding is backed by something that can be checked.
-- **Security in four layers.** Secrets blocked before they reach git, deterministic rules for PHP and JS,
-  audit skills per stack, and a second opinion from a different model.
-- **More than one model.** Roles are assigned to tools in config, and the models exchange files, not chat.
+Everything else is the `muster` command, which any tool that can run a shell command can use: checks,
+gates, runs, test sites, reports. A role can have a model per tool: `muster role add review --model
+codex=<model>`.
 
-The full plan, with what has been checked and what has not: [docs/PLAN.md](docs/PLAN.md).
+Proven by a real run: Claude Code, Codex and the Antigravity CLI. Cursor's files follow its documentation
+and have not been run.
+
+## The panel
+
+One overview of your work, the same in every tool: the current task with its step and checklist, what
+waits on you, check results and whether the gate is open, running test sites, the other open tasks, and
+each repo's branch, uncommitted files and open pull requests.
+
+| Where | How you see it |
+|---|---|
+| Claude Code | Docked beside the chat. `muster init` writes it as a plugin into the workspace; `/muster-panel` opens it again. It also lists the session's agents with their time and tokens. |
+| Codex | `muster panel` in a terminal split beside Codex: a live view that redraws every 3 seconds. Codex cannot dock a custom panel. |
+| Anything else | The same `muster panel`, or `muster panel --json`, the one source every view reads. |
+
+The coding tool keeps it current with `muster step <slug> "<what is happening now>"`. A stop hook in Claude
+Code and in Codex holds a turn once when the step has fallen 8 tool calls behind. Codex runs a workspace's
+hooks only after you approve them once inside Codex: type `/hooks`.
+
+## How a task goes
+
+| Step | Command or skill |
+|---|---|
+| Open a run folder | `muster run <slug> --repo <repo> --size small` |
+| Plan, with your decisions | `plan-task` |
+| Build, tests first | `build-task` |
+| Check | `muster check --task <slug>` |
+| Review, by a role that did not write it | `review-task` |
+| Test on the task's own site | `muster env up <slug>`, `qa-task` |
+| Gate | `muster gate --task <slug>` |
+| Close | `muster env down <slug>`, `muster task close <slug>` |
+
+Small tasks run less of this; risky ones never skip the review. `muster help` lists every command.
+
+## The principles
+
+- **Proof, not guesses.** Every claim and every finding is backed by a file and line, a command and its
+  output, or a measured number.
+- **You decide.** Muster proposes cards, checks and roles; you correct and approve. It never merges.
+- **Your work is yours.** Everything you write goes in `project/`. `muster update` rewrites only what
+  Muster generated.
+- **Every repo stands alone.** Removing the workspace leaves the project fully workable.
+- **Skills over agents.** Knowledge is in reusable skills. A role is a thin file that names a skill.
+
+## Limits today
+
+- Tried on macOS only.
+- `muster init` checks out a repo's default branch; switch to the working branch once by hand.
+- `muster self-update` has not been exercised. Update with `git pull` in the Muster folder, then `muster
+  update` in each workspace.
+- The security pattern rules cover PHP and JavaScript, not Go.
+- The built-in Node site's database is Postgres only.
+- Cursor support is written from its documentation and not run.
+- The panel: Codex's stop hook has not been run live, because Codex wants each hook approved by a person
+  first. The docked Claude Code panel is covered by its own tests, not by a recorded session.
+
+## Docs
+
+- [docs/GUIDE.md](docs/GUIDE.md): the workflow, start to finish.
+- [docs/ENV.md](docs/ENV.md): the test sites and their settings.
+- [docs/PLAN.md](docs/PLAN.md): the plan, with what has been checked and what has not.
 
 ## Licence
 
