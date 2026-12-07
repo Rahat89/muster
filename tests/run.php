@@ -2252,6 +2252,144 @@ $guidePage = (string) @file_get_contents("$root/docs/guide.html");
 check('the guide page carries the guide\'s sections and links back to the start page', str_contains($guidePage, 'Start a new project') && str_contains($guidePage, 'href="index.html"') && str_contains($guidePage, 'site.css'));
 check('no page of the site names a project of the owner or carries a date stamp that would change on every build', !preg_match('/templately|schedopia|bettershield|thinkmatic/i', $guidePage . $commandsPage . (string) @file_get_contents("$root/docs/index.html")) && !preg_match('/Made by muster page on/', $guidePage . $commandsPage));
 
+echo "the setup wizard, and reading the project in the background\n";
+$zRemote = "$tmp/remotes/acme-shop";
+put("$zRemote/README.md", "# Acme shop\n");
+put("$zRemote/CLAUDE.md", "# rules\n");
+put("$zRemote/CONTRIBUTING.md", "# how\n");
+put("$zRemote/docs/decisions.md", "# decisions\n");
+put("$zRemote/Makefile", "test:\n\ttrue\n");
+git($zRemote, 'init', '-q', '-b', 'main');
+git($zRemote, 'add', '-A');
+git($zRemote, 'commit', '-q', '-m', 'init');
+git($zRemote, 'checkout', '-q', '-b', 'dev');
+put("$zRemote/dev-only.txt", "on dev\n");
+git($zRemote, 'add', '-A');
+git($zRemote, 'commit', '-q', '-m', 'dev work');
+git($zRemote, 'checkout', '-q', 'main');
+$zcore = fresh_core('core-wizard');
+// A stand-in for the coding tool that reads the project: it writes a card and one open point, slowly enough to be seen running.
+$fake = "$tmp/fake-reader.php";
+put($fake, '<?php $ws = getenv("MUSTER_WORKSPACE"); usleep((int) (getenv("FAKE_READ_MS") ?: 0) * 1000);'
+    . ' if (getenv("FAKE_READ_FAIL")) { fwrite(STDERR, "the tool gave up\n"); exit(7); }'
+    . ' foreach (json_decode(file_get_contents("$ws/project/muster.json"), true)["repos"] as $r) { file_put_contents("$ws/project/cards/{$r["name"]}.md", "# {$r["name"]}\n\nA shop.\n"); }'
+    . ' file_put_contents("$ws/project/to-confirm.md", "- Which branch is released from? The repo does not say.\n");'
+    . ' if (getenv("FAKE_READ_TOUCH")) { file_put_contents("$ws/repos/acme-shop/README.md", "changed by the reader\n"); }'
+    . ' echo "prompt: " . substr((string) ($argv[1] ?? ""), 0, 4000) . "\n";');
+putenv('MUSTER_READ_COMMAND=php ' . $fake);
+$zws = "$tmp/ws-wizard";
+mkdir($zws);
+// name, repo link, end of links, branch, mode, tools, website, blog, docs, checks?, roles?, build model, review model, guard?, reader tool, reader model, read now?
+$answers = implode("\n", ['Acme Shop', $zRemote, '', 'dev', '', 'claude, codex', '', '', '', 'n', 'y', 'small-model', '', 'n', '', 'mid-model', 'later']) . "\n";
+[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard'], $zws, $answers);
+$zc = json_decode((string) @file_get_contents("$zws/project/muster.json"), true);
+check('the wizard runs to its end on answers alone', $code === 0 && is_array($zc), $out);
+check('the wizard takes the project name and the repo from its questions', ($zc['name'] ?? null) === 'Acme Shop' && ($zc['repos'][0]['name'] ?? null) === 'acme-shop', $out);
+check('the wizard lists the repo\'s branches and marks the default one', (bool) preg_match('/Working branch for acme-shop.*dev.*main|Working branch for acme-shop.*main.*dev/s', $out) && (bool) preg_match('/\[main\]/', $out), $out);
+check('the branch answered is checked out and recorded as the repo\'s base', trim(git("$zws/repos/acme-shop", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'dev' && ($zc['repos'][0]['base'] ?? null) === 'dev' && is_file("$zws/repos/acme-shop/dev-only.txt"), json_encode($zc['repos'] ?? null));
+check('the wizard recommends a mode from what the repos have, and Enter takes it', (bool) preg_match('/recommend.*vigilant/i', $out) && ($zc['mode'] ?? null) === 'vigilant' && is_file("$zws/project/workflow.md"), $out);
+check('the tools answered are the workspace\'s tools', ($zc['tools'] ?? null) === ['claude', 'codex'] && is_dir("$zws/.agents/skills") && is_dir("$zws/.claude/skills"));
+check('the wizard shows what it proposes as checks and writes none when the answer is no', (bool) preg_match('/Write these checks for acme-shop\?/', $out) && empty($zc['checks']['acme-shop']), $out);
+check('the wizard adds a build role per repo and a review role, with the model given', ($zc['roles']['build-acme-shop']['model'] ?? null) === 'small-model' && isset($zc['roles']['review']) && !isset($zc['roles']['review']['model']) && is_file("$zws/.claude/agents/build-acme-shop.md"), json_encode($zc['roles'] ?? null));
+check('the reader tool and model are saved, and a reading is now required before a task', ($zc['read']['tool'] ?? null) === 'claude' && ($zc['read']['model'] ?? null) === 'mid-model' && ($zc['read']['required'] ?? null) === true, json_encode($zc['read'] ?? null));
+check('answering "later" starts no reading and says how to start it', !is_file("$zws/runs/read/state.json") && str_contains($out, 'muster read'), $out);
+$zm = fn (string ...$a) => muster($zcore, $zws, ...$a);
+[$code, $out] = $zm('run', 'first-task', '--repo', 'acme-shop');
+check('a task cannot start in a project that was never read, and the notice names the command', $code === 1 && (bool) preg_match('/has not been read/i', $out) && str_contains($out, 'muster read') && !glob("$zws/runs/*-first-task"), $out);
+[$code, $out] = $zm('read', 'status');
+check('read status says the project was not read yet', $code === 0 && (bool) preg_match('/not (been )?read/i', $out), $out);
+
+putenv('FAKE_READ_MS=2500');
+[$code, $out] = $zm('read');
+check('muster read starts the reading in the background and returns at once', $code === 0 && (bool) preg_match('/background/i', $out) && is_file("$zws/runs/read/state.json"), $out);
+[$code, $out] = $zm('run', 'first-task', '--repo', 'acme-shop');
+check('a task cannot start while the project is being read, and the notice says since when', $code === 1 && (bool) preg_match('/still being read/i', $out) && str_contains($out, 'muster read status'), $out);
+[$code, $out] = $zm('read');
+check('a second reading is refused while one runs', $code === 1 && (bool) preg_match('/already/i', $out), $out);
+[$code, $out] = $zm('read', 'status');
+check('read status says it is running', $code === 0 && (bool) preg_match('/running/i', $out), $out);
+[, $pj] = $zm('panel', '--json');
+check('the panel shows that the project is being read', (json_decode($pj, true)['reading']['state'] ?? null) === 'running', $pj);
+$waitRead = function () use ($zm) {
+    for ($i = 0; $i < 60; $i++) {
+        [, $o] = $zm('read', 'status');
+        if (!preg_match('/running/i', $o)) {
+            return $o;
+        }
+        usleep(250000);
+    }
+    return $o;
+};
+$out = $waitRead();
+check('when the reading ends, read status says done, lists the cards and prints what is left to confirm', (bool) preg_match('/done|finished/i', $out) && str_contains($out, 'acme-shop') && str_contains($out, 'Which branch is released from'), $out);
+check('the reader was told it runs unattended: write open points down, write only in project/', (bool) preg_match('/unattended|nobody can answer/i', (string) @file_get_contents("$zws/runs/read/read.log")) && str_contains((string) @file_get_contents("$zws/runs/read/read.log"), 'project/to-confirm.md'), (string) @file_get_contents("$zws/runs/read/read.log"));
+[, $pj] = $zm('panel', '--json');
+$pp = json_decode($pj, true);
+check('the open points wait on the developer in the panel', ($pp['reading']['state'] ?? null) === 'done' && (bool) preg_grep('/Which branch is released from/', array_column($pp['waiting'] ?? [], 'text')), $pj);
+[$code, $out] = $zm('run', 'first-task', '--repo', 'acme-shop');
+check('once the project is read, a task starts', $code === 0 && (bool) glob("$zws/runs/*-first-task"), $out);
+
+putenv('FAKE_READ_MS');
+putenv('FAKE_READ_FAIL=1');
+$zm('read');
+$out = $waitRead();
+check('a reading whose tool fails is reported as failed, with the log to read', (bool) preg_match('/failed/i', $out) && str_contains($out, 'runs/read/read.log'), $out);
+[$code, $out] = $zm('run', 'second-task', '--repo', 'acme-shop');
+check('after a failed reading a task is refused until the project is read', $code === 1 && (bool) preg_match('/failed/i', $out), $out);
+putenv('FAKE_READ_FAIL');
+putenv('FAKE_READ_TOUCH=1');
+$zm('read');
+$out = $waitRead();
+check('a reader that changes a tracked file in a repo fails the reading, and the file is named', (bool) preg_match('/failed/i', $out) && str_contains($out, 'README.md'), $out);
+git("$zws/repos/acme-shop", 'checkout', '-q', '--', 'README.md');
+putenv('FAKE_READ_TOUCH');
+putenv('FAKE_READ_MS=4000');
+$zm('read');
+[$code, $out] = $zm('read', 'stop');
+check('read stop ends a running reading', $code === 0 && !preg_match('/running/i', $zm('read', 'status')[1]), $out . $zm('read', 'status')[1]);
+putenv('FAKE_READ_MS');
+
+// The first full check in the background, like the reading.
+$zc = json_decode((string) file_get_contents("$zws/project/muster.json"), true);
+$zc['setup'] = ['acme-shop' => ['true']];
+$zc['checks'] = ['acme-shop' => [['name' => 'ok', 'run' => 'true', 'level' => 'full']]];
+file_put_contents("$zws/project/muster.json", json_encode($zc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $zm('read', 'first-check');
+check('the first install and full check start in the background', $code === 0 && (bool) preg_match('/background/i', $out), $out);
+for ($i = 0, $o = ''; $i < 60; $i++) {
+    [, $o] = $zm('read', 'status');
+    if (preg_match('/first check:\s+(pass|fail)/i', $o)) {
+        break;
+    }
+    usleep(250000);
+}
+check('read status shows the result of the first check per repo', (bool) preg_match('/first check:\s+pass/i', $o) && str_contains($o, 'acme-shop'), $o);
+check('and the pass is recorded like any other check', str_contains($zm('check', 'status', 'acme-shop')[1], 'full'), $zm('check', 'status', 'acme-shop')[1]);
+
+// Yes at the end of the wizard starts both in the background.
+$zws2 = "$tmp/ws-wizard2";
+mkdir($zws2);
+$answers = implode("\n", ['', 'main', 'setup', '', '', '', '', 'n', 'n', 'n', 'claude', '', 'yes']) . "\n";
+[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard', '--repo', $zRemote], $zws2, $answers);
+check('answering yes at the end of the wizard starts the reading in the background', $code === 0 && is_file("$zws2/runs/read/state.json") && (bool) preg_match('/reading.*background/i', $out), $out);
+check('the wizard uses the folder\'s name when the name is left empty, and a repo given as a flag is not asked for', (json_decode((string) file_get_contents("$zws2/project/muster.json"), true)['name'] ?? null) === 'ws-wizard2' && !preg_match('/Repo link/', $out), $out);
+for ($i = 0; $i < 40 && preg_match('/running/i', muster($zcore, $zws2, 'read', 'status')[1]); $i++) {
+    usleep(250000);
+}
+[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard'], $zws2, "\n");
+check('the wizard refuses a folder that is already a workspace', $code !== 0 && str_contains($out, 'already a Muster workspace'), $out);
+
+// Without the wizard: flags only, no questions, and the branch as a flag.
+$zws3 = "$tmp/ws-flags";
+mkdir($zws3);
+[$code, $out] = muster($zcore, $zws3, 'init', '--name', 'flags', '--repo', $zRemote, '--branch', 'acme-shop=dev');
+$z3 = json_decode((string) file_get_contents("$zws3/project/muster.json"), true);
+check('init with flags asks nothing, and --branch checks the repo out on its working branch', $code === 0 && trim(git("$zws3/repos/acme-shop", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'dev' && ($z3['repos'][0]['base'] ?? null) === 'dev' && !preg_match('/\?\s*\[/', $out), $out);
+check('a workspace made with flags does not demand a reading before a task', empty($z3['read']['required']) && muster($zcore, $zws3, 'run', 'a-task', '--repo', 'acme-shop')[0] === 0);
+[$code, $out] = muster($zcore, "$tmp/ws-flags-bad" . (mkdir("$tmp/ws-flags-bad") ? '' : ''), 'init', '--repo', $zRemote, '--branch', 'acme-shop=nope');
+check('a branch that the repo does not have is refused by name', $code !== 0 && str_contains($out, 'nope'), $out);
+putenv('MUSTER_READ_COMMAND');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

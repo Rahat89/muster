@@ -47,6 +47,7 @@
       <li><a class="toc" href="#serve">serve</a></li>
       <li><a class="toc" href="#step">step</a></li>
       <li><a class="toc" href="#panel">panel</a></li>
+      <li><a class="toc" href="#read">read</a></li>
       <li><a class="toc" href="#video">video</a></li>
       <li><a class="toc" href="#doors">doors</a></li>
       <li><a class="toc" href="#hook">hook</a></li>
@@ -62,7 +63,7 @@
   <main>
 <h1>Commands</h1>
 <p class="lede">Every command of <code>muster</code>, as <code>muster help</code> prints it. Run them in a workspace folder.</p>
-<div class="command" id="init"><h3>init</h3><p>Create a workspace in this folder: --repo &lt;git link&gt; (repeat), --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir</p></div>
+<div class="command" id="init"><h3>init</h3><p>Create a workspace in this folder. With no flags it asks everything, one question at a time (the repos, each one&#039;s working branch, the mode, the tools, the checks, the roles) and ends by offering to read the project in the background; --wizard does the same anywhere. With flags it asks nothing: --repo &lt;git link&gt; (repeat), --branch &lt;repo&gt;=&lt;branch&gt;, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir</p></div>
 <div class="command" id="update"><h3>update</h3><p>Rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir</p></div>
 <div class="command" id="scan"><h3>scan</h3><p>Collect checkable facts about each cloned repo into project/scan/&lt;repo&gt;.json: --dir</p></div>
 <div class="command" id="tool"><h3>tool</h3><p>The coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add &lt;tool&gt;, tool remove &lt;tool&gt;; a task can move from one tool to another, because its state is in the run folder</p></div>
@@ -89,6 +90,7 @@
 <div class="command" id="serve"><h3>serve</h3><p>Serve the workspace&#039;s pages to this machine, so a page has an address to click: serve [--port N]</p></div>
 <div class="command" id="step"><h3>step</h3><p>Record what a task is doing now, for the panel: step &lt;slug&gt; &quot;&lt;what is happening now&gt;&quot; [--item &quot;&lt;label&gt;&quot;]... sets the checklist, --at &lt;n&gt; marks the item in work, --done, --waiting &quot;&lt;what waits on the developer&gt;&quot;, --no-waiting; --built-by &lt;role|main&gt; records who built, which the gate needs to tell a review from the builder&#039;s own</p></div>
 <div class="command" id="panel"><h3>panel</h3><p>The developer&#039;s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task &lt;slug&gt;] [--session &lt;id&gt;] [--every &lt;seconds&gt;]</p></div>
+<div class="command" id="read"><h3>read</h3><p>Have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model &lt;id&gt;), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it</p></div>
 <div class="command" id="video"><h3>video</h3><p>One edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/&lt;run&gt;/video/timeline.json and its clips (the record-journey skill writes them): video &lt;slug&gt; check, video &lt;slug&gt; [--no-freeze-cut]. Needs ffmpeg and PHP GD</p></div>
 <div class="command" id="doors"><h3>doors</h3><p>The one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project&#039;s own under &quot;one_way&quot;): doors lists them, doors test &quot;&lt;command&gt;&quot; says whether a command goes through one</p></div>
 <div class="command" id="hook"><h3>hook</h3><p>Called by a coding tool&#039;s own hooks (written by `muster update`): hook pre|tool|stop --tool &lt;tool&gt;</p></div>
