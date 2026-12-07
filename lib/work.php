@@ -309,6 +309,12 @@ function cmd_run(array $opts): int
         }
         $facts['type'] = $opts['type'];
     }
+    if (cleanup_mode($config) === 'auto') {
+        // Before a new task starts, the ones whose branch is merged give their checkouts back.
+        foreach (array_filter(sweep_tasks($ws, $config), fn ($l) => !str_starts_with($l, 'Nothing')) as $line) {
+            out($line);
+        }
+    }
     $existing = find_run($ws, $slug);
     if ($existing !== null) {
         $merged = $facts + read_json("$existing/run.json");
@@ -498,7 +504,7 @@ function finding_row(array $f, string $role): string
         . '</td></tr>';
 }
 
-function report_html(string $slug, string $decision, array $reports, array $notes): string
+function report_html(string $slug, string $decision, array $reports, array $notes, ?array $film = null): string
 {
     $open = '';
     $openCount = 0;
@@ -526,6 +532,11 @@ function report_html(string $slug, string $decision, array $reports, array $note
         . '</style></head><body>'
         . '<h1>' . e($slug) . '</h1><div class="decision ' . e($class) . '">' . e($decision) . '</div>';
 
+    if ($film !== null) {
+        // The journey, as a person can watch it, comes before anything to read.
+        $html .= '<video controls preload="metadata" src="video/film.mp4"' . (!empty($film['poster']) ? ' poster="video/poster.jpg"' : '') . ' style="width:100%;border-radius:6px;background:#000"></video>'
+            . '<p class="dim">The recorded journey' . (isset($film['result']) ? ', ' . e($film['result']) : '') . '. Waits are cut and marked where they were; the uncut take is in the run\'s video folder.</p>';
+    }
     $html .= '<h2>Open findings (' . $openCount . ')</h2>' . ($openCount ? "<table>$head$open</table>" : '<p class="dim">None.</p>');
     $notDone = '';
     foreach ($reports as $report) {
@@ -621,8 +632,9 @@ function cmd_report(array $opts): int
         $notes[basename($file)] = (string) file_get_contents($file);
     }
     $decision = decision($reports);
-    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes));
     $run = read_json("$dir/run.json");
+    $film = is_file("$dir/video/film.mp4") ? ['poster' => is_file("$dir/video/poster.jpg"), 'result' => $run['video']['result'] ?? null] : null;
+    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film));
     $run['decision'] = $decision;
     $run['reported'] = date('c');
     write_json("$dir/run.json", $run);

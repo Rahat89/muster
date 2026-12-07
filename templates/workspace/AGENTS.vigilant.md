@@ -51,6 +51,8 @@ are under `repos/`. Muster reads the project, follows it, and adds nothing to it
 - Some actions cannot be taken back: merging, a force push, publishing, dropping a database, and the
   project's own (`muster doors`). You are stopped before one. Never reach it another way: say the exact
   command and let the developer decide.
+- A journey is proven by a film a teammate can watch: the `record-journey` skill records one take and
+  `muster video <slug>` cuts it (captions, waits marked as cut, PROVEN or NOT PROVEN). The report page shows it.
 - Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
   doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
   in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a

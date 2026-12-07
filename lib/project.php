@@ -341,11 +341,48 @@ function cmd_serve(array $opts): int
 
 // ---------------------------------------------------------------- tasks
 
+/** What happens to a task once its branch is merged: the developer is told (ask), or it is closed (auto). */
+function cleanup_mode(array $config): string
+{
+    $mode = (string) ($config['cleanup'] ?? 'ask');
+    if (!in_array($mode, ['ask', 'auto'], true)) {
+        stop("unknown \"cleanup\" in project/muster.json: \"$mode\". It is ask (a merged task is pointed out; the default) or auto (a merged, clean task is closed and its checkout removed).", 2);
+    }
+    return $mode;
+}
+
+/** Close every open task whose checkouts are all merged and clean. Returns the lines to print. */
+function sweep_tasks(string $ws, array $config): array
+{
+    $lines = [];
+    foreach (open_runs($ws) as $dir => $run) {
+        $rows = task_checkouts($ws, $config, $run, true);
+        if (!$rows || array_filter($rows, fn ($row) => !$row['merged'] || $row['dirty'])) {
+            continue;
+        }
+        $lines[] = 'sweep    ' . basename($dir) . ': its branch is merged';
+        ob_start();
+        cmd_task(['_' => ['close', basename($dir)], 'dir' => $ws]);
+        $lines = array_merge($lines, array_filter(explode("\n", (string) ob_get_clean()), fn ($l) => str_starts_with($l, 'removed') || str_starts_with($l, 'kept')));
+    }
+    return $lines ?: ['Nothing to sweep: no open task has all its checkouts merged and clean.'];
+}
+
 function cmd_task(array $opts): int
 {
     $ws = workspace_dir($opts);
     $args = $opts['_'] ?? [];
     $action = $args[0] ?? 'list';
+    $config = read_json("$ws/project/muster.json");
+    $auto = cleanup_mode($config) === 'auto';
+    if ($action === 'sweep' || ($auto && $action === 'list')) {
+        foreach (sweep_tasks($ws, $config) as $line) {
+            out($line);
+        }
+        if ($action === 'sweep') {
+            return 0;
+        }
+    }
 
     if ($action === 'list') {
         $shown = 0;
@@ -358,7 +395,8 @@ function cmd_task(array $opts): int
             }
             $shown++;
             $sites = count($run['env']['sites'] ?? []);
-            out(sprintf('%-40s %-16s %s', basename(dirname($file)), $run['decision'] ?? 'no report yet', $sites ? "$sites test site(s) recorded" : ''));
+            $merged = task_merged($ws, $config, $run) ? 'merged: close it with muster task close ' . ($run['slug'] ?? basename(dirname($file))) : '';
+            out(rtrim(sprintf('%-40s %-16s %s', basename(dirname($file)), $run['decision'] ?? 'no report yet', implode('  ', array_filter([$sites ? "$sites test site(s) recorded" : '', $merged])))));
         }
         out($shown === 0 ? 'No open tasks.' : "$shown open task(s). Close a finished one, on the developer's word, with: muster task close <slug>");
         return 0;
@@ -368,7 +406,6 @@ function cmd_task(array $opts): int
         $slug = $args[1] ?? stop('which task? muster task close <slug>', 2);
         $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);
         $run = read_json("$dir/run.json");
-        $config = read_json("$ws/project/muster.json");
         if (!empty($run['env']['sites']) && isset($config['env']['stack'])) {
             cmd_env_builtin($ws, $config, 'down', ['_' => ['down', basename($dir)]]);
             $run = read_json("$dir/run.json");
@@ -376,12 +413,17 @@ function cmd_task(array $opts): int
             cmd_env(['_' => ['down', basename($dir)], 'dir' => $ws]);
             $run = read_json("$dir/run.json");
         }
+        write_json("$dir/run.json", $run);
+        foreach (remove_checkouts($ws, $config, $dir, !empty($opts['remove-work'])) as $line) {
+            out($line);
+        }
+        $run = read_json("$dir/run.json");
         $run['closed'] = date('c');
         write_json("$dir/run.json", $run);
         out('closed   ' . substr($dir, strlen($ws) + 1));
-        out('Its run folder is kept, with the brief and the reports. Branches and worktrees in the repos are the developer\'s: they are not removed.');
+        out('Its run folder is kept, with the brief and the reports. A checkout is removed only when it is clean and its branch is merged (or with --remove-work); branches are never removed.');
         return 0;
     }
 
-    stop("unknown action: task $action. Use list or close.", 2);
+    stop("unknown action: task $action. Use list, close or sweep.", 2);
 }

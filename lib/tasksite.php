@@ -21,6 +21,142 @@ function task_checkout(string $ws, array $config, string $repo, ?array $run): st
     return $own !== null && is_dir("$ws/$own") ? "$ws/$own" : "$ws/" . repo_entry($config, $repo)['path'];
 }
 
+/** Folders of installed packages and the lock files that say what is in them. */
+const PACKAGE_FOLDERS = ['node_modules' => ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lockb', 'pnpm-lock.yaml'], 'vendor' => ['composer.lock']];
+
+/** Folders of a checkout that hold installed packages, as paths from its root, at most three levels down. */
+function package_folders(string $root, string $rel = '', int $depth = 0): array
+{
+    $found = [];
+    foreach (scandir($rel === '' ? $root : "$root/$rel") ?: [] as $name) {
+        $path = $rel === '' ? $name : "$rel/$name";
+        if ($name[0] === '.' || !is_dir("$root/$path") || is_link("$root/$path")) {
+            continue;
+        }
+        if (isset(PACKAGE_FOLDERS[$name])) {
+            $found[] = $path;
+        } elseif ($depth < 2) {
+            $found = array_merge($found, package_folders($root, $path, $depth + 1));
+        }
+    }
+    return $found;
+}
+
+/**
+ * Give a new checkout the main checkout's installed packages without an install: a copy-on-write clone,
+ * which takes almost no time or space until a file changes, and belongs to this checkout alone. A link to
+ * the main folder would be shared: one task's install would change every other task's packages.
+ * Only where the lock file is identical. Returns [lines to print, whether an install is still needed].
+ */
+function clone_packages(string $main, string $path): array
+{
+    $lines = [];
+    $install = false;
+    foreach (package_folders($main) as $folder) {
+        $parent = dirname($folder) === '.' ? '' : dirname($folder) . '/';
+        if (run(['git', 'ls-files', '--', $folder], $main)[1] !== '' || is_dir("$path/$folder")) {
+            continue; // Committed to the repo: git already checked it out.
+        }
+        $lock = null;
+        foreach (PACKAGE_FOLDERS[basename($folder)] as $name) {
+            if (is_file("$main/$parent$name")) {
+                $lock = $name;
+                break;
+            }
+        }
+        $why = match (true) {
+            $lock === null => 'there is no lock file to compare',
+            $lock === 'pnpm-lock.yaml' => 'pnpm links packages from its own store, so its install is already quick and small',
+            !is_file("$path/$parent$lock") || hash_file('sha256', "$path/$parent$lock") !== hash_file('sha256', "$main/$parent$lock") => "$parent$lock differs from the main checkout's",
+            default => null,
+        };
+        if ($why === null) {
+            $cmd = PHP_OS_FAMILY === 'Darwin' ? ['cp', '-c', '-R', "$main/$folder", "$path/$folder"] : ['cp', '-R', '--reflink=always', "$main/$folder", "$path/$folder"];
+            if (run($cmd, null, 600)[0] === 0) {
+                $lines[] = "cloned   $folder from the main checkout (same $parent$lock)";
+                continue;
+            }
+            run(['rm', '-rf', "$path/$folder"]);
+            $why = 'it could not be cloned on this file system';
+        }
+        $lines[] = "install  $folder: $why";
+        $install = true;
+    }
+    return [$lines, $install];
+}
+
+/** The branch a repo's work is merged into, as the refs to compare with: the remote's, then the local one. */
+function base_refs(string $main, array $entry, array $config): array
+{
+    $base = $entry['base'] ?? null;
+    if ($base === null) {
+        [$code, $head] = run(['git', 'rev-parse', '--abbrev-ref', 'origin/HEAD'], $main);
+        $base = $code === 0 && str_starts_with($head, 'origin/') ? substr($head, 7) : ($config['base_branch'] ?? 'main');
+    }
+    return [(string) $base, array_values(array_filter(["refs/remotes/origin/$base", "refs/heads/$base"], fn ($ref) => run(['git', 'rev-parse', '--verify', '-q', $ref], $main)[0] === 0))];
+}
+
+/**
+ * The state of each checkout of a task: ['repo', 'rel', 'path', 'dirty', 'merged', 'base'].
+ * Merged means the checkout's commit has work of its own and is contained in the base branch.
+ */
+function task_checkouts(string $ws, array $config, array $run, bool $fetch = false): array
+{
+    $rows = [];
+    foreach ((array) ($run['worktrees'] ?? []) as $repo => $rel) {
+        $entry = repo_entry($config, (string) $repo);
+        $path = "$ws/$rel";
+        if ($entry === null || !is_dir($path)) {
+            continue;
+        }
+        $main = "$ws/{$entry['path']}";
+        [$base, $refs] = base_refs($main, $entry, $config);
+        if ($fetch) {
+            run(['git', 'fetch', '-q', 'origin', $base], $main, 30);
+        }
+        [, $tip] = run(['git', 'rev-parse', 'HEAD'], $path);
+        $own = $tip !== '' && $tip !== ($run['worktree_from'][$repo] ?? null);
+        $merged = false;
+        foreach ($own ? $refs : [] as $ref) {
+            $merged = $merged || run(['git', 'merge-base', '--is-ancestor', $tip, $ref], $main)[0] === 0;
+        }
+        $rows[] = ['repo' => (string) $repo, 'rel' => (string) $rel, 'path' => $path, 'main' => $main, 'dirty' => run(['git', 'status', '--porcelain'], $path)[1] !== '', 'merged' => $merged, 'base' => $base];
+    }
+    return $rows;
+}
+
+/** True when a task has checkouts and every one of them is merged. */
+function task_merged(string $ws, array $config, array $run): bool
+{
+    $rows = task_checkouts($ws, $config, $run);
+    return $rows && !array_filter($rows, fn ($row) => !$row['merged']);
+}
+
+/** Remove a task's checkouts that are clean and merged (or, with $force, clean). Returns the lines to print. */
+function remove_checkouts(string $ws, array $config, string $dir, bool $force): array
+{
+    $run = read_json("$dir/run.json");
+    $lines = [];
+    foreach (task_checkouts($ws, $config, $run, true) as $row) {
+        if ($row['dirty']) {
+            $lines[] = "kept     {$row['rel']}: it has uncommitted changes. A task's work is never removed for you.";
+        } elseif (!$row['merged'] && !$force) {
+            $lines[] = "kept     {$row['rel']}: its branch is not merged into {$row['base']}. Remove it with: muster work " . ($run['slug'] ?? basename($dir)) . " {$row['repo']} --remove";
+        } else {
+            // Clean by git's own word above; the force is for ignored files such as cloned packages.
+            [$code, $output] = run(['git', 'worktree', 'remove', '--force', $row['path']], $row['main']);
+            if ($code !== 0) {
+                $lines[] = "kept     {$row['rel']}: git could not remove it: $output";
+                continue;
+            }
+            unset($run['worktrees'][$row['repo']]);
+            $lines[] = "removed  {$row['rel']} (" . ($row['merged'] ? "its branch is merged into {$row['base']}" : 'on your word') . '; the branch is kept)';
+        }
+    }
+    write_json("$dir/run.json", $run);
+    return $lines;
+}
+
 function cmd_work(array $opts): int
 {
     $ws = workspace_dir($opts);
@@ -75,9 +211,16 @@ function cmd_work(array $opts): int
         stop("git could not make the checkout: $output");
     }
     $run['worktrees'][$repo] = $rel;
+    $run['worktree_from'][$repo] = run(['git', 'rev-parse', 'HEAD'], $path)[1];
     write_json("$dir/run.json", $run);
     out("created  $rel" . ($branch !== null ? " on branch $branch" : ", detached") . " from $from");
-    out('The task\'s checks, gate and site use this checkout. Install its packages with: muster prepare ' . $repo . ' --dir-repo ' . $rel);
+    [$lines, $install] = empty($opts['no-clone']) ? clone_packages($main, $path) : [[], true];
+    foreach ($lines as $line) {
+        out($line);
+    }
+    out('The task\'s checks, gate and site use this checkout. ' . ($install
+        ? 'Install its packages with: muster prepare ' . $repo . ' --dir-repo ' . $rel
+        : 'Its packages were cloned from the main checkout, so no install is needed.'));
     return 0;
 }
 

@@ -25,6 +25,9 @@ You test a change that is already built. You do not fix what you find and you do
    starts and closes itself, and the report carries screenshots of it working, saved in the run folder.
    Never use the developer's own browser or a visible window. What cannot run headless is reported as not
    tested.
+   When the change is a journey (several steps a user takes in a row), or the brief asks for video proof,
+   record it with the `record-journey` skill and make the film (`muster video <run>`): one take, a film a
+   teammate can watch, the result PROVEN or NOT PROVEN on its last card.
 5. **A new or changed call that a client uses** is called once for real against a backend running with
    production settings. Unit tests and a review are not enough for this.
 6. Use the test data the brief names. Never print a key or a password, and never copy one into a report.
