@@ -51,6 +51,7 @@ const COMMANDS = [
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
+    'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
@@ -73,6 +74,7 @@ require_once __DIR__ . '/habits.php';
 require_once __DIR__ . '/propose.php';
 require_once __DIR__ . '/tasksite.php';
 require_once __DIR__ . '/panel.php';
+require_once __DIR__ . '/video.php';
 
 class Stop extends \Exception
 {
@@ -141,7 +143,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -622,7 +624,7 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel'], true) ? null : watch_start($opts);
@@ -635,6 +637,8 @@ function main(array $argv): int
                 return cmd_step($opts);
             case 'panel':
                 return cmd_panel($opts);
+            case 'video':
+                return cmd_video($opts);
             case 'doors':
                 return cmd_doors($opts);
             case 'hook':
