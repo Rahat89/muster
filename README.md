@@ -134,6 +134,23 @@ finds direct use only.
 - **A feature map.** `project/features.md`: every feature as its user meets it, where it is, and the steps
   that show it works. QA follows it.
 
+## Journey films
+
+A recorded test run proves a journey works, but nobody can sit through a raw take. `muster video <slug>`
+turns the take and its timeline into one film fit to show a teammate or a manager:
+
+- a title card that says what the film shows;
+- the recording with a caption on every step, a label for where you are, and a visible pointer;
+- waits cut to a moment and marked on screen with how long they were, and nothing else cut;
+- side-by-side pictures of what changed, each marked MATCH or DIFFERS;
+- an end card: PROVEN or NOT PROVEN, the length of the real run and of the film;
+- H.264 at 1920 by 1080 with chapters, so it plays in a browser or a chat tool.
+
+The `record-journey` skill holds the rules for a recording worth cutting (one take, one window, a drawn
+pointer, human pacing, no secrets on screen). The uncut take stays beside the film as the proof, and the
+report page shows the film first. It needs `ffmpeg` and PHP's GD; without them the film is reported as
+not made.
+
 ## The principles
 
 - **Proof, not guesses.** Every claim and every finding is backed by a file and line, a command and its

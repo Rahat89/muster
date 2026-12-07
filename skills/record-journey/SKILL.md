@@ -47,10 +47,14 @@ With Playwright, for example:
 ```js
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, recordVideo: { dir: videoDir, size: { width: 1440, height: 900 } } })
 await context.addInitScript({ path: '<this skill folder>/pointer.js' })
+const t0 = Date.now()                       // the clip starts when the page is created
 const page = await context.newPage()
-const t0 = Date.now()
 const at = () => (Date.now() - t0) / 1000   // seconds into the clip
 ```
+
+Check the clock once per project: find a moment you can see in the clip (a button turning green) and
+compare its time in the clip with the time your script logged. More than half a second apart means the
+captions will run early or late: correct `t0`.
 
 ## The timeline
 
@@ -66,9 +70,21 @@ Write `runs/<run>/video/timeline.json` while the take runs, and put the clip bes
       "look_for": "The form lists the free slots for today.",
       "result": "pass",
       "clip": "take.webm",
+      "where": "the booking page",
       "start": 2.4,
       "end": 9.1,
+      "moments": [{ "at": 3.1, "text": "The customer picks 10:00." }],
       "waits": [[4.0, 7.5]]
+    }
+  ],
+  "comparisons": [
+    {
+      "title": "The 10:00 slot before and after the booking",
+      "expected": "10:00 is free before the booking and struck through after it.",
+      "left": { "label": "Before", "image": "before.png" },
+      "right": { "label": "After", "image": "after.png" },
+      "result": "match",
+      "how": "Read from the list of times on the page, before and after."
     }
   ]
 }
@@ -80,6 +96,17 @@ Write `runs/<run>/video/timeline.json` while the take runs, and put the clip bes
 - `result`: `pass` or `fail`, by what was seen on screen, not by what the code returned. A failed step
   adds `"note"`: what happened instead.
 - `start`, `end`: seconds into the clip. `waits`: the stretches inside the step that were only waiting.
+- `where`: which site or screen the step happens on, when the journey crosses from one to another
+  ("the website", "the admin", "the customer's own site"). It is shown as a label the whole step.
+- `moments`: what happens at a given second, in a few words. The caption changes to it at that moment, so
+  a long step is narrated as it goes. Use one for each thing the viewer must not miss.
+- `comparisons`: the strongest proof a film can carry. For each thing the feature was meant to change,
+  two pictures (a crop of a screenshot taken during the take: before and after, or one place and the
+  other), what was expected, `match` or `differs` by what the pictures show, and how it was checked. Crop
+  to the thing itself so it is readable. A comparison that differs makes the film NOT PROVEN.
+
+Besides the logged waits, the film maker cuts any stretch of three seconds or more in which nothing on
+screen changes at all. Typing, a moving pointer and a spinner count as change and are never cut.
 
 ## The film
 

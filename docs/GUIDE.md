@@ -271,6 +271,7 @@ What you look at instead of asking "where are we": `muster panel`.
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
 | You corrected the tool on the same thing again | The tool logs it (`--kind correction`); the second time it must write a check that fails on it |
 | An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |
+| A feature that is a journey needs showing | "record the journey" (the `record-journey` skill), then `muster video <slug>`; the film is `runs/<run>/video/film.mp4` and on the report page |
 | What is still open | `muster task list`, `muster env list` |
 
 ## 14. Limits today
