@@ -2232,6 +2232,26 @@ file_put_contents("$wws/project/muster.json", json_encode($wc, JSON_PRETTY_PRINT
 [$code, $out] = muster($wcore, $wws, 'task', 'list');
 check('an unknown "cleanup" is refused with the two allowed values', $code === 2 && str_contains($out, 'auto') && str_contains($out, 'ask'), $out);
 
+echo "the documentation site in docs/\n";
+[$code, $out] = run(['php', "$root/bin/build-site", '--check']);
+check('the generated pages of the documentation site are current with their sources', $code === 0, $out);
+foreach (['index.html', 'guide.html', 'commands.html', 'site.css', 'site.js', '.nojekyll'] as $f) {
+    check("docs/$f exists", is_file("$root/docs/$f"));
+}
+[, $help] = run(['php', "$root/bin/muster", 'help']);
+preg_match_all('/^  ([a-z-]+)\s/m', $help, $known);
+$unknown = [];
+foreach (['index.html', 'guide.html'] as $f) {
+    preg_match_all('/\bmuster ([a-z][a-z-]+)/', strip_tags((string) @file_get_contents("$root/docs/$f")), $used);
+    $unknown = array_merge($unknown, array_diff(array_unique($used[1]), $known[1], ['help', 'is', 'does', 'never', 'reads', 'adds', 'brings', 'cannot', 'starts', 'runs', 'workspace', 'writes', 'checks', 'changes', 'command', 'folder', 'repo', 'starter', 'core', 'itself', 'and', 'has', 'can', 'in', 'on', 'the', 'to', 'for', 'with']));
+}
+check('every muster command the site names is a command that exists', !$unknown, implode(', ', array_unique($unknown)));
+$commandsPage = (string) @file_get_contents("$root/docs/commands.html");
+check('the commands page lists every command of muster help', !array_filter($known[1], fn ($c) => !str_contains($commandsPage, ">$c<")), implode(', ', array_filter($known[1], fn ($c) => !str_contains($commandsPage, ">$c<"))));
+$guidePage = (string) @file_get_contents("$root/docs/guide.html");
+check('the guide page carries the guide\'s sections and links back to the start page', str_contains($guidePage, 'Start a new project') && str_contains($guidePage, 'href="index.html"') && str_contains($guidePage, 'site.css'));
+check('no page of the site names a project of the owner or carries a date stamp that would change on every build', !preg_match('/templately|schedopia|bettershield|thinkmatic/i', $guidePage . $commandsPage . (string) @file_get_contents("$root/docs/index.html")) && !preg_match('/Made by muster page on/', $guidePage . $commandsPage));
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

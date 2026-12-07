@@ -10,6 +10,9 @@ task in one tool and finish it in another: a task's state is in files, not in a 
 **Status: early.** It is used on its author's own projects. No task by anyone else has been run through
 it yet. It is tried on macOS only. Expect rough edges, and read [what is not proven](#limits-today).
 
+**New here? Start with the site: [rahat89.github.io/muster](https://rahat89.github.io/muster/)** (a nine-stage starter, the
+full guide, and every command).
+
 ## What it does
 
 - **One workspace per project, beside the code.** Your repos are cloned under `repos/`. Nothing of Muster's

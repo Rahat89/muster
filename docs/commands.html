@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muster commands</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="doc">
+<div class="wrap">
+  <nav class="sitenav" aria-label="Site">
+    <a class="brand" href="index.html">Muster</a>
+    <a href="index.html">Start</a>
+    <a href="guide.html">Guide</a>
+    <a href="commands.html" aria-current="page">Commands</a>
+    <a class="out" href="https://github.com/Rahat89/muster">GitHub</a>
+  </nav>
+  <nav class="rail" aria-label="On this page">
+    <ol id="rail">
+      <li><a class="toc" href="#init">init</a></li>
+      <li><a class="toc" href="#update">update</a></li>
+      <li><a class="toc" href="#scan">scan</a></li>
+      <li><a class="toc" href="#tool">tool</a></li>
+      <li><a class="toc" href="#status">status</a></li>
+      <li><a class="toc" href="#role">role</a></li>
+      <li><a class="toc" href="#prepare">prepare</a></li>
+      <li><a class="toc" href="#check">check</a></li>
+      <li><a class="toc" href="#run">run</a></li>
+      <li><a class="toc" href="#report">report</a></li>
+      <li><a class="toc" href="#finding">finding</a></li>
+      <li><a class="toc" href="#env">env</a></li>
+      <li><a class="toc" href="#decision">decision</a></li>
+      <li><a class="toc" href="#work">work</a></li>
+      <li><a class="toc" href="#propose">propose</a></li>
+      <li><a class="toc" href="#verify">verify</a></li>
+      <li><a class="toc" href="#consumers">consumers</a></li>
+      <li><a class="toc" href="#invariants">invariants</a></li>
+      <li><a class="toc" href="#mode">mode</a></li>
+      <li><a class="toc" href="#workflow">workflow</a></li>
+      <li><a class="toc" href="#context">context</a></li>
+      <li><a class="toc" href="#gate">gate</a></li>
+      <li><a class="toc" href="#template">template</a></li>
+      <li><a class="toc" href="#page">page</a></li>
+      <li><a class="toc" href="#serve">serve</a></li>
+      <li><a class="toc" href="#step">step</a></li>
+      <li><a class="toc" href="#panel">panel</a></li>
+      <li><a class="toc" href="#video">video</a></li>
+      <li><a class="toc" href="#doors">doors</a></li>
+      <li><a class="toc" href="#hook">hook</a></li>
+      <li><a class="toc" href="#task">task</a></li>
+      <li><a class="toc" href="#pattern">pattern</a></li>
+      <li><a class="toc" href="#skill">skill</a></li>
+      <li><a class="toc" href="#secrets">secrets</a></li>
+      <li><a class="toc" href="#audit">audit</a></li>
+      <li><a class="toc" href="#self-update">self-update</a></li>
+      <li><a class="toc" href="#version">version</a></li>
+    </ol>
+  </nav>
+  <main>
+<h1>Commands</h1>
+<p class="lede">Every command of <code>muster</code>, as <code>muster help</code> prints it. Run them in a workspace folder.</p>
+<div class="command" id="init"><h3>init</h3><p>Create a workspace in this folder: --repo &lt;git link&gt; (repeat), --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir</p></div>
+<div class="command" id="update"><h3>update</h3><p>Rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir</p></div>
+<div class="command" id="scan"><h3>scan</h3><p>Collect checkable facts about each cloned repo into project/scan/&lt;repo&gt;.json: --dir</p></div>
+<div class="command" id="tool"><h3>tool</h3><p>The coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add &lt;tool&gt;, tool remove &lt;tool&gt;; a task can move from one tool to another, because its state is in the run folder</p></div>
+<div class="command" id="status"><h3>status</h3><p>Show this workspace&#039;s version, tools and repos: --dir</p></div>
+<div class="command" id="role"><h3>role</h3><p>Add, remove or list the project&#039;s roles: role add &lt;role&gt; [--repo &lt;repo&gt;] [--alias &lt;name&gt;] [--model &lt;id&gt;] [--model &lt;tool&gt;=&lt;id&gt;] [--effort &lt;level&gt;] (written as an agent file for each tool of the workspace), role remove &lt;name&gt;, role list</p></div>
+<div class="command" id="prepare"><h3>prepare</h3><p>Run a repo&#039;s setup commands (installs) so its checks and commit hooks can work: prepare [&lt;repo&gt;] [--dir-repo &lt;folder&gt;]</p></div>
+<div class="command" id="check"><h3>check</h3><p>Run a repo&#039;s check set, one line per gate and one overall line, logs in files: check [&lt;repo&gt;] [--level quick|fast|full] [--task &lt;slug&gt;] [--run &lt;slug&gt;] [--dir-repo &lt;folder&gt;] [--php 8.3|--all-php] [--dry-run]; check status &lt;repo&gt; [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline &lt;repo&gt; &lt;gate&gt; --match &quot;&lt;pattern&gt;&quot; stores a count for a gate that is already red</p></div>
+<div class="command" id="run"><h3>run</h3><p>Create the run folder for a task, with its brief, and record what the task touches: run &lt;slug&gt; [--repo &lt;repo&gt;]... [--size trivial|small|standard|large] [--type fix|change|feature|refactor] [--risky]</p></div>
+<div class="command" id="report"><h3>report</h3><p>Build a run&#039;s report page from its report files and print the decision: report &lt;slug&gt;</p></div>
+<div class="command" id="finding"><h3>finding</h3><p>Change one finding&#039;s status in a run&#039;s report, with who decided and why: finding &lt;slug&gt; &lt;role&gt; &lt;number&gt; &lt;open|fixed|accepted|wontfix&gt; --reason &quot;&lt;why&gt;&quot; [--by &lt;who&gt;]; or record a verifier&#039;s verdict on it: finding &lt;slug&gt; &lt;role&gt; &lt;number&gt; &lt;confirmed|narrower|refuted|split|owner-call&gt; --by &lt;another role&gt; --reason &quot;&lt;proof&gt;&quot;</p></div>
+<div class="command" id="env"><h3>env</h3><p>The test site for a run: env up &lt;slug&gt; [--php 8.3|--all-php] [--dry-run], env wp &lt;slug&gt; -- &lt;wp-cli arguments&gt;, env exec &lt;slug&gt; -- &lt;command&gt;, env login &lt;slug&gt; [--role editor], env mail &lt;slug&gt;, env reset|logs|down &lt;slug&gt;, env down --all, env list, env doctor</p></div>
+<div class="command" id="decision"><h3>decision</h3><p>The decision ledger in project/decisions.md: decision add &quot;&lt;ruling or question&gt;&quot; --status locked|provisional|open|rejected [--by &lt;who&gt;] [--amends D3] [--blocks &quot;&lt;what&gt;&quot;], decision list [--status open]</p></div>
+<div class="command" id="work"><h3>work</h3><p>Give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work &lt;slug&gt; &lt;repo&gt; [--branch &lt;name&gt;] [--from &lt;ref&gt;] [--no-clone], or --remove. Installed packages (node_modules, vendor) are cloned from the main checkout when the lock file is the same, so no install is needed and the checkout stays small</p></div>
+<div class="command" id="propose"><h3>propose</h3><p>Setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose &lt;repo&gt; [--write]</p></div>
+<div class="command" id="verify"><h3>verify</h3><p>A fix: record that the report was checked against the code, and the test seen failing first: verify &lt;slug&gt; add &quot;&lt;report&gt;&quot; &lt;confirmed|narrower|not-reproduced|owner-call&gt; --evidence &quot;&lt;proof&gt;&quot;; verify &lt;slug&gt; failing &quot;&lt;line&gt;&quot;; verify &lt;slug&gt; untestable &quot;&lt;reason&gt;&quot;</p></div>
+<div class="command" id="consumers"><h3>consumers</h3><p>A project with several repos: look for what a task changes (an endpoint, a field, a hook, a setting) in every repo, and rule on each repo outside the task that uses it: consumers &lt;slug&gt; search &quot;&lt;name&gt;&quot;; consumers &lt;slug&gt; verdict &lt;repo&gt; &quot;&lt;name&gt;&quot; &lt;not-affected|affected|unknown&gt; --evidence &quot;&lt;proof&gt;&quot;; consumers &lt;slug&gt; none --reason &quot;&lt;why nothing leaves the repo&gt;&quot;; the gate needs it for every task above trivial</p></div>
+<div class="command" id="invariants"><h3>invariants</h3><p>The product&#039;s promises and their guard tests (project/invariants.md); invariants --repo &lt;repo&gt; names the ones the changed files touch</p></div>
+<div class="command" id="mode"><h3>mode</h3><p>The workspace&#039;s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it</p></div>
+<div class="command" id="workflow"><h3>workflow</h3><p>Vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source</p></div>
+<div class="command" id="context"><h3>context</h3><p>What to read before working in the named repos, their gates and the merge gate: context --repo &lt;repo&gt; [--repo &lt;repo&gt;]</p></div>
+<div class="command" id="gate"><h3>gate</h3><p>What stands between a change and the shared branch in this project (its &quot;merge_gate&quot;), and the open decisions; gate --task &lt;slug&gt; also says whether the task&#039;s repos have the pass they need at HEAD, and exits 1 when not</p></div>
+<div class="command" id="template"><h3>template</h3><p>Write a project file that is missing, from its template: template decisions|done|handoff|rules</p></div>
+<div class="command" id="page"><h3>page</h3><p>Turn a Markdown file of the workspace into a page beside it: page &lt;file.md&gt;</p></div>
+<div class="command" id="serve"><h3>serve</h3><p>Serve the workspace&#039;s pages to this machine, so a page has an address to click: serve [--port N]</p></div>
+<div class="command" id="step"><h3>step</h3><p>Record what a task is doing now, for the panel: step &lt;slug&gt; &quot;&lt;what is happening now&gt;&quot; [--item &quot;&lt;label&gt;&quot;]... sets the checklist, --at &lt;n&gt; marks the item in work, --done, --waiting &quot;&lt;what waits on the developer&gt;&quot;, --no-waiting; --built-by &lt;role|main&gt; records who built, which the gate needs to tell a review from the builder&#039;s own</p></div>
+<div class="command" id="panel"><h3>panel</h3><p>The developer&#039;s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task &lt;slug&gt;] [--session &lt;id&gt;] [--every &lt;seconds&gt;]</p></div>
+<div class="command" id="video"><h3>video</h3><p>One edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/&lt;run&gt;/video/timeline.json and its clips (the record-journey skill writes them): video &lt;slug&gt; check, video &lt;slug&gt; [--no-freeze-cut]. Needs ffmpeg and PHP GD</p></div>
+<div class="command" id="doors"><h3>doors</h3><p>The one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project&#039;s own under &quot;one_way&quot;): doors lists them, doors test &quot;&lt;command&gt;&quot; says whether a command goes through one</p></div>
+<div class="command" id="hook"><h3>hook</h3><p>Called by a coding tool&#039;s own hooks (written by `muster update`): hook pre|tool|stop --tool &lt;tool&gt;</p></div>
+<div class="command" id="task"><h3>task</h3><p>Task list shows the open tasks and marks the ones whose branch is merged; task close &lt;slug&gt; stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task (&quot;cleanup&quot;: &quot;auto&quot; in project/muster.json does that whenever a task starts or the list is shown)</p></div>
+<div class="command" id="pattern"><h3>pattern</h3><p>The log of repeated work: pattern add &lt;key&gt; &quot;&lt;what was done&gt;&quot; [--repo &lt;repo&gt;] [--kind defect|correction], pattern check &lt;key&gt; --guard &quot;&lt;test or gate&gt;&quot; --failing &quot;&lt;line&gt;&quot; (a correction given twice needs a check), pattern list, pattern suggest, pattern skill &lt;key&gt; (writes a draft skill), pattern dismiss &lt;key&gt; --reason &quot;&lt;why&gt;&quot;</p></div>
+<div class="command" id="skill"><h3>skill</h3><p>Skill used &lt;name&gt; records a use; skill list shows each skill with its source and how often it was used</p></div>
+<div class="command" id="secrets"><h3>secrets</h3><p>Secrets status: the scanner and each repo&#039;s commit guard; secrets guard [&lt;repo&gt;] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [&lt;repo&gt;]: remove it; secrets scan [&lt;repo&gt;]: scan full git history</p></div>
+<div class="command" id="audit"><h3>audit</h3><p>Audit leads &lt;repo&gt;: places a reviewer should look, by pattern; audit deps &lt;repo&gt;: dependency advisories; audit score: the rules against the planted fixture; audit record &lt;slug&gt; &quot;&lt;title&gt;&quot;: a private finding file in the run folder; audit records &lt;slug&gt;: which records have a part unfilled</p></div>
+<div class="command" id="self-update"><h3>self-update</h3><p>Update the installed Muster core</p></div>
+<div class="command" id="version"><h3>version</h3><p>Print the installed version</p></div>
+  </main>
+  <footer>Muster is open source under the MIT licence: <a href="https://github.com/Rahat89/muster">github.com/Rahat89/muster</a>. This page is built from the repo by <code>bin/build-site</code>.</footer>
+</div>
+<script src="site.js"></script>
+</body>
+</html>
