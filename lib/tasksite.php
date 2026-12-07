@@ -198,7 +198,9 @@ function cmd_work(array $opts): int
         stop("$from is not a commit in $repo. Name the starting point with --from <ref>.", 2);
     }
     @mkdir(dirname($path), 0777, true);
-    $branch = isset($opts['branch']) ? (string) $opts['branch'] : null;
+    // --branch can be repeated for `muster init`; here the last one named is the task's branch.
+    $named = (array) ($opts['branch'] ?? []);
+    $branch = $named ? (string) end($named) : null;
     if ($branch === null) {
         $cmd = ['git', 'worktree', 'add', '-q', '--detach', $path, $from];
     } elseif (run(['git', 'rev-parse', '--verify', '-q', "refs/heads/$branch"], $main)[0] === 0) {
