@@ -91,8 +91,10 @@ always gets the separate review, at any size.
 
 A task that runs while another is open in the same repo gets its own checkout: `muster work <slug> <repo>
 --branch <name>`. It is a git worktree inside the run folder. The task's checks (`muster check --task`),
-its gate and its site (`muster env up <slug>`) then use it. Remove it when the task is closed, with
-`muster work <slug> <repo> --remove`; one with uncommitted work is never removed for you.
+its gate and its site (`muster env up <slug>`) then use it. Read what `muster work` prints: where the lock
+file is the same as the main checkout's, the installed packages (`node_modules`, `vendor`) are cloned and
+no install is needed; where it says `install`, run the `muster prepare` line it gives. Never link a
+checkout's packages to another checkout's: an install in one would change both.
 
 ## The merge gate
 
@@ -139,10 +141,12 @@ Take the test environment down as soon as the task has been tested (`muster env 
 wait for the merge. A later re-check starts it again.
 
 After the change has landed, or when the developer says the task is done, ask them once whether to close
-it. On yes, run `muster task close <slug>`: it stops anything the task still runs and marks the run
-closed. Never without the yes. `muster task list` shows the tasks still open. Then remove the worktrees
-and anything else the task started,
-say what state the base branch is in, and leave the run folder with its report. Say what was not done.
+it. On yes, run `muster task close <slug>`: it stops anything the task still runs, removes each of its
+checkouts that is clean and whose branch is merged, and marks the run closed. Never without the yes,
+unless the project set `"cleanup": "auto"`. Read its lines: a checkout it kept has uncommitted work or an
+unmerged branch, and you say so. `muster task list` shows the tasks still open and marks the merged ones.
+Then say what state the base branch is in, and leave the run folder with its report. Say what was not
+done.
 
 ## Continuing a task
 

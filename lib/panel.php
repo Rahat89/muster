@@ -231,6 +231,7 @@ function panel_data(string $ws, array $config, array $opts): array
         ];
         [$reviewed, $line] = review_state($currentDir, $run);
         $current['review'] = ['ok' => $reviewed, 'text' => $line];
+        $current['merged'] = task_merged($ws, $config, $run);
         $connected = connected_state($config, $run);
         $current['connected'] = $connected === null ? null : ['ok' => $connected[0], 'text' => $connected[1]];
         $need = needed_level($run);
@@ -260,7 +261,7 @@ function panel_data(string $ws, array $config, array $opts): array
             $waiting[] = ['task' => basename($dir), 'text' => (string) $line];
         }
         if ($dir !== $currentDir) {
-            $tasks[] = ['run' => basename($dir), 'slug' => $run['slug'] ?? basename($dir), 'decision' => $run['decision'] ?? null, 'step' => $run['step']['text'] ?? null, 'step_at' => $run['step']['at'] ?? null];
+            $tasks[] = ['run' => basename($dir), 'slug' => $run['slug'] ?? basename($dir), 'decision' => $run['decision'] ?? null, 'step' => $run['step']['text'] ?? null, 'step_at' => $run['step']['at'] ?? null, 'merged' => task_merged($ws, $config, $run)];
         }
     }
     foreach (decisions($ws) as $row) {
@@ -323,6 +324,9 @@ function panel_text(array $p, bool $color): string
         if ($cur['decision'] !== null) {
             $lines[] = '  report: ' . $cur['decision'];
         }
+        if ($cur['merged']) {
+            $lines[] = '  ' . $c('32', 'merged') . $dim('  its branch is in the base branch: muster task close ' . $cur['slug']);
+        }
     }
 
     $lines[] = '';
@@ -364,7 +368,7 @@ function panel_text(array $p, bool $color): string
     $lines[] = '';
     $lines[] = $head('OTHER TASKS') . ($p['tasks'] ? $dim(' (' . count($p['tasks']) . ')') : '');
     foreach ($p['tasks'] as $task) {
-        $lines[] = '  ' . $task['slug'] . $dim('  ' . ($task['step'] ?? ($task['decision'] ?? 'no step yet')));
+        $lines[] = '  ' . $task['slug'] . $dim('  ' . ($task['step'] ?? ($task['decision'] ?? 'no step yet'))) . ($task['merged'] ? '  ' . $c('32', 'merged, close it') : '');
     }
     if (!$p['tasks']) {
         $lines[] = $dim('  None.');

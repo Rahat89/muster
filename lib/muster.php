@@ -37,7 +37,7 @@ const COMMANDS = [
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
-    'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>], or --remove',
+    'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>] [--no-clone], or --remove. Installed packages (node_modules, vendor) are cloned from the main checkout when the lock file is the same, so no install is needed and the checkout stays small',
     'propose' => 'setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose <repo> [--write]',
     'verify' => 'a fix: record that the report was checked against the code, and the test seen failing first: verify <slug> add "<report>" <confirmed|narrower|not-reproduced|owner-call> --evidence "<proof>"; verify <slug> failing "<line>"; verify <slug> untestable "<reason>"',
     'consumers' => 'a project with several repos: look for what a task changes (an endpoint, a field, a hook, a setting) in every repo, and rule on each repo outside the task that uses it: consumers <slug> search "<name>"; consumers <slug> verdict <repo> "<name>" <not-affected|affected|unknown> --evidence "<proof>"; consumers <slug> none --reason "<why nothing leaves the repo>"; the gate needs it for every task above trivial',
@@ -51,9 +51,10 @@ const COMMANDS = [
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
+    'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
-    'task' => 'task list shows the open tasks; task close <slug> stops its test sites and marks it closed',
+    'task' => 'task list shows the open tasks and marks the ones whose branch is merged; task close <slug> stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task ("cleanup": "auto" in project/muster.json does that whenever a task starts or the list is shown)',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect|correction], pattern check <key> --guard "<test or gate>" --failing "<line>" (a correction given twice needs a check), pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
     'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
@@ -73,6 +74,7 @@ require_once __DIR__ . '/habits.php';
 require_once __DIR__ . '/propose.php';
 require_once __DIR__ . '/tasksite.php';
 require_once __DIR__ . '/panel.php';
+require_once __DIR__ . '/video.php';
 
 class Stop extends \Exception
 {
@@ -141,7 +143,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -622,7 +624,7 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel'], true) ? null : watch_start($opts);
@@ -635,6 +637,8 @@ function main(array $argv): int
                 return cmd_step($opts);
             case 'panel':
                 return cmd_panel($opts);
+            case 'video':
+                return cmd_video($opts);
             case 'doors':
                 return cmd_doors($opts);
             case 'hook':
