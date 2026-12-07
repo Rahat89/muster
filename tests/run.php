@@ -2379,6 +2379,44 @@ for ($i = 0; $i < 40 && preg_match('/running/i', muster($zcore, $zws2, 'read', '
 [$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard'], $zws2, "\n");
 check('the wizard refuses a folder that is already a workspace', $code !== 0 && str_contains($out, 'already a Muster workspace'), $out);
 
+// The wizard's questions are laid out to be read: a numbered step, one branch per line, the usual branches first.
+$bRemote = "$tmp/remotes/many-branches";
+put("$bRemote/README.md", "# many\n");
+git($bRemote, 'init', '-q', '-b', 'main');
+git($bRemote, 'add', '-A');
+git($bRemote, 'commit', '-q', '-m', 'init');
+// Oldest first: feat-01 is the oldest, feat-12 the newest; dev and staging are older than all of them.
+foreach (array_merge(['staging', 'dev'], array_map(fn ($i) => sprintf('feat-%02d', $i), range(1, 12))) as $i => $branch) {
+    git($bRemote, 'checkout', '-q', '-b', $branch, 'main');
+    $when = date('c', strtotime('2026-01-01') + $i * 86400);
+    run(['env', "GIT_COMMITTER_DATE=$when", "GIT_AUTHOR_DATE=$when", 'git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', "work on $branch"], $bRemote);
+}
+git($bRemote, 'checkout', '-q', 'main');
+$bws = "$tmp/ws-branches";
+mkdir($bws);
+// name, branch: "m" for all, then number 13; mode, tools, 3 links, roles n, guard n, reader, model, later
+$answers = implode("\n", ['', 'm', '13', 'setup', 'claude', '', '', '', 'n', 'n', '', '', 'later']) . "\n";
+[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard', '--repo', $bRemote], $bws, $answers);
+check('the wizard still runs to its end with the new layout', $code === 0 && is_file("$bws/project/muster.json"), $out);
+$first = substr($out, 0, (int) strpos($out, 'show all'));
+preg_match_all('/^\s+(\d+)\s+(\S+)/m', $first, $rows);
+check('branches are listed one per line, each with a number', count($rows[1]) === 10 && $rows[1][0] === '1', $first);
+check('the default branch comes first, then dev and staging, before any other branch', array_slice($rows[2], 0, 3) === ['main', 'dev', 'staging'], json_encode($rows[2]));
+check('after those, the branches worked on most recently, newest first, ten in all', array_slice($rows[2], 3) === ['feat-12', 'feat-11', 'feat-10', 'feat-09', 'feat-08', 'feat-07', 'feat-06'], json_encode($rows[2]));
+check('with more than ten branches the wizard offers to show all of them, and says how many', (bool) preg_match('/^\s+m\s+show all 15 branches/m', $out), $out);
+$all = substr($out, (int) strpos($out, 'show all'));
+check('answering m lists every branch, still one per line', (bool) preg_match('/^\s+15\s+feat-01/m', $all) && (bool) preg_match('/^\s+13\s+feat-03/m', $all), $all);
+check('a branch is picked by its number', trim(git("$bws/repos/many-branches", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'feat-03' && (json_decode((string) file_get_contents("$bws/project/muster.json"), true)['repos'][0]['base'] ?? null) === 'feat-03', $out);
+check('every question carries its place in the series and a title on its own line', (bool) preg_match('/^\s*1\/10\s+Project name/m', $out) && (bool) preg_match('/^\s*3\/10\s+Working branch/m', $out) && (bool) preg_match('/^\s*4\/10\s+Mode/m', $out) && (bool) preg_match('/^\s*10\/10\s+Read the project/m', $out), $out);
+check('a question is separated from the one before it by an empty line', (bool) preg_match('/\n\n\s*4\/10\s+Mode/', $out) && (bool) preg_match('/\n\n\s*5\/10\s+Coding tools/', $out), $out);
+check('a repo with nothing to propose is not asked about checks, and the wizard says why', (bool) preg_match('/7\/10\s+Checks/', $out) && (bool) preg_match('/nothing.*found/i', $out) && !str_contains($out, 'Write these checks for many-branches?'), $out);
+check('no colour codes are printed when the output is not a terminal', !str_contains($out, "\033["), $out);
+$bws2 = "$tmp/ws-branches2";
+mkdir($bws2);
+$answers = implode("\n", ['', 'no-such-branch', 'feat-12', 'setup', 'claude', '', '', '', 'n', 'n', '', '', 'later']) . "\n";
+[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard', '--repo', $bRemote], $bws2, $answers);
+check('a branch that does not exist is asked again, not a reason to stop', $code === 0 && (bool) preg_match('/no branch called no-such-branch/i', $out) && trim(git("$bws2/repos/many-branches", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'feat-12', $out);
+
 // Without the wizard: flags only, no questions, and the branch as a flag.
 $zws3 = "$tmp/ws-flags";
 mkdir($zws3);
