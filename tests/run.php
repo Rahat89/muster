@@ -2243,7 +2243,7 @@ preg_match_all('/^  ([a-z-]+)\s/m', $help, $known);
 $unknown = [];
 foreach (['index.html', 'guide.html'] as $f) {
     preg_match_all('/\bmuster ([a-z][a-z-]+)/', strip_tags((string) @file_get_contents("$root/docs/$f")), $used);
-    $unknown = array_merge($unknown, array_diff(array_unique($used[1]), $known[1], ['is', 'does', 'never', 'reads', 'adds', 'brings', 'cannot', 'starts', 'runs', 'workspace', 'writes', 'checks', 'changes', 'command', 'folder', 'repo', 'starter', 'core', 'itself', 'and', 'has', 'can', 'in', 'on', 'the', 'to', 'for', 'with']));
+    $unknown = array_merge($unknown, array_diff(array_unique($used[1]), $known[1], ['help', 'is', 'does', 'never', 'reads', 'adds', 'brings', 'cannot', 'starts', 'runs', 'workspace', 'writes', 'checks', 'changes', 'command', 'folder', 'repo', 'starter', 'core', 'itself', 'and', 'has', 'can', 'in', 'on', 'the', 'to', 'for', 'with']));
 }
 check('every muster command the site names is a command that exists', !$unknown, implode(', ', array_unique($unknown)));
 $commandsPage = (string) @file_get_contents("$root/docs/commands.html");

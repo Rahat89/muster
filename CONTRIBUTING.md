@@ -22,4 +22,7 @@ it before changing anything.
 - Tests: `php tests/run.php` (set `MUSTER_TESTS_NO_DOCKER=1` to skip the ones that need Docker, `MUSTER_TESTS_NO_VIDEO=1` the ones that render a film with ffmpeg). A feature's
   tests are committed and seen failing before its code. The panel docked in Claude Code has its own:
   `claude plugin validate templates/panel/claude` and `claude plugin test templates/panel/claude`.
+- The documentation site is the `docs/` folder, served by GitHub Pages. `docs/guide.html` and
+  `docs/commands.html` are built from `docs/GUIDE.md` and the command list: after changing either, run
+  `php bin/build-site` and commit the result. The tests fail when a built page is stale.
 - Writing style: plain and direct, no em dashes.
