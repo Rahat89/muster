@@ -24,7 +24,7 @@ const TOOL_ALIASES = ['antigravity' => 'gemini', 'agy' => 'gemini'];
 const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) only in a folder it trusts: answer its trust question on first open, or run `codex exec --trust` here once. Without that it ignores them and says nothing. Its hooks (.codex/hooks.json, which keep the panel\'s step current) run only after you approve them once inside Codex: type /hooks there.';
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
-    'init' => 'create a workspace in this folder: --repo <git link> (repeat), --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir',
+    'init' => 'create a workspace in this folder. With no flags it asks everything, one question at a time (the repos, each one\'s working branch, the mode, the tools, the checks, the roles) and ends by offering to read the project in the background; --wizard does the same anywhere. With flags it asks nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
@@ -51,6 +51,7 @@ const COMMANDS = [
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
+    'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
     'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
@@ -75,6 +76,7 @@ require_once __DIR__ . '/propose.php';
 require_once __DIR__ . '/tasksite.php';
 require_once __DIR__ . '/panel.php';
 require_once __DIR__ . '/video.php';
+require_once __DIR__ . '/read.php';
 
 class Stop extends \Exception
 {
@@ -142,8 +144,8 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work'];
+    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -407,19 +409,72 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
     return $report;
 }
 
+/**
+ * Write a new workspace: its config, its project files, what Muster generates for each tool, and its own
+ * git repo. With $clone the repos are cloned too. $entries is keyed by repo name.
+ */
+function create_workspace(string $ws, string $name, array $entries, array $links, array $tools, string $mode, bool $clone): void
+{
+    write_json("$ws/project/muster.json", [
+        'name' => $name,
+        'repos' => array_values($entries),
+        'links' => $links,
+        'tools' => $tools,
+        'mode' => $mode,
+        'merge_gate' => $mode === 'vigilant' ? 'project' : 'reviewed-pr',
+        'roles' => new \stdClass(),
+    ]);
+    if ($mode === 'vigilant') {
+        write_file("$ws/project/workflow.md", (string) file_get_contents(core_dir() . '/templates/workspace/project/workflow.md'));
+    }
+    foreach (missing_project_files($ws) as $file => $rel) {
+        if ($file !== 'rules') {
+            write_file("$ws/$rel", (string) file_get_contents(template_path($file)));
+        }
+    }
+    foreach (['cards', 'skills'] as $d) {
+        write_file("$ws/project/$d/.gitkeep", '');
+    }
+    write_file("$ws/project/rules.md", (string) file_get_contents(core_dir() . '/templates/workspace/rules.md'));
+
+    $ignore = is_file("$ws/.gitignore") ? (string) file_get_contents("$ws/.gitignore") : '';
+    foreach (['repos/', 'runs/', '.env', '.DS_Store'] as $line) {
+        if (!preg_match('/^' . preg_quote($line, '/') . '$/m', $ignore)) {
+            $ignore = ($ignore === '' ? '' : rtrim($ignore, "\n") . "\n") . "$line\n";
+        }
+    }
+    write_file("$ws/.gitignore", $ignore);
+
+    foreach (sync_generated($ws, $tools, false, false) as $line) {
+        out($line);
+    }
+
+    if (!is_dir("$ws/.git")) {
+        run(['git', 'init', '-q'], $ws);
+    }
+    foreach ($clone ? $entries : [] as $repo) {
+        if (is_dir("$ws/{$repo['path']}")) {
+            out("exists   {$repo['path']}");
+            continue;
+        }
+        @mkdir("$ws/repos", 0777, true);
+        [$code, $output] = run(['git', 'clone', '-q', $repo['url'], "$ws/{$repo['path']}"]);
+        out($code === 0 ? "cloned   {$repo['path']}" : "FAILED   clone of {$repo['url']}: $output");
+    }
+}
+
 function cmd_init(array $opts): int
 {
     $ws = workspace_dir($opts, false);
     if (is_file("$ws/project/muster.json")) {
         stop("$ws is already a Muster workspace (project/muster.json exists). Use `muster update`.");
     }
+    // With no flags at a terminal, or with --wizard, everything is asked.
+    if (!empty($opts['wizard']) || (interactive() && !array_diff(array_keys($opts), ['dir']))) {
+        return wizard_init($ws, $opts);
+    }
 
     $repos = $opts['repo'] ?? [];
-    if (!$repos && interactive()) {
-        while (($link = ask('Repo link (empty to finish)')) !== '') {
-            $repos[] = $link;
-        }
-    }
     if (!$repos) {
         stop('at least one repo is needed: --repo <git link> (repeat it for each repo)', 2);
     }
@@ -446,53 +501,22 @@ function cmd_init(array $opts): int
         }
         $entries[$name] = ['name' => $name, 'url' => $url, 'path' => "repos/$name"];
     }
-
-    write_json("$ws/project/muster.json", [
-        'name' => $opts['name'] ?? basename($ws),
-        'repos' => array_values($entries),
-        'links' => $links,
-        'tools' => $tools,
-        'mode' => $mode,
-        'merge_gate' => $mode === 'vigilant' ? 'project' : 'reviewed-pr',
-        'roles' => new \stdClass(),
-    ]);
-    if ($mode === 'vigilant') {
-        write_file("$ws/project/workflow.md", (string) file_get_contents(core_dir() . '/templates/workspace/project/workflow.md'));
-    }
-    foreach (missing_project_files($ws) as $name => $rel) {
-        if ($name !== 'rules') {
-            write_file("$ws/$rel", (string) file_get_contents(template_path($name)));
+    // --branch <repo>=<branch>: the branch the work happens on, when it is not the remote's default.
+    $branches = [];
+    foreach ((array) ($opts['branch'] ?? []) as $spec) {
+        [$repo, $branch] = explode('=', (string) $spec, 2) + [null, null];
+        if ($branch === null || !isset($entries[$repo])) {
+            stop("--branch takes <repo>=<branch> for a repo of this project; got \"$spec\"", 2);
         }
-    }
-    foreach (['cards', 'skills'] as $d) {
-        write_file("$ws/project/$d/.gitkeep", '');
-    }
-    write_file("$ws/project/rules.md", (string) file_get_contents(core_dir() . '/templates/workspace/rules.md'));
-
-    $ignore = is_file("$ws/.gitignore") ? (string) file_get_contents("$ws/.gitignore") : '';
-    foreach (['repos/', 'runs/', '.env', '.DS_Store'] as $line) {
-        if (!preg_match('/^' . preg_quote($line, '/') . '$/m', $ignore)) {
-            $ignore = ($ignore === '' ? '' : rtrim($ignore, "\n") . "\n") . "$line\n";
-        }
-    }
-    write_file("$ws/.gitignore", $ignore);
-
-    foreach (sync_generated($ws, $tools, false, false) as $line) {
-        out($line);
+        $branches[$repo] = $branch;
+        $entries[$repo]['base'] = $branch;
     }
 
-    if (!is_dir("$ws/.git")) {
-        run(['git', 'init', '-q'], $ws);
-    }
-    if (empty($opts['no-clone'])) {
-        foreach ($entries as $repo) {
-            if (is_dir("$ws/{$repo['path']}")) {
-                out("exists   {$repo['path']}");
-                continue;
-            }
-            @mkdir("$ws/repos", 0777, true);
-            [$code, $output] = run(['git', 'clone', '-q', $repo['url'], "$ws/{$repo['path']}"]);
-            out($code === 0 ? "cloned   {$repo['path']}" : "FAILED   clone of {$repo['url']}: $output");
+    create_workspace($ws, (string) ($opts['name'] ?? basename($ws)), $entries, $links, $tools, $mode, empty($opts['no-clone']));
+    foreach ($branches as $repo => $branch) {
+        if (is_dir("$ws/repos/$repo")) {
+            use_branch("$ws/repos/$repo", $repo, $branch);
+            out("branch   $repo is on $branch");
         }
     }
 
@@ -624,10 +648,10 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
-        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel'], true) ? null : watch_start($opts);
+        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read'], true) ? null : watch_start($opts);
         switch ($command) {
             case 'mode':
                 return cmd_mode($opts);
@@ -637,6 +661,8 @@ function main(array $argv): int
                 return cmd_step($opts);
             case 'panel':
                 return cmd_panel($opts);
+            case 'read':
+                return cmd_read($opts);
             case 'video':
                 return cmd_video($opts);
             case 'doors':

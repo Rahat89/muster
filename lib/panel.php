@@ -264,6 +264,10 @@ function panel_data(string $ws, array $config, array $opts): array
             $tasks[] = ['run' => basename($dir), 'slug' => $run['slug'] ?? basename($dir), 'decision' => $run['decision'] ?? null, 'step' => $run['step']['text'] ?? null, 'step_at' => $run['step']['at'] ?? null, 'merged' => task_merged($ws, $config, $run)];
         }
     }
+    $reading = job_state($ws);
+    foreach ($reading['state'] === 'done' ? to_confirm($ws) : [] as $line) {
+        $waiting[] = ['task' => null, 'text' => "To confirm from the reading: $line"];
+    }
     foreach (decisions($ws) as $row) {
         if ($row['status'] === 'open') {
             $waiting[] = ['task' => null, 'text' => "{$row['id']}: {$row['text']}" . ($row['notes'] !== '' ? " ({$row['notes']})" : '')];
@@ -283,6 +287,7 @@ function panel_data(string $ws, array $config, array $opts): array
 
     return [
         'project' => $config['name'] ?? null, 'mode' => mode_of($config), 'generated' => date('c'),
+        'reading' => ['state' => $reading['state'], 'started' => $reading['started'] ?? null, 'reason' => $reading['reason'] ?? null, 'required' => !empty($config['read']['required'])],
         'current' => $current, 'waiting' => $waiting, 'checks' => $checks, 'sites' => $sites, 'tasks' => $tasks,
         'repos' => array_map(fn ($repo) => panel_repo($ws, $repo), array_values($config['repos'] ?? [])),
     ];
@@ -306,6 +311,14 @@ function panel_text(array $p, bool $color): string
     $dim = fn (string $text): string => $c('2', $text);
     $lines = [$c('1', 'MUSTER') . '  ' . ($p['project'] ?? '') . $dim('  ' . $p['mode'] . ' mode, ' . date('H:i:s')), ''];
 
+    $reading = $p['reading'];
+    if ($reading['state'] === 'running') {
+        $lines[] = $c('1;33', 'READING THE PROJECT') . $dim('  since ' . date('H:i', (int) strtotime((string) $reading['started'])) . '. No task can start until it is done: muster read status');
+        $lines[] = '';
+    } elseif ($reading['required'] && $reading['state'] !== 'done') {
+        $lines[] = $c('1;31', 'PROJECT NOT READ') . $dim('  ' . ($reading['state'] === 'failed' ? 'the last reading failed: ' . $reading['reason'] : 'no task can start before it') . '. Start it: muster read');
+        $lines[] = '';
+    }
     $lines[] = $head('CURRENT TASK');
     $cur = $p['current'];
     if ($cur === null) {

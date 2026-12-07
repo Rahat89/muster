@@ -326,6 +326,7 @@ function cmd_run(array $opts): int
         out("Build:   $build");
         return 0;
     }
+    read_gate($ws, $config);
     $build = who_builds($config, $facts['size'] ?? null);
     $date = date('Y-m-d');
     $dir = "$ws/runs/$date-$slug";
