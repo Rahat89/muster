@@ -2130,6 +2130,108 @@ if (!$hasVideo) {
     check('nothing is left behind but the film, the poster, the sheet, the take and the timeline', !glob("$vdir/video/.build*") && !glob("$vdir/video/seg-*"));
 }
 
+echo "a task's checkout: packages cloned from the main one, and removed once its branch is merged\n";
+$wRemote = "$tmp/remotes/shop-web";
+put("$wRemote/package.json", json_encode(['name' => 'shop-web', 'scripts' => ['test' => 'true']]));
+put("$wRemote/package-lock.json", "{\"lockfileVersion\": 3, \"v\": 1}\n");
+put("$wRemote/app/package.json", json_encode(['name' => 'shop-app']));
+put("$wRemote/app/package-lock.json", "{\"lockfileVersion\": 3, \"app\": 1}\n");
+put("$wRemote/composer.json", json_encode(['name' => 'shop/web']));
+put("$wRemote/composer.lock", "{\"packages\": []}\n");
+put("$wRemote/.gitignore", "node_modules/\nvendor/\n");
+git($wRemote, 'init', '-q', '-b', 'main');
+git($wRemote, 'add', '-A');
+git($wRemote, 'commit', '-q', '-m', 'init');
+$wcore = fresh_core('core-clone');
+$wws = "$tmp/ws-clone";
+mkdir($wws);
+muster($wcore, $wws, 'init', '--name', 'shop', '--repo', $wRemote, '--tool', 'claude');
+$wmain = "$wws/repos/shop-web";
+put("$wmain/node_modules/left-pad/index.js", "module.exports = 1\n");
+put("$wmain/app/node_modules/dayjs/index.js", "module.exports = 2\n");
+put("$wmain/vendor/autoload.php", "<?php\n");
+muster($wcore, $wws, 'run', 'task-a', '--repo', 'shop-web', '--size', 'small');
+[$code, $out] = muster($wcore, $wws, 'work', 'task-a', 'shop-web', '--branch', 'feat/a');
+$wa = glob("$wws/runs/*-task-a")[0] . '/work/shop-web';
+$cloned = is_file("$wa/node_modules/left-pad/index.js");
+check('work says, for each package folder of the main checkout, whether it was cloned or needs an install', $code === 0 && (bool) preg_match('/node_modules/', $out) && (bool) preg_match('/app\/node_modules/', $out) && (bool) preg_match('/vendor/', $out), $out);
+if ($cloned) {
+    check('with identical lock files the packages are cloned into the checkout: root, a subfolder and vendor', is_file("$wa/app/node_modules/dayjs/index.js") && is_file("$wa/vendor/autoload.php") && (bool) preg_match('/cloned\s+node_modules/', $out), $out);
+    file_put_contents("$wa/node_modules/left-pad/index.js", "module.exports = 'changed in the task'\n");
+    check('the clone is the task\'s own: changing it leaves the main checkout as it was', trim((string) file_get_contents("$wmain/node_modules/left-pad/index.js")) === 'module.exports = 1');
+    check('nothing tracked changes in the checkout because of the clone', trim(git($wa, 'status', '--porcelain')[1]) === '', git($wa, 'status', '--porcelain')[1]);
+    check('work does not ask for an install when everything was cloned', !str_contains($out, 'muster prepare'), $out);
+} else {
+    check('where the file system cannot clone, work says so and asks for the install', (bool) preg_match('/could not be cloned/i', $out) && str_contains($out, 'muster prepare'), $out);
+}
+muster($wcore, $wws, 'run', 'task-b', '--repo', 'shop-web', '--size', 'small');
+git($wmain, 'checkout', '-q', '-b', 'feat/b');
+put("$wmain/package-lock.json", "{\"lockfileVersion\": 3, \"v\": 2}\n");
+git($wmain, 'commit', '-q', '-am', 'bump a package');
+git($wmain, 'checkout', '-q', 'main');
+[$code, $out] = muster($wcore, $wws, 'work', 'task-b', 'shop-web', '--branch', 'feat/b');
+$wb = glob("$wws/runs/*-task-b")[0] . '/work/shop-web';
+check('a checkout whose lock file differs from the main one gets no clone of that folder, and is told to install', $code === 0 && !is_dir("$wb/node_modules") && (bool) preg_match('/install\s+node_modules.*package-lock\.json differs/i', $out) && str_contains($out, 'muster prepare'), $out);
+muster($wcore, $wws, 'run', 'task-c', '--repo', 'shop-web', '--size', 'small');
+[$code, $out] = muster($wcore, $wws, 'work', 'task-c', 'shop-web', '--branch', 'feat/c', '--no-clone');
+check('work --no-clone clones nothing', $code === 0 && !is_dir(glob("$wws/runs/*-task-c")[0] . '/work/shop-web/node_modules'), $out);
+
+// Merged: the task's branch, with its own commits, is in the base branch.
+$tasks = fn () => muster($wcore, $wws, 'task', 'list')[1];
+check('a task whose branch has no commit of its own is not called merged', !preg_match('/task-a.*merged/i', $tasks()), $tasks());
+put("$wa/feature.txt", "work\n");
+git($wa, 'add', 'feature.txt');
+git($wa, 'commit', '-q', '-m', 'feature a');
+check('a task with unmerged commits is not called merged', !preg_match('/task-a.*merged/i', $tasks()), $tasks());
+[$code, $out] = muster($wcore, $wws, 'task', 'close', 'task-a');
+check('closing a task whose branch is not merged keeps its checkout and says why', $code === 0 && is_dir($wa) && (bool) preg_match('/kept.*not merged/i', $out), $out);
+$ra = glob("$wws/runs/*-task-a")[0] . '/run.json';
+$r = json_decode((string) file_get_contents($ra), true);
+unset($r['closed']);
+file_put_contents($ra, json_encode($r));
+git($wmain, 'merge', '-q', '--no-ff', 'feat/a', '-m', 'Merge feat/a');
+git($wmain, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+check('once the branch is in the base branch, task list says the task is merged and can be closed', (bool) preg_match('/task-a.*merged/i', $tasks()), $tasks());
+[$code, $p, $pout] = [0, json_decode(muster($wcore, $wws, 'panel', '--json', '--task', 'task-a')[1], true), ''];
+check('the panel carries it too', ($p['current']['merged'] ?? null) === true, json_encode($p['current'] ?? null));
+put("$wa/scratch.txt", "not committed\n");
+[$code, $out] = muster($wcore, $wws, 'task', 'close', 'task-a');
+check('a merged task with uncommitted files keeps its checkout: work is never removed for you', $code === 0 && is_dir($wa) && (bool) preg_match('/kept.*uncommitted/i', $out), $out);
+unlink("$wa/scratch.txt");
+$r = json_decode((string) file_get_contents($ra), true);
+unset($r['closed']);
+file_put_contents($ra, json_encode($r));
+[$code, $out] = muster($wcore, $wws, 'task', 'close', 'task-a');
+check('closing a merged, clean task removes its checkout, cloned packages and all, and keeps the branch', $code === 0 && !is_dir($wa) && (bool) preg_match('/removed.*work\/shop-web/i', $out) && git($wmain, 'rev-parse', '--verify', '-q', 'refs/heads/feat/a')[0] === 0, $out);
+check('git no longer lists the removed checkout', !str_contains(git($wmain, 'worktree', 'list')[1], 'task-a'), git($wmain, 'worktree', 'list')[1]);
+[$code, $out] = muster($wcore, $wws, 'task', 'close', 'task-c', '--remove-work');
+check('task close --remove-work removes a clean checkout that is not merged, on the developer\'s word', $code === 0 && !is_dir(glob("$wws/runs/*-task-c")[0] . '/work/shop-web'), $out);
+
+// Automatic: off unless the project asks for it.
+git($wb, 'commit', '-q', '--allow-empty', '-m', 'work b');
+git($wmain, 'merge', '-q', '--no-ff', 'feat/b', '-m', 'Merge feat/b');
+git($wmain, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+[$code, $out] = muster($wcore, $wws, 'task', 'list');
+check('by default a merged task is only pointed out, never closed for you', is_dir($wb) && (bool) preg_match('/task-b.*merged/i', $out), $out);
+[$code, $out] = muster($wcore, $wws, 'task', 'sweep');
+check('task sweep closes every merged, clean task and removes its checkout', $code === 0 && !is_dir($wb) && (bool) preg_match('/task-b/', $out) && !empty(json_decode((string) file_get_contents(glob("$wws/runs/*-task-b")[0] . '/run.json'), true)['closed']), $out);
+muster($wcore, $wws, 'run', 'task-d', '--repo', 'shop-web', '--size', 'small');
+muster($wcore, $wws, 'work', 'task-d', 'shop-web', '--branch', 'feat/d', '--no-clone');
+$wd = glob("$wws/runs/*-task-d")[0] . '/work/shop-web';
+git($wd, 'commit', '-q', '--allow-empty', '-m', 'work d');
+git($wmain, 'merge', '-q', '--no-ff', 'feat/d', '-m', 'Merge feat/d');
+git($wmain, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+$wc = json_decode((string) file_get_contents("$wws/project/muster.json"), true);
+$wc['cleanup'] = 'auto';
+$wc['roles'] = new stdClass();
+file_put_contents("$wws/project/muster.json", json_encode($wc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($wcore, $wws, 'run', 'task-e', '--repo', 'shop-web', '--size', 'small');
+check('with "cleanup": "auto", starting a task sweeps the merged ones first and says what it removed', $code === 0 && !is_dir($wd) && (bool) preg_match('/task-d/', $out), $out);
+$wc['cleanup'] = 'sometimes';
+file_put_contents("$wws/project/muster.json", json_encode($wc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($wcore, $wws, 'task', 'list');
+check('an unknown "cleanup" is refused with the two allowed values', $code === 2 && str_contains($out, 'auto') && str_contains($out, 'ask'), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
