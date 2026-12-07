@@ -309,6 +309,12 @@ function cmd_run(array $opts): int
         }
         $facts['type'] = $opts['type'];
     }
+    if (cleanup_mode($config) === 'auto') {
+        // Before a new task starts, the ones whose branch is merged give their checkouts back.
+        foreach (array_filter(sweep_tasks($ws, $config), fn ($l) => !str_starts_with($l, 'Nothing')) as $line) {
+            out($line);
+        }
+    }
     $existing = find_run($ws, $slug);
     if ($existing !== null) {
         $merged = $facts + read_json("$existing/run.json");

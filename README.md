@@ -134,6 +134,14 @@ finds direct use only.
 - **A feature map.** `project/features.md`: every feature as its user meets it, where it is, and the steps
   that show it works. QA follows it.
 
+## Tasks side by side
+
+`muster work <slug> <repo> --branch <name>` gives a task its own checkout, so two tasks never share a
+working tree. Installed packages are cloned from the main checkout when the lock file is the same
+(copy-on-write, so the checkout costs almost no disk and needs no install), never linked. Once the task's
+branch is merged, `muster task close` removes the checkout; `muster task sweep`, or `"cleanup": "auto"`,
+does it for every merged task. Uncommitted work is never removed.
+
 ## Journey films
 
 A recorded test run proves a journey works, but nobody can sit through a raw take. `muster video <slug>`

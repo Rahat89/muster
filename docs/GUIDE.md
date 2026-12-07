@@ -189,8 +189,19 @@ Give each task its own checkout, so two tasks never share a working tree:
 muster work <slug> <repo> --branch <name>   # a git worktree inside the run folder
 muster env up <slug>                        # its own site and database
 muster check --task <slug>                  # the gates, in that checkout
-muster work <slug> <repo> --remove          # after the task is closed
+muster task close <slug>                    # after the merge: removes the checkout too
 ```
+
+- **Small checkouts.** Where the task's lock file is the same as the main checkout's, `muster work` clones
+  `node_modules` and `vendor` from it (copy-on-write: near zero time and disk, and the task's own), and
+  no install is needed. Where the lock file differs it tells you to install. Measured on a Node project
+  with 219 MB of packages: the clone took 4 seconds and 33 MB of disk, a plain copy 16 seconds and 257 MB.
+- **Cleanup after the merge.** `muster task list` and the panel mark a task whose branch is in the base
+  branch. `muster task close <slug>` removes its checkouts that are clean and merged; `muster task sweep`
+  does that for every such task. `"cleanup": "auto"` in `project/muster.json` runs the sweep whenever a
+  task starts or the list is shown. Branches are never removed.
+- A pull request merged by squashing is not seen as merged, because its commits are not in the base
+  branch: close that task with `muster task close <slug> --remove-work`.
 
 A worktree with uncommitted work is never removed for you. A suite that is sensitive to timing can fail
 when two full runs share the machine: run the failing file again alone before reading it as real.
