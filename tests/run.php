@@ -2095,6 +2095,38 @@ if (!$hasVideo) {
     $vtl($long);
     [$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
     check('a "look_for" too long to read in the caption bar is a warning, with its length', $code === 0 && (bool) preg_match('/WARN.*look_for.*\d+ characters/i', $out), $out);
+    // What a good film adds: where we are, a caption for each moment, and what changed, side by side.
+    $rich = $goodTimeline;
+    $rich['steps'][0]['where'] = 'the booking page';
+    $rich['steps'][1]['where'] = 'the admin';
+    $rich['steps'][1]['moments'] = [['at' => 5, 'text' => 'The customer picks the 10:00 slot.'], ['at' => 17, 'text' => 'The confirmation names 10:00.']];
+    $shot = imagecreatetruecolor(400, 240);
+    imagefilledrectangle($shot, 0, 0, 400, 240, imagecolorallocate($shot, 240, 240, 240));
+    imagepng($shot, "$vdir/video/before.png");
+    imagepng($shot, "$vdir/video/after.png");
+    $rich['comparisons'] = [['title' => 'The slot is taken after the booking', 'expected' => 'The 10:00 slot is free before and marked taken after.',
+        'left' => ['label' => 'Before', 'image' => 'before.png'], 'right' => ['label' => 'After', 'image' => 'after.png'], 'result' => 'match', 'how' => 'Read from the slot list on both screens.']];
+    $vtl($rich);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot');
+    $info = json_decode(run(['ffprobe', '-v', 'error', '-show_chapters', '-show_entries', 'format=duration', '-of', 'json', $film])[1], true);
+    $len4 = (float) ($info['format']['duration'] ?? 0);
+    check('a comparison adds its own card: the film is about 6 seconds longer', $code === 0 && $len4 >= 22 && $len4 <= 26, "film is $len4 s\n$out");
+    $titles = array_map(fn ($c) => $c['tags']['title'] ?? '', $info['chapters'] ?? []);
+    check('the film has chapters a player can jump to: one per step, the comparisons and the result', in_array('1. Open the booking form', $titles, true) && in_array('2. Save the booking', $titles, true) && (bool) preg_grep('/compar|changed/i', $titles) && (bool) preg_grep('/Result/i', $titles), json_encode($titles));
+    $card = $pixel($len4 - 8.0, 1500, 160);
+    check('the comparison card says MATCH in green', $card['green'] > 120 && $card['green'] > $card['red'] + 40, json_encode($card));
+    $rich['comparisons'][0]['right']['image'] = 'nowhere.png';
+    $rich['comparisons'][0]['result'] = 'same-ish';
+    $rich['steps'][1]['moments'][] = ['at' => 99, 'text' => 'Too late.'];
+    $vtl($rich);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
+    check('a comparison with a missing picture or an unknown result, and a moment outside its step, are problems', $code === 1 && str_contains($out, 'nowhere.png') && str_contains($out, 'match or differs') && (bool) preg_match('/moment.*outside/i', $out), $out);
+    $rich['comparisons'][0]['right']['image'] = 'after.png';
+    $rich['comparisons'][0]['result'] = 'differs';
+    array_pop($rich['steps'][1]['moments']);
+    $vtl($rich);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot');
+    check('a comparison that differs makes the film NOT PROVEN even when every step passed', $code === 0 && str_contains($out, 'NOT PROVEN'), $out);
     check('nothing is left behind but the film, the poster, the sheet, the take and the timeline', !glob("$vdir/video/.build*") && !glob("$vdir/video/seg-*"));
 }
 
