@@ -24,7 +24,7 @@ const TOOL_ALIASES = ['antigravity' => 'gemini', 'agy' => 'gemini'];
 const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) only in a folder it trusts: answer its trust question on first open, or run `codex exec --trust` here once. Without that it ignores them and says nothing. Its hooks (.codex/hooks.json, which keep the panel\'s step current) run only after you approve them once inside Codex: type /hooks there.';
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
-    'init' => 'create a workspace in this folder. With no flags it asks everything, one question at a time (the repos, each one\'s working branch, the mode, the tools, the checks, the roles) and ends by offering to read the project in the background; --wizard does the same anywhere. With flags it asks nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir',
+    'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
@@ -51,6 +51,7 @@ const COMMANDS = [
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
+    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup done (refused while a repo has no working branch or no card). No task starts while the setup is pending',
     'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
     'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
@@ -77,6 +78,7 @@ require_once __DIR__ . '/tasksite.php';
 require_once __DIR__ . '/panel.php';
 require_once __DIR__ . '/video.php';
 require_once __DIR__ . '/read.php';
+require_once __DIR__ . '/setup.php';
 
 class Stop extends \Exception
 {
@@ -469,9 +471,9 @@ function cmd_init(array $opts): int
     if (is_file("$ws/project/muster.json")) {
         stop("$ws is already a Muster workspace (project/muster.json exists). Use `muster update`.");
     }
-    // With no flags at a terminal, or with --wizard, everything is asked.
+    // With no flags at a terminal (or with --wizard): the repo links, then the coding tool, where the setup happens.
     if (!empty($opts['wizard']) || (interactive() && !array_diff(array_keys($opts), ['dir']))) {
-        return wizard_init($ws, $opts);
+        return ask_init($ws, $opts);
     }
 
     $repos = $opts['repo'] ?? [];
@@ -527,8 +529,8 @@ function cmd_init(array $opts): int
         out('Not given, left empty in project/muster.json: ' . implode(', ', $missing) . ' link');
     }
     out($mode === 'vigilant'
-        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: muster read (a coding tool reads the project in the background and fills project/cards and project/workflow.md), or open your coding tool here and run the read-project skill.'
-        : 'Next: muster read (a coding tool reads the project in the background), then open your coding tool in this folder and run the setup skill.');
+        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: open your coding tool in this folder and say: ' . SETUP_SENTENCE
+        : 'Next: open your coding tool in this folder and say: ' . SETUP_SENTENCE);
     return 0;
 }
 
@@ -648,10 +650,10 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
-        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read'], true) ? null : watch_start($opts);
+        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
         switch ($command) {
             case 'mode':
                 return cmd_mode($opts);
@@ -661,6 +663,8 @@ function main(array $argv): int
                 return cmd_step($opts);
             case 'panel':
                 return cmd_panel($opts);
+            case 'setup':
+                return cmd_setup($opts);
             case 'read':
                 return cmd_read($opts);
             case 'video':

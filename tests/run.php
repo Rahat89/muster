@@ -1061,7 +1061,7 @@ check('skill used records a use of a skill', $code === 0 && count(array_filter(e
 [$code, $out] = muster($core, $pws, 'skill', 'used', 'no-such-skill');
 check('a use of a skill that does not exist is refused', $code === 2, $out);
 [$code, $out] = muster($core, $pws, 'skill', 'list');
-check('skill list shows each skill with where it comes from and how often it was used', $code === 0 && (bool) preg_match('/read-project\s+core\s+2\b/', $out) && (bool) preg_match('/bump-plugin-version\s+project\s+0\b/', $out) && (bool) preg_match('/setup\s+core\s+0\b.*never/', $out), $out);
+check('skill list shows each skill with where it comes from and how often it was used', $code === 0 && (bool) preg_match('/read-project\s+core\s+2\b/', $out) && (bool) preg_match('/bump-plugin-version\s+project\s+0\b/', $out) && (bool) preg_match('/setup-project\s+core\s+0\b.*never/', $out), $out);
 $cfg['skills_off'] = ['blog-post'];
 file_put_contents("$pws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 check('before it is switched off, the core skill is in the workspace', is_dir("$pws/.claude/skills/blog-post"));

@@ -129,4 +129,4 @@ list. This is the file a new session reads first.
 
 Report in a few lines: the cards written, what is in "Not found", and anything a developer should confirm
 because the sources disagree (for example a version in one file and a different one in another: give both,
-do not pick). Do not propose changes to the project here; that is the `setup` skill's next step.
+do not pick). Do not propose changes to the project here; that is the `setup-project` skill's next step.

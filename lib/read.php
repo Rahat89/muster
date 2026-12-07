@@ -1,6 +1,6 @@
 <?php
 /**
- * Reading a project in the background, and the setup wizard that ends by offering it.
+ * Reading a project in the background.
  *
  * Reading the repos and writing the cards is judgement work, so a coding tool does it, not Muster. This
  * file starts that tool without a window, keeps a record of how it went, and stops a task from starting
@@ -67,6 +67,7 @@ function to_confirm(string $ws): array
 /** Stop a task from starting while the project is being read, or before a required reading is done. */
 function read_gate(string $ws, array $config): void
 {
+    setup_gate($config);
     $state = job_state($ws);
     if ($state['state'] === 'running') {
         stop('This project is still being read (started ' . date('H:i', strtotime((string) $state['started'])) . ', ' . took((string) $state['started']) . ' ago). A task starts when the reading is done. See how far it is: muster read status', 1);
@@ -268,7 +269,7 @@ function cmd_read(array $opts): int
     return 0;
 }
 
-// ---------------------------------------------------------------- the wizard
+// ---------------------------------------------------------------- questions and branches
 
 /** Ask one question. Enter takes the default. */
 function ask_default(string $question, string $default = ''): string
@@ -280,12 +281,6 @@ function ask_default(string $question, string $default = ''): string
         return $default;
     }
     return trim($answer) === '' ? $default : trim($answer);
-}
-
-function ask_yes(string $question, bool $default): bool
-{
-    $answer = strtolower(ask_default($question . ($default ? ' (Y/n)' : ' (y/N)')));
-    return $answer === '' ? $default : $answer[0] === 'y';
 }
 
 /** The branches a clone knows from its remote, and the remote's default one. */
@@ -309,133 +304,4 @@ function use_branch(string $dir, string $repo, string $branch): void
     if ($code !== 0) {
         stop("git could not switch $repo to $branch: $output");
     }
-}
-
-/**
- * `muster init` as questions. Everything the developer would otherwise run by hand after init is asked
- * here, each with a default, and the last question offers to read the project in the background.
- */
-function wizard_init(string $ws, array $opts): int
-{
-    out('Muster setup. Press Enter to take the answer in [brackets].');
-    out('');
-    $name = ask_default('Project name', basename($ws));
-    $urls = (array) ($opts['repo'] ?? []);
-    while (!isset($opts['repo']) && ($link = ask_default('Repo link (empty to finish)')) !== '') {
-        $urls[] = $link;
-    }
-    if (!$urls) {
-        stop('at least one repo is needed', 2);
-    }
-    $entries = [];
-    @mkdir("$ws/repos", 0777, true);
-    foreach ($urls as $url) {
-        $repo = repo_name((string) $url);
-        $entries[$repo] = ['name' => $repo, 'url' => $url, 'path' => "repos/$repo"];
-        if (!is_dir("$ws/repos/$repo")) {
-            [$code, $output] = run(['git', 'clone', '-q', (string) $url, "$ws/repos/$repo"]);
-            if ($code !== 0) {
-                stop("could not clone $url: $output");
-            }
-            out("cloned   repos/$repo");
-        }
-    }
-
-    out('');
-    $kinds = [];
-    foreach ($entries as $repo => $entry) {
-        [$branches, $default] = remote_branches("$ws/repos/$repo");
-        out("Working branch for $repo. Its branches: " . implode(', ', $branches) . '.');
-        $branch = ask_default('  Which one does the work happen on', $default);
-        use_branch("$ws/repos/$repo", $repo, $branch);
-        $entries[$repo]['base'] = $branch;
-        foreach (own_tooling("$ws/repos/$repo") as $kind => $files) {
-            if ($files) {
-                $kinds[$kind] = true;
-            }
-        }
-    }
-
-    out('');
-    $recommended = count($kinds) >= 3 ? 'vigilant' : 'setup';
-    out('Mode. setup: Muster brings its own flow. vigilant: Muster follows the project\'s own workflow and changes nothing tracked in its repos.');
-    out('  ' . count($kinds) . " of 4 kinds of own tooling were found in the repos (file names only). Recommended: $recommended.");
-    $mode = check_mode(ask_default('  setup or vigilant', $recommended));
-    $tools = array_values(array_unique(array_map(fn ($t) => TOOL_ALIASES[trim($t)] ?? trim($t), explode(',', ask_default('Coding tools', implode(', ', array_keys(TOOLS)))))));
-    foreach ($tools as $tool) {
-        if (!isset(TOOLS[$tool])) {
-            stop("unknown coding tool: $tool. Allowed: " . implode(', ', array_keys(TOOLS)), 2);
-        }
-    }
-    $links = [];
-    foreach (['website', 'blog', 'docs'] as $kind) {
-        $value = $opts[$kind] ?? ask_default(ucfirst($kind) . ' link (empty if none)');
-        $links[$kind] = $value === '' ? null : $value;
-    }
-
-    out('');
-    create_workspace($ws, $name, $entries, $links, $tools, $mode, false);
-    $quiet = function (callable $run): string {
-        ob_start();
-        try {
-            $run();
-        } catch (Stop $e) {
-            echo 'muster: ' . $e->getMessage() . "\n";
-        }
-        return (string) ob_get_clean();
-    };
-
-    foreach (array_keys($entries) as $repo) {
-        out('');
-        cmd_propose(['_' => [$repo], 'dir' => $ws]);
-        if (ask_yes("Write these checks for $repo?", true)) {
-            echo $quiet(fn () => cmd_propose(['_' => [$repo], 'write' => true, 'dir' => $ws]));
-        }
-    }
-
-    out('');
-    if (ask_yes('Add a build role for each repo and one review role? The session you talk to then plans, and the roles build and review.', true)) {
-        $build = ask_default('  Model for the build roles (empty: the tool\'s own default)');
-        $review = ask_default('  Model for the review role (empty: the tool\'s own default)');
-        foreach (array_keys($entries) as $repo) {
-            $quiet(fn () => cmd_role(['_' => ['add', 'build'], 'repo' => [$repo], 'dir' => $ws] + ($build !== '' ? ['model' => [$build]] : [])));
-            out("role     build-$repo" . ($build !== '' ? " ($build)" : ''));
-        }
-        $quiet(fn () => cmd_role(['_' => ['add', 'review'], 'dir' => $ws] + ($review !== '' ? ['model' => [$review]] : [])));
-        out('role     review' . ($review !== '' ? " ($review)" : ''));
-    }
-
-    out('');
-    if (ask_yes('Install the commit guard that refuses a secret? It is a local git hook in each repo; nothing tracked changes.', $mode !== 'vigilant')) {
-        echo $quiet(fn () => cmd_secrets(['_' => ['guard'], 'yes' => true, 'dir' => $ws]));
-    }
-
-    out('');
-    $config = read_json("$ws/project/muster.json");
-    $readers = array_values(array_intersect(READER_TOOLS, $tools));
-    if (!$readers) {
-        out('Reading the project in the background needs Claude Code or Codex. Open your coding tool here and say: read this project.');
-        return 0;
-    }
-    out('Reading the project: a coding tool reads every repo and writes the cards' . ($mode === 'vigilant' ? ', the workflow file' : '') . ' and the feature map into project/.');
-    $reader = ask_default('  Which tool reads (' . implode(' or ', $readers) . ')', $readers[0]);
-    $reader = TOOL_ALIASES[$reader] ?? $reader;
-    if (!in_array($reader, $readers, true)) {
-        stop("the reading can run with " . implode(' or ', $readers) . ", not with $reader", 2);
-    }
-    $model = ask_default('  Model for the reading (empty: the tool\'s own default)');
-    $config['read'] = ['tool' => $reader, 'required' => true] + ($model !== '' ? ['model' => $model] : []);
-    save_config($ws, $config);
-
-    out('');
-    if (ask_yes('Read the project now, in the background? It spends tokens on your account. No is "I will do this later"', true)) {
-        foreach (array_merge(start_reading($ws, $config), start_first_check($ws, read_json("$ws/project/muster.json"))) as $line) {
-            out($line);
-        }
-    } else {
-        out('Not started. When you are ready: muster read. No task can start in this project before it was read.');
-    }
-    out('');
-    out("Workspace ready: $ws");
-    return 0;
 }

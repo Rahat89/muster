@@ -15,7 +15,7 @@ namespace Muster;
 
 const MODES = ['setup', 'vigilant'];
 /** Core skills that belong to one mode. Any other skill, and every project skill, is handed in both. */
-const SKILL_MODES = ['setup' => 'setup', 'plan-task' => 'setup', 'build-task' => 'setup', 'run-task' => 'setup', 'qa-task' => 'setup', 'follow-project' => 'vigilant'];
+const SKILL_MODES = ['plan-task' => 'setup', 'build-task' => 'setup', 'run-task' => 'setup', 'qa-task' => 'setup', 'follow-project' => 'vigilant'];
 const WORKFLOW_SECTIONS = ['Instruction files', 'Decision record', 'Current state', 'Plan and definition of done', 'Check commands', 'Branch model',
     'Merge gate', 'Commit rules', 'Release steps', 'Review practice', 'Forbidden', 'Seams between repos'];
 const INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md', '.cursorrules', '.github/copilot-instructions.md', 'CONTRIBUTING.md'];

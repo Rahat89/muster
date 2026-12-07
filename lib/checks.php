@@ -20,6 +20,26 @@ namespace Muster;
 const CHECK_LEVELS = ['quick' => 0, 'fast' => 1, 'full' => 2];
 const DEFAULT_GATE_LIMIT = 1800;
 
+/**
+ * The variables of the workspace's own .env file, handed to every check. What a check needs from this
+ * machine (a database address, a local key) lives there: the file is never committed, and Muster never
+ * prints a value from it.
+ */
+function workspace_env(string $ws): array
+{
+    $env = [];
+    foreach (explode("\n", (string) @file_get_contents("$ws/.env")) as $line) {
+        if (preg_match('/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/', $line, $m)) {
+            $value = $m[2];
+            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
+                $value = substr($value, 1, -1);
+            }
+            $env[$m[1]] = $value;
+        }
+    }
+    return $env;
+}
+
 function gate_level(array $gate): string
 {
     $level = $gate['level'] ?? (!empty($gate['slow']) ? 'full' : 'fast');
@@ -202,7 +222,7 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
         }
 
         $start = microtime(true);
-        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, !empty($opts['__env']) ? array_merge(getenv(), $opts['__env']) : null);
+        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
         $seconds = microtime(true) - $start;
         $note = '';
         if ($code === 124) {
@@ -376,7 +396,7 @@ function cmd_check(array $opts): int
     $repos = $task !== null ? array_map($known, $task['repos']) : ($only !== null ? [$only] : array_keys($checks));
     $repos = array_values(array_filter($repos, fn ($r) => !empty($checks[$r])));
     if (!$repos) {
-        out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup skill proposes them from the repo cards.');
+        out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup-project skill proposes them from the repo cards.');
         return 0;
     }
     if (isset($opts['dir-repo']) && count($repos) !== 1) {
