@@ -313,6 +313,7 @@ Built after these milestones, outside their numbering (the guide, `docs/GUIDE.md
 | Journey films (`muster video`, the `record-journey` skill) | A real headless recording of a demo page was cut into a film and its frames looked at |
 | Packages cloned into a task's checkout; cleanup once merged | Measured on a real Node project's packages: 33 MB and 4.3 s against 257 MB and 16.3 s for a plain copy |
 | The documentation site in `docs/`, served by GitHub Pages | The three pages answer on the public address |
-| `muster init` as a wizard, and `muster read` in the background | A real reading by Claude Code in a scratch workspace: 49 seconds, two cards, 11 open points, the repo untouched |
+| `muster read`: a coding tool reads the project in the background | A real reading by Claude Code in a scratch workspace: 49 seconds, two cards, 11 open points, the repo untouched |
+| Setup inside the coding tool (`setup-project`), with `muster init` cut down to cloning | The terminal wizard that came first saved checks nobody had judged, on a real project. A real unattended run of the skill in Claude Code on a scratch Node project then chose the branch from the readme, started the Postgres the tests need, ran each check before saving it, and the full check passed |
 
 Of the open decisions above: 3 is settled (all four tools by default) and 4 is done (the repo is public).

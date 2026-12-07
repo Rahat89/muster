@@ -21,7 +21,7 @@
   <header class="top">
     <div class="eyebrow">Muster · day-to-day development harness</div>
     <h1>Start a new project with Muster</h1>
-    <p class="lede">From an empty folder to a first change that is checked, reviewed and proven. One command sets the project up; after that you talk to your coding tool, and it runs Muster for you.</p>
+    <p class="lede">From an empty folder to a first change that is checked, reviewed and proven. One command makes the workspace; after that you talk to your coding tool, and it sets the project up with you and runs Muster for you.</p>
     <ul class="facts">
       <li>PHP 8.1+ and git</li>
       <li>No packages to install</li>
@@ -44,7 +44,7 @@ ln -s ~/.muster/bin/muster /usr/local/bin/muster
 muster version</pre></div>
       <div class="tablebox"><table>
         <tr><th>Optional tool</th><th>What it unlocks</th></tr>
-        <tr><td>Claude Code or Codex</td><td>Reading the project in the background. Any of the four tools does the daily work</td></tr>
+        <tr><td>Claude Code or Codex</td><td><code>muster init</code> can open one for you. Any of the four tools does the setup and the daily work</td></tr>
         <tr><td>Docker</td><td>Test sites for WordPress and Laravel, and a database per task for Node</td></tr>
         <tr><td>Node</td><td>The built-in Node test site</td></tr>
         <tr><td>gitleaks</td><td>The commit guard that refuses a secret</td></tr>
@@ -55,62 +55,53 @@ muster version</pre></div>
     </section>
 
     <section id="init" data-title="Run muster init">
-      <div class="stage"><span class="num">02</span><h2>Run muster init and answer its questions</h2></div>
+      <div class="stage"><span class="num">02</span><h2>Run muster init</h2></div>
       <p>A workspace is a folder that sits above your repos. Make a new, empty folder, go into it, and run one command. <code>muster init</code> uses the folder you are in; it does not create one, and the folder can have any name.</p>
       <div class="cmd"><pre>mkdir ~/Sites/my-project-workspace &amp;&amp; cd ~/Sites/my-project-workspace
 muster init</pre></div>
-      <p>It asks one question at a time. Enter takes the answer shown in brackets.</p>
-      <div class="tablebox"><table>
-        <tr><th>It asks</th><th>What it does with your answer</th></tr>
-        <tr><td>Project name, repo links</td><td>Clones each repo into <code>repos/</code></td></tr>
-        <tr><td>Working branch, per repo</td><td>Lists the repo's branches, checks out the one you pick and remembers it as the base branch</td></tr>
-        <tr><td>Mode</td><td>Recommends one from what the repos already have. See the table below</td></tr>
-        <tr><td>Coding tools, public links</td><td>Writes the instructions, skills and roles for each tool</td></tr>
-        <tr><td>Checks, per repo</td><td>Shows the lint, type, test and build commands it found in the repo's own files, then asks whether to save them</td></tr>
-        <tr><td>Build and review roles</td><td>Adds them, with the model you name for each</td></tr>
-        <tr><td>Commit guard</td><td>A local git hook that refuses a secret. Default no in vigilant mode</td></tr>
-        <tr><td>Read the project now?</td><td>Yes starts the reading in the background. "I will do this later" starts nothing</td></tr>
-      </table></div>
-      <h3>The two modes</h3>
-      <div class="tablebox"><table>
-        <tr><th>Mode</th><th>Use it when</th><th>What Muster does</th></tr>
-        <tr><td><code>setup</code></td><td>The project has little or no tooling of its own</td><td>Brings its own flow: brief, task branch, review, test, pull request</td></tr>
-        <tr><td><code>vigilant</code></td><td>The project already has a good workflow, or the repos are not yours to shape</td><td>Reads the project's workflow and follows it. Changes no tracked file in any repo</td></tr>
-      </table></div>
-      <p><code>muster mode vigilant</code> or <code>muster mode setup</code> switches later, in the workspace folder.</p>
+      <p>This step is small on purpose. It asks for the git link of each repo, clones them, writes the skills for all four coding tools, and then offers to open Claude Code or Codex for you. It decides nothing about your project.</p>
       <div class="tree">my-project-workspace/
 ├─ AGENTS.md          <span>instructions every coding tool reads</span>
 ├─ project/           <span>yours: Muster never overwrites it</span>
-│  ├─ muster.json     <span>repos, checks, test site, roles, settings</span>
-│  ├─ cards/          <span>one fact card per repo, written by the reading</span>
-│  └─ decisions.md  done.md  handoff.md  features.md  rules.md
+│  ├─ muster.json     <span>repos, checks, roles, settings</span>
+│  └─ cards/          <span>one fact card per repo, written during setup</span>
 ├─ repos/             <span>your repos, cloned</span>
 └─ runs/              <span>one folder per task: brief, logs, reports, film</span></div>
-      <div class="note"><b>Scripts and existing folders.</b> With flags, <code>muster init</code> asks nothing: <code>muster init --name x --repo &lt;link&gt; --branch &lt;repo&gt;=dev --mode vigilant</code>.</div>
+      <div class="note"><b>For scripts.</b> With flags, <code>muster init</code> asks nothing and opens nothing: <code>muster init --name x --repo &lt;link&gt; --branch &lt;repo&gt;=dev --mode vigilant</code>.</div>
     </section>
 
-    <section id="read" data-title="Let it read the project">
-      <div class="stage"><span class="num">03</span><h2>Let it read the project</h2></div>
-      <p>Reading means a coding tool goes through every repo and writes what it finds into <code>project/</code>: a fact card per repo, the feature map, and in vigilant mode the project's own workflow. It changes nothing in your repos. It runs in the background and spends that tool's tokens on your account.</p>
-      <div class="cmd"><pre>muster read            <span class="c"># start it, if you answered "later" in the wizard</span>
-muster read status     <span class="c"># running, done or failed; and what is left to confirm</span></pre></div>
+    <section id="setup" data-title="Set the project up">
+      <div class="stage"><span class="num">03</span><h2>Set the project up, in your coding tool</h2></div>
+      <p>The setup needs judgement, so a coding tool does it with you, not a script. If <code>muster init</code> opened the tool, it has already started. Otherwise open Claude Code, Codex, Gemini or Cursor in the workspace folder.</p>
+      <div class="say"><b>Say</b>Set up this project.</div>
+      <p>It works through the steps below, asks you one question at a time where the repos do not settle something, and saves nothing it has not tried.</p>
+      <div class="tablebox"><table>
+        <tr><th>Step</th><th>What it does with you</th></tr>
+        <tr><td>Working branch</td><td>Finds each repo's branches and what the repo itself says, asks which one the work happens on, and checks it out</td></tr>
+        <tr><td>Reads the project</td><td>Goes through every repo and writes a fact card per repo and the feature map, each fact with its file and line</td></tr>
+        <tr><td>Mode</td><td>Recommends <code>setup</code> (Muster brings a workflow) or <code>vigilant</code> (Muster follows the project's own and changes nothing tracked in a repo), with the evidence</td></tr>
+        <tr><td>What the project needs</td><td>Runtimes, packages, a database the tests expect, tools the scripts call. It installs packages and can start a service in Docker; it asks before anything that changes your machine</td></tr>
+        <tr><td>Checks</td><td>Takes lint, type, test and build commands from the repo's own scripts, runs each one once, and saves only what it saw run</td></tr>
+        <tr><td>Roles and models</td><td>A build role per repo and a review role, on the models you choose</td></tr>
+        <tr><td>The rest</td><td>The merge gate, the definition of done, the first decisions, the commit guard</td></tr>
+      </table></div>
       <ul>
-        <li><strong>No task can start</strong> while the reading runs, or before it has been done. Muster says so if you try.</li>
-        <li><strong>It never guesses.</strong> Where a repo does not say something, the point goes onto a "to confirm" list for you.</li>
-        <li><strong>The first install and full check</strong> run in the background too, when you saved checks in the wizard. <code>muster read status</code> shows their result.</li>
+        <li><strong>No task can start</strong> before the setup is finished. <code>muster setup status</code> shows what is still missing.</li>
+        <li><strong>Secrets</strong> the checks need on your machine go into the workspace's own <code>.env</code>, which is not committed. They are never printed or written into the project files.</li>
+        <li><strong>A problem inside a repo</strong> that the setup uncovers is reported to you. It is not fixed for you.</li>
       </ul>
-      <p>Using Gemini or Cursor only? Open the tool in the workspace folder and say "read this project".</p>
     </section>
 
     <section id="confirm" data-title="Read what it wrote">
       <div class="stage"><span class="num">04</span><h2>Read what it wrote, and correct it</h2></div>
       <p>This is the one part only you can do. Every later task rests on the cards, so a wrong fact here costs you later.</p>
       <ul>
-        <li><strong>The cards</strong> in <code>project/cards/</code>: what each repo is, its stack, its commands, where things live. Every fact carries its file and line.</li>
-        <li><strong>The open points</strong> in <code>project/to-confirm.md</code>, also printed by <code>muster read status</code> and shown on the panel. Answer each in its card and delete its line.</li>
+        <li><strong>The cards</strong> in <code>project/cards/</code>: what each repo is, its stack, its commands, where things live.</li>
+        <li><strong>What it assumed and what waits on you.</strong> The setup ends with a short list of both. Anything still open is in <code>project/to-confirm.md</code> and on the panel.</li>
         <li><strong>In vigilant mode</strong>, <code>muster workflow</code> shows which parts of the project's workflow were found. None should say UNFILLED.</li>
       </ul>
-      <p><strong>The project is ready when</strong> the cards are right and the first full check passes.</p>
+      <p><strong>The project is ready when</strong> the cards are right and <code>muster check &lt;repo&gt; --level full</code> passes.</p>
+      <p>After the repos have changed a lot, say "read this project again". <code>muster read</code> does the same reading in the background, without questions, and leaves you a list to confirm.</p>
     </section>
 
     <section id="first-task" data-title="Your first task">
@@ -141,7 +132,7 @@ muster read status     <span class="c"># running, done or failed; and what is le
       <div class="tablebox"><table>
         <tr><th>You type these</th><th>When</th></tr>
         <tr><td><code>muster init</code></td><td>Once per project</td></tr>
-        <tr><td><code>muster read status</code></td><td>While the project is being read</td></tr>
+        <tr><td><code>muster setup status</code></td><td>To see what the setup still lacks</td></tr>
         <tr><td><code>muster panel</code></td><td>To watch, in a split beside Codex</td></tr>
         <tr><td><code>muster task list</code>, <code>muster task close &lt;slug&gt;</code></td><td>To see what is open, and to close what is merged</td></tr>
         <tr><td>"merge", in words</td><td>Merging is yours. The tool asks first</td></tr>
@@ -197,7 +188,7 @@ muster task close &lt;slug&gt;    <span class="c"># stops its site, removes its 
         <tr><td>Connected repos</td><td>An API change that breaks a repo the task never named</td><td><code>muster consumers &lt;slug&gt;</code></td></tr>
         <tr><td>Decision ledger</td><td>A settled question being asked again, or an open one being built on</td><td><code>muster decision list</code></td></tr>
       </table></div>
-      <div class="note"><b>Limits today.</b> Tried on macOS only. Reading in the background was run with Claude Code; Codex is written and not run. Cursor support is written from its documentation and not run. A pull request merged by squashing is not seen as merged. The security patterns cover PHP and JavaScript.</div>
+      <div class="note"><b>Limits today.</b> Tried on macOS only. The setup was run with Claude Code; with Codex it is written and not run. Cursor support is written from its documentation and not run. A pull request merged by squashing is not seen as merged. The security patterns cover PHP and JavaScript.</div>
     </section>
   </main>
 

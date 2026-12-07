@@ -46,53 +46,44 @@ mkdir ~/Sites/<project>-workspace && cd ~/Sites/<project>-workspace
 muster init
 ```
 
-It asks one question at a time, and Enter takes the answer in brackets:
+This step is small on purpose: it asks for the git link of each repo, clones them, writes the skills for
+all four coding tools, and offers to open Claude Code or Codex. It decides nothing about the project.
+With flags it asks nothing and opens nothing, for scripts: `muster init --name <project> --repo <git
+link> --branch <repo>=<branch> --mode vigilant`.
 
-| It asks | What it does with your answer |
-|---|---|
-| Project name, repo links | Clones each repo into `repos/` |
-| Working branch, per repo | Lists the repo's branches, checks out the one you pick, and records it as the repo's `base` |
-| Mode | Recommends setup or vigilant from what the repos already have |
-| Coding tools, public links | Writes instructions, skills and roles for each tool |
-| Checks, per repo | Shows what `muster propose` found in the repo's own files, then asks whether to save it |
-| Build and review roles | Adds them, with a model for each |
-| Commit guard | A local git hook that refuses a secret; default no in vigilant mode |
-| Read the project now? | Yes starts the reading in the background; "I will do this later" starts nothing |
+### Set the project up, in your coding tool
 
-With flags it asks nothing, for scripts: `muster init --name <project> --repo <git link> --branch
-<repo>=<branch> --mode vigilant`. `--wizard` forces the questions.
+The setup needs judgement, so a coding tool does it with you. If `muster init` did not open one, open
+Claude Code, Codex, Gemini or Cursor in the workspace folder and say **"set up this project"**. The
+`setup-project` skill works through these steps, asks one question at a time where the repos do not
+settle something, and saves nothing it has not tried:
 
-### Reading the project
+| Step | What it does | Its tool |
+|---|---|---|
+| Working branch | Lists each repo's branches, reads what the repo says, asks, checks the branch out and records it as the base | `muster setup branches <repo>`, `muster setup branch <repo> <branch>` |
+| Reads the project | A card per repo, the overview, the feature map; in vigilant mode the project's own workflow | the `read-project` skill |
+| Mode | setup or vigilant, recommended with evidence after the reading | `muster mode` |
+| What the project needs | Runtimes, package managers, services its CI starts, tools its scripts call, an env file; installs packages, can start a service in Docker, asks before changing the machine | `muster setup needs`, `muster prepare` |
+| Checks | The repo's own lint, type, test and build scripts, each run once before it is saved, with a time limit from the measured run and what it needs | `muster propose <repo>`, `muster check` |
+| Roles and models | A build role per repo, a review role | `muster role add` |
+| The rest | Test site, merge gate, definition of done, first decisions, commit guard | |
+| Finish | Marks the project as set up; refuses while a repo has no working branch or no card | `muster setup done` |
 
-A coding tool reads every repo and writes the cards (`project/cards/`), the feature map
-(`project/features.md`) and, in vigilant mode, the project's own workflow (`project/workflow.md`). It
-changes nothing in any repo, and it spends that tool's tokens on your account.
-
-```
-muster read            # start it, if you answered "later"
-muster read status     # running, done or failed; what is left to confirm; the first check's result
-muster read stop
-```
-
-- It runs Claude Code or Codex without a window. With Gemini or Cursor only, open the tool in the
-  workspace folder and say "read this project".
-- Nobody can answer a question in the background, so it does not ask and does not guess: each open point
-  goes into the card's "Not found" list and into `project/to-confirm.md`. `muster read status` prints
-  them, and the panel lists them under "Waiting on you".
-- No new task starts while the reading runs. In a workspace made by the wizard, or once `muster read` was
-  used, none starts before a reading is done either.
-- When you saved checks in the wizard, the first install and full check run in the background too
-  (`muster read first-check` starts them by hand).
+- No task starts before the setup is finished. `muster setup status` shows what is missing.
+- What a check needs from your machine (a database address, a local key) goes into the workspace's own
+  `.env`, which is not committed. Muster hands its variables to every check and never prints a value.
+- A problem inside a repo that the setup uncovers is reported to you, with its output. It is not fixed.
 
 ### What is left for you
 
-1. Read the cards and correct them. Every later task rests on them.
-2. Answer each open point in its card and delete its line from `project/to-confirm.md`.
+1. Read the cards in `project/cards/` and correct them. Every later task rests on them.
+2. Go through what the setup assumed and what it left open (`project/to-confirm.md`, and the panel).
 3. In vigilant mode, `muster workflow`: no section should say UNFILLED.
-4. In setup mode, say "set up this project" to your coding tool for what the wizard does not cover: the
-   test site recipe, the merge gate, the definition of done and the product's promises.
 
 A project is ready when the cards are right and `muster check <repo> --level full` passes.
+
+`muster read` does the reading alone, in the background and without questions, and leaves a list to
+confirm (`muster read status`). Use it to read a project again after it changed a lot.
 
 ## 5. A task, start to finish
 
@@ -100,7 +91,7 @@ Tell your coding tool the task. It runs the `run-task` skill (or `follow-project
 
 You do not type the commands below: the tool runs them, because its skills tell it when. They are commands
 and not advice so that every tool gets the same result, a record stays on disk, and a gate can refuse.
-What you type yourself is short: `muster init` once, `muster read status` while the project is read,
+What you type yourself is short: `muster init` once,
 `muster panel` to watch, `muster task list` and `muster task close` now and then, and "merge" in words.
 
 The commands the tool runs:

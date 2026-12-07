@@ -50,11 +50,11 @@ mkdir ~/Sites/my-project-workspace && cd ~/Sites/my-project-workspace
 muster init
 ```
 
-`muster init` asks one question at a time: the repos, each repo's working branch, the mode, the tools, the
-checks it found, the build and review roles. Its last question offers to read the project in the
-background: a coding tool goes through every repo and writes fact cards into `project/`, while you get
-your terminal back (`muster read status`). No task starts before the project was read. With flags it asks
-nothing: `muster init --name my-project --repo <git link> --mode vigilant`.
+`muster init` asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex.
+The setup happens there, with you: the tool finds each repo's working branch, reads the repos, works out
+what the project needs to run, tries each check before saving it, and asks you one question at a time
+where the repos do not settle something. A script cannot make those calls; a tool that reads the code
+can. No task starts before the setup is done.
 
 After that, a task is one sentence to your coding tool, and the tool runs Muster's commands for you. The
 full walk-through, from a new project to a landed change: **[docs/GUIDE.md](docs/GUIDE.md)**.

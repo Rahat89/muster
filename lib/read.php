@@ -276,8 +276,11 @@ function ask_default(string $question, string $default = ''): string
 {
     fwrite(STDOUT, $question . ($default !== '' ? " [$default]" : '') . ': ');
     $answer = fgets(STDIN);
-    if ($answer === false) {
+    if ($answer === false || !(function_exists('stream_isatty') && @stream_isatty(STDIN))) {
+        // Answers that are piped in are not echoed by a terminal: end the line, so the output still reads right.
         fwrite(STDOUT, "\n");
+    }
+    if ($answer === false) {
         return $default;
     }
     return trim($answer) === '' ? $default : trim($answer);
