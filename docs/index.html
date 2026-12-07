@@ -21,7 +21,7 @@
   <header class="top">
     <div class="eyebrow">Muster · day-to-day development harness</div>
     <h1>Start a new project with Muster</h1>
-    <p class="lede">From an empty folder to a first change that is checked, reviewed and proven. Nine stages, each with the commands to run and the sentence to say to your coding tool.</p>
+    <p class="lede">From an empty folder to a first change that is checked, reviewed and proven. One command makes the workspace; after that you talk to your coding tool, and it sets the project up with you and runs Muster for you.</p>
     <ul class="facts">
       <li>PHP 8.1+ and git</li>
       <li>No packages to install</li>
@@ -44,6 +44,7 @@ ln -s ~/.muster/bin/muster /usr/local/bin/muster
 muster version</pre></div>
       <div class="tablebox"><table>
         <tr><th>Optional tool</th><th>What it unlocks</th></tr>
+        <tr><td>Claude Code or Codex</td><td><code>muster init</code> can open one for you. Any of the four tools does the setup and the daily work</td></tr>
         <tr><td>Docker</td><td>Test sites for WordPress and Laravel, and a database per task for Node</td></tr>
         <tr><td>Node</td><td>The built-in Node test site</td></tr>
         <tr><td>gitleaks</td><td>The commit guard that refuses a secret</td></tr>
@@ -53,72 +54,59 @@ muster version</pre></div>
       <p>To update later: <code>git pull</code> in <code>~/.muster</code>, then <code>muster update</code> in each workspace.</p>
     </section>
 
-    <section id="mode" data-title="Pick the mode">
-      <div class="stage"><span class="num">02</span><h2>Pick the mode</h2></div>
-      <p>The mode decides whose rules win: Muster's flow, or the project's own.</p>
-      <div class="tablebox"><table>
-        <tr><th>Mode</th><th>Use it when</th><th>What Muster does</th></tr>
-        <tr><td><code>setup</code><br>the default</td><td>The project has little or no tooling of its own</td><td>Brings its own flow: brief, task branch, review, test, pull request</td></tr>
-        <tr><td><code>vigilant</code></td><td>The project already has a good workflow, or the repos are not yours to shape</td><td>Reads the project's workflow and follows it. Changes no tracked file in any repo</td></tr>
-      </table></div>
-      <p>Not sure? Create the workspace, then run <code>muster mode</code>: it says what the repos already have and which mode it recommends. <code>muster mode vigilant</code> or <code>muster mode setup</code> switches later.</p>
-    </section>
-
-    <section id="workspace" data-title="Create the workspace">
-      <div class="stage"><span class="num">03</span><h2>Create the workspace</h2></div>
-      <p>A workspace is a folder that sits above your repos. The repos are cloned inside it and are not changed by this step.</p>
+    <section id="init" data-title="Run muster init">
+      <div class="stage"><span class="num">02</span><h2>Run muster init</h2></div>
+      <p>A workspace is a folder that sits above your repos. Make a new, empty folder, go into it, and run one command. <code>muster init</code> uses the folder you are in; it does not create one, and the folder can have any name.</p>
       <div class="cmd"><pre>mkdir ~/Sites/my-project-workspace &amp;&amp; cd ~/Sites/my-project-workspace
-muster init --name my-project --repo &lt;git link&gt; --repo &lt;git link&gt;</pre></div>
-      <ul>
-        <li>Add <code>--mode vigilant</code> for a project with its own workflow.</li>
-        <li>Add <code>--website</code>, <code>--blog</code>, <code>--docs</code> with the public links when there are any.</li>
-        <li>All four coding tools are set up unless you name some with <code>--tool</code>.</li>
-      </ul>
+muster init</pre></div>
+      <p>This step is small on purpose. It asks for the git link of each repo, clones them, writes the skills for all four coding tools, and then offers to open Claude Code or Codex for you. It decides nothing about your project.</p>
       <div class="tree">my-project-workspace/
 ├─ AGENTS.md          <span>instructions every coding tool reads</span>
-├─ CLAUDE.md          <span>one line that imports AGENTS.md</span>
 ├─ project/           <span>yours: Muster never overwrites it</span>
-│  ├─ muster.json     <span>repos, checks, test site, roles, settings</span>
-│  ├─ cards/          <span>one fact card per repo</span>
-│  └─ decisions.md  done.md  handoff.md  features.md  rules.md
+│  ├─ muster.json     <span>repos, checks, roles, settings</span>
+│  └─ cards/          <span>one fact card per repo, written during setup</span>
 ├─ repos/             <span>your repos, cloned</span>
 └─ runs/              <span>one folder per task: brief, logs, reports, film</span></div>
-      <div class="note"><b>Check the branch.</b> <code>muster init</code> checks out each repo's default branch. If work happens on another one, such as <code>dev</code>, switch to it once by hand inside <code>repos/&lt;repo&gt;</code>.</div>
+      <div class="note"><b>For scripts.</b> With flags, <code>muster init</code> asks nothing and opens nothing: <code>muster init --name x --repo &lt;link&gt; --branch &lt;repo&gt;=dev --mode vigilant</code>.</div>
     </section>
 
-    <section id="setup" data-title="Set up the project">
-      <div class="stage"><span class="num">04</span><h2>Set up the project with your coding tool</h2></div>
-      <p>Open Claude Code, Codex, Gemini or Cursor in the workspace folder.</p>
+    <section id="setup" data-title="Set the project up">
+      <div class="stage"><span class="num">03</span><h2>Set the project up, in your coding tool</h2></div>
+      <p>The setup needs judgement, so a coding tool does it with you, not a script. If <code>muster init</code> opened the tool, it has already started. Otherwise open Claude Code, Codex, Gemini or Cursor in the workspace folder.</p>
       <div class="say"><b>Say</b>Set up this project.</div>
-      <p>The tool walks through the steps below and you approve each part. Nothing is guessed: every fact in a card carries its file and line.</p>
+      <p>It works through the steps below, asks you one question at a time where the repos do not settle something, and saves nothing it has not tried.</p>
       <div class="tablebox"><table>
-        <tr><th>Step</th><th>What happens</th><th>Where it lands</th></tr>
-        <tr><td>Read</td><td>Every repo is read and one fact card is written per repo</td><td><code>project/cards/</code></td></tr>
-        <tr><td>Feature map</td><td>Every feature as its user meets it, and how to check it works</td><td><code>project/features.md</code></td></tr>
-        <tr><td>Workflow<br>(vigilant)</td><td>The project's own branch model, commit rules and release steps, as found</td><td><code>project/workflow.md</code></td></tr>
-        <tr><td>Checks</td><td>Lint, type, test and build commands are proposed from the repo's own files; you correct them</td><td><code>project/muster.json</code></td></tr>
-        <tr><td>Test site</td><td>The recipe for a site per task: WordPress, Laravel or Node</td><td><code>"env"</code> in <code>muster.json</code></td></tr>
-        <tr><td>Rules</td><td>What done means, and what the product must never break</td><td><code>done.md</code>, <code>invariants.md</code></td></tr>
-        <tr><td>Secret guard</td><td>A commit guard that refuses keys and passwords</td><td>each repo's local git hooks</td></tr>
+        <tr><th>Step</th><th>What it does with you</th></tr>
+        <tr><td>Working branch</td><td>Finds each repo's branches and what the repo itself says, asks which one the work happens on, and checks it out</td></tr>
+        <tr><td>Reads the project</td><td>Goes through every repo and writes a fact card per repo and the feature map, each fact with its file and line</td></tr>
+        <tr><td>Mode</td><td>Recommends <code>setup</code> (Muster brings a workflow) or <code>vigilant</code> (Muster follows the project's own and changes nothing tracked in a repo), with the evidence</td></tr>
+        <tr><td>What the project needs</td><td>Runtimes, packages, a database the tests expect, tools the scripts call. It installs packages and can start a service in Docker; it asks before anything that changes your machine</td></tr>
+        <tr><td>Checks</td><td>Takes lint, type, test and build commands from the repo's own scripts, runs each one once, and saves only what it saw run</td></tr>
+        <tr><td>Roles and models</td><td>A build role per repo and a review role, on the models you choose</td></tr>
+        <tr><td>The rest</td><td>The merge gate, the definition of done, the first decisions, the commit guard</td></tr>
       </table></div>
-      <h3>Give the build and review roles their models</h3>
-      <p>The session you talk to plans and reads results; roles do the building and reviewing. Set a model per role so a costly main model is not spent on small work.</p>
-      <div class="cmd"><pre>muster role add build --repo &lt;repo&gt; --model &lt;model id&gt; --effort medium
-muster role add review --model &lt;model id&gt;
-muster role list</pre></div>
+      <ul>
+        <li><strong>No task can start</strong> before the setup is finished. <code>muster setup status</code> shows what is still missing.</li>
+        <li><strong>Secrets</strong> the checks need on your machine go into the workspace's own <code>.env</code>, which is not committed. They are never printed or written into the project files.</li>
+        <li><strong>A problem inside a repo</strong> that the setup uncovers is reported to you. It is not fixed for you.</li>
+      </ul>
     </section>
 
-    <section id="first-check" data-title="First full check">
-      <div class="stage"><span class="num">05</span><h2>Run the first full check</h2></div>
-      <div class="cmd"><pre>muster prepare &lt;repo&gt;              <span class="c"># installs, so checks can run</span>
-muster check &lt;repo&gt; --level full   <span class="c"># one line per gate, logs in files</span>
-muster check verify                <span class="c"># names any gate whose script is gone</span>
-muster status</pre></div>
-      <p><strong>The project is ready when</strong> the full check passes and you have read and corrected the cards. A gate that was already failing before you arrived can be recorded as a baseline, so it does not block new work.</p>
+    <section id="confirm" data-title="Read what it wrote">
+      <div class="stage"><span class="num">04</span><h2>Read what it wrote, and correct it</h2></div>
+      <p>This is the one part only you can do. Every later task rests on the cards, so a wrong fact here costs you later.</p>
+      <ul>
+        <li><strong>The cards</strong> in <code>project/cards/</code>: what each repo is, its stack, its commands, where things live.</li>
+        <li><strong>What it assumed and what waits on you.</strong> The setup ends with a short list of both. Anything still open is in <code>project/to-confirm.md</code> and on the panel.</li>
+        <li><strong>In vigilant mode</strong>, <code>muster workflow</code> shows which parts of the project's workflow were found. None should say UNFILLED.</li>
+      </ul>
+      <p><strong>The project is ready when</strong> the cards are right and <code>muster check &lt;repo&gt; --level full</code> passes.</p>
+      <p>After the repos have changed a lot, say "read this project again". <code>muster read</code> does the same reading in the background, without questions, and leaves you a list to confirm.</p>
     </section>
 
     <section id="first-task" data-title="Your first task">
-      <div class="stage"><span class="num">06</span><h2>Do your first task</h2></div>
+      <div class="stage"><span class="num">05</span><h2>Give it your first task</h2></div>
+      <p>Open Claude Code, Codex, Gemini or Cursor in the workspace folder, not inside a repo.</p>
       <div class="say"><b>Say</b>Fix the double booking when two customers pick the same slot.</div>
       <p>One sentence is enough. The tool sizes the task, asks what it cannot look up, writes a brief, and runs the loop. You decide whether it is a proof of concept or a full feature.</p>
       <div class="tablebox"><table>
@@ -127,16 +115,28 @@ muster status</pre></div>
         <tr><td>Small</td><td>The build role</td><td>fast</td><td>One review by someone else</td></tr>
         <tr><td>Standard, large</td><td>One build role per repo</td><td>full</td><td>Separate review and separate test</td></tr>
       </table></div>
-      <h3>What must be true before the change lands</h3>
-      <p><code>muster gate --task &lt;slug&gt;</code> stays closed until every line holds:</p>
-      <ul>
-        <li><strong>Checks:</strong> a pass recorded at the task's exact commit, in each of its repos.</li>
-        <li><strong>Fix:</strong> the bug report checked against the code, and its test seen failing first.</li>
-        <li><strong>Review:</strong> written by someone who did not build, with nothing left at "Fix first".</li>
-        <li><strong>Connected repos:</strong> in a project with several repos, every other repo that uses what changed has been looked at.</li>
-        <li><strong>Corrections:</strong> nothing you corrected twice is left without a check.</li>
-      </ul>
-      <p>Where the gate is a reviewed pull request, the pull request is left open and only you say merge.</p>
+      <p>Where the project's gate is a reviewed pull request, the pull request is left open and only you say merge.</p>
+    </section>
+
+    <section id="who-types" data-title="Who types what">
+      <div class="stage"><span class="num">06</span><h2>Who types what</h2></div>
+      <p>After <code>muster init</code> you rarely type a Muster command. The coding tool runs them, because its skills tell it when. They are commands, not advice, so that every tool gets the same result, a record stays on disk, and a gate can refuse.</p>
+      <div class="tablebox"><table>
+        <tr><th>The tool runs these for you</th><th>What it is doing</th></tr>
+        <tr><td><code>muster run</code>, <code>muster step</code></td><td>Opens the task's folder and keeps your panel current</td></tr>
+        <tr><td><code>muster check</code>, <code>muster gate</code></td><td>Runs the repo's checks and asks whether the change may land</td></tr>
+        <tr><td><code>muster env up</code></td><td>Starts a test site for the task</td></tr>
+        <tr><td><code>muster report</code>, <code>muster video</code></td><td>Builds the report page and the journey film</td></tr>
+        <tr><td><code>muster consumers</code>, <code>muster finding</code></td><td>Looks for other repos the change touches; records what was found</td></tr>
+      </table></div>
+      <div class="tablebox"><table>
+        <tr><th>You type these</th><th>When</th></tr>
+        <tr><td><code>muster init</code></td><td>Once per project</td></tr>
+        <tr><td><code>muster setup status</code></td><td>To see what the setup still lacks</td></tr>
+        <tr><td><code>muster panel</code></td><td>To watch, in a split beside Codex</td></tr>
+        <tr><td><code>muster task list</code>, <code>muster task close &lt;slug&gt;</code></td><td>To see what is open, and to close what is merged</td></tr>
+        <tr><td>"merge", in words</td><td>Merging is yours. The tool asks first</td></tr>
+      </table></div>
     </section>
 
     <section id="panel" data-title="Watch the work">
@@ -153,36 +153,42 @@ muster status</pre></div>
 
     <section id="proof" data-title="See the proof">
       <div class="stage"><span class="num">08</span><h2>See the proof</h2></div>
-      <div class="cmd"><pre>muster report &lt;slug&gt;      <span class="c"># one page: the decision first, then the open findings</span>
-muster env up &lt;slug&gt;      <span class="c"># a test site for this task; prints its address</span>
-muster video &lt;slug&gt;       <span class="c"># one edited film of a recorded journey</span></pre></div>
+      <p>You do not have to take the tool's word that it works. Ask for the proof, and it gives you something to open.</p>
       <ul>
-        <li><strong>The report page</strong> opens with Ship, Ship with notes, or Fix first.</li>
+        <li><strong>The report page</strong> opens with Ship, Ship with notes, or Fix first, then the open findings.</li>
         <li><strong>A change a user can see</strong> is run in a headless browser, with screenshots.</li>
         <li><strong>A journey</strong> (several steps a user takes in a row) is recorded in one take and cut into a film a teammate can watch: a caption on every step, waits cut and marked, PROVEN or NOT PROVEN on the last card.</li>
+        <li><strong>A test site</strong> for the task, when you want to click through it yourself.</li>
       </ul>
-      <div class="say"><b>Say</b>Record the journey and make the film.</div>
+      <div class="say"><b>Say</b>Show me the report. Record the journey and make the film. Give me a test site for this task.</div>
+      <h3>What must be true before a change lands</h3>
+      <ul>
+        <li><strong>Checks:</strong> a pass recorded at the task's exact commit, in each of its repos.</li>
+        <li><strong>Fix:</strong> the bug report checked against the code, and its test seen failing first.</li>
+        <li><strong>Review:</strong> written by someone who did not build, with nothing left at "Fix first".</li>
+        <li><strong>Connected repos:</strong> every other repo that uses what changed has been looked at.</li>
+        <li><strong>Corrections:</strong> nothing you corrected twice is left without a check.</li>
+      </ul>
     </section>
 
     <section id="close" data-title="Close and repeat">
       <div class="stage"><span class="num">09</span><h2>Close the task, start the next</h2></div>
-      <div class="cmd"><pre>muster task list                           <span class="c"># open tasks; merged ones are marked</span>
-muster task close &lt;slug&gt;                   <span class="c"># stops its site, removes its merged checkout</span>
-muster work &lt;slug&gt; &lt;repo&gt; --branch &lt;name&gt;  <span class="c"># a second task beside the first</span></pre></div>
+      <div class="cmd"><pre>muster task list            <span class="c"># open tasks; merged ones are marked</span>
+muster task close &lt;slug&gt;    <span class="c"># stops its site, removes its merged checkout</span></pre></div>
       <ul>
-        <li>Each task can have its own checkout, so two tasks never share a working tree. Installed packages are cloned from the main checkout, so it costs almost no disk and needs no install.</li>
+        <li>Give the tool a second task while the first is open: each task gets its own checkout, so two tasks never share a working tree. Installed packages are cloned from the main checkout, so it costs almost no disk and needs no install.</li>
         <li>Uncommitted work is never removed for you, and branches are never removed.</li>
         <li>Set <code>"cleanup": "auto"</code> in <code>project/muster.json</code> to have merged tasks closed without asking.</li>
       </ul>
       <h3>Rails that are on from the first day</h3>
       <div class="tablebox"><table>
-        <tr><th>Rail</th><th>What it stops</th><th>Command</th></tr>
+        <tr><th>Rail</th><th>What it stops</th><th>To look</th></tr>
         <tr><td>One-way doors</td><td>A tool merging, force pushing, publishing or dropping a database on its own</td><td><code>muster doors</code></td></tr>
         <tr><td>Corrections become checks</td><td>The same mistake a third time: it must become a test or a gate</td><td><code>muster pattern suggest</code></td></tr>
         <tr><td>Connected repos</td><td>An API change that breaks a repo the task never named</td><td><code>muster consumers &lt;slug&gt;</code></td></tr>
         <tr><td>Decision ledger</td><td>A settled question being asked again, or an open one being built on</td><td><code>muster decision list</code></td></tr>
       </table></div>
-      <div class="note"><b>Limits today.</b> Tried on macOS only. Cursor support is written from its documentation and not run. A pull request merged by squashing is not seen as merged. The security patterns cover PHP and JavaScript.</div>
+      <div class="note"><b>Limits today.</b> Tried on macOS only. The setup was run with Claude Code; with Codex it is written and not run. Cursor support is written from its documentation and not run. A pull request merged by squashing is not seen as merged. The security patterns cover PHP and JavaScript.</div>
     </section>
   </main>
 

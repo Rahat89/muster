@@ -5,6 +5,8 @@ This folder is a Muster workspace: the top level of one project. The project's r
 
 ## Where things are
 
+- A project is set up with the `setup-project` skill (say "set up this project"). `muster setup status` says
+  whether it is done; no task starts before it.
 - `project/muster.json`: the project's name, repos, links, coding tools and roles.
 - `project/cards/<repo>.md`: one card per repo: what it is, its stack, its commands, where things live,
   what it exchanges with the other repos. Read the card before opening files in a repo.

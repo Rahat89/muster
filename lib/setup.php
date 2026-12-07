@@ -1,0 +1,313 @@
+<?php
+/**
+ * Setting a project up is judgement work: which branch the work happens on, what the project needs to
+ * run, which of its scripts are real checks. A script that matches file names gets these wrong and nobody
+ * notices. So `muster init` does only the mechanical part, then opens a coding tool, and the
+ * `setup-project` skill does the rest there, with the developer, using the commands in this file as its
+ * tools: they collect facts and record decisions, and decide nothing themselves.
+ */
+declare(strict_types=1);
+
+namespace Muster;
+
+const SETUP_SENTENCE = 'Set up this project.';
+const SETUP_PROMPT = 'Set up this project with the setup-project skill.';
+/** The usual long-lived branches, in the order a developer looks for them. */
+const USUAL_BRANCHES = ['main', 'master', 'dev', 'develop', 'development', 'staging', 'stage', 'release', 'production'];
+/** Images a project's own CI or compose file starts, by the service they are. */
+const SERVICE_IMAGES = ['postgres', 'postgis', 'mysql', 'mariadb', 'redis', 'valkey', 'mongo', 'elasticsearch', 'opensearch', 'rabbitmq', 'memcached', 'minio', 'mailhog', 'mailpit'];
+
+/**
+ * A clone's remote branches in the order worth reading: the default one, the usual long-lived ones, then
+ * the rest by their last commit, newest first.
+ */
+function ordered_branches(string $dir): array
+{
+    [, $out] = run(['git', 'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)|%(committerdate:relative)', 'refs/remotes/origin'], $dir);
+    $when = [];
+    foreach (array_filter(explode("\n", $out)) as $line) {
+        [$ref, $date] = explode('|', $line, 2) + [1 => ''];
+        if (str_starts_with($ref, 'origin/') && $ref !== 'origin/HEAD') {
+            $when[substr($ref, 7)] = $date;
+        }
+    }
+    [, $default] = remote_branches($dir);
+    $first = array_values(array_unique(array_filter(array_merge([$default], USUAL_BRANCHES), fn ($b) => isset($when[$b]))));
+    $rows = [];
+    foreach (array_merge($first, array_diff(array_keys($when), $first)) as $branch) {
+        $rows[] = ['name' => $branch, 'last_commit' => $when[$branch], 'default' => $branch === $default, 'usual' => in_array($branch, $first, true)];
+    }
+    return ['default' => $default, 'branches' => $rows];
+}
+
+/** The lowest version a requirement such as ">=22.3 <25" or "^8.1" asks for, or null. */
+function lowest_version(string $wants): ?string
+{
+    return preg_match('/(\d+(?:\.\d+){0,2})/', $wants, $m) ? $m[1] : null;
+}
+
+function installed_version(array $command): ?string
+{
+    [$code, $out] = run($command, null, 10);
+    return $code === 0 && preg_match('/(\d+\.\d+(?:\.\d+)?)/', $out, $m) ? $m[1] : null;
+}
+
+/**
+ * What a repo needs from the machine before its code and checks can run, read from its own files: the
+ * runtimes it names, its package manager, the services its CI or compose files start, the tools its
+ * scripts call, and an env file it expects. Each with where the repo says so and how the machine stands.
+ * Facts only: whether to install or start something is decided with the developer.
+ */
+function project_needs(string $dir): array
+{
+    $needs = [];
+    $add = function (string $kind, string $need, string $wants, string $source, ?string $have, string $state) use (&$needs): void {
+        $needs["$kind $need"] ??= ['kind' => $kind, 'need' => $need, 'wants' => $wants, 'source' => $source, 'have' => $have, 'state' => $state];
+    };
+    $runtime = function (string $need, string $wants, string $source, array $command) use ($add): void {
+        $have = installed_version($command);
+        $min = lowest_version($wants);
+        $add('runtime', $need, $wants, $source, $have, $have === null ? 'missing' : ($min !== null && version_compare($have, $min, '<') ? 'older' : 'met'));
+    };
+    $package = read_json("$dir/package.json");
+    $composer = read_json("$dir/composer.json");
+    if (isset($package['engines']['node'])) {
+        $runtime('node', (string) $package['engines']['node'], 'package.json', ['node', '-v']);
+    } elseif (is_file("$dir/.nvmrc")) {
+        $runtime('node', trim((string) file_get_contents("$dir/.nvmrc")), '.nvmrc', ['node', '-v']);
+    } elseif ($package) {
+        $runtime('node', 'any', 'package.json', ['node', '-v']);
+    }
+    if ($composer) {
+        $runtime('php', (string) ($composer['require']['php'] ?? 'any'), 'composer.json', [PHP_BINARY, '-r', 'echo PHP_VERSION;']);
+    }
+    if (is_file("$dir/go.mod") && preg_match('/^go\s+(\S+)/m', (string) file_get_contents("$dir/go.mod"), $m)) {
+        $runtime('go', '>=' . $m[1], 'go.mod', ['go', 'version']);
+    }
+    foreach (['pnpm-lock.yaml' => 'pnpm', 'yarn.lock' => 'yarn', 'bun.lockb' => 'bun', 'package-lock.json' => 'npm', 'composer.json' => 'composer'] as $file => $tool) {
+        if (is_file("$dir/$file")) {
+            $have = installed_version([$tool, '--version']);
+            $add('manager', $tool, 'any', $file, $have, $have === null ? 'missing' : 'met');
+        }
+    }
+
+    // Services: what the repo's own CI and compose files start is what its tests expect to find.
+    [, $images] = run(['docker', 'ps', '--format', '{{.Image}} {{.Names}}'], null, 10);
+    $files = array_merge(glob("$dir/.github/workflows/*.y*ml") ?: [], glob("$dir/{docker-compose,compose}*.y*ml", GLOB_BRACE) ?: []);
+    foreach ($files as $file) {
+        foreach (explode("\n", (string) file_get_contents($file)) as $i => $line) {
+            if (!preg_match('~^\s*(?:-\s*)?image:\s*["\']?(?:[\w.-]+/)*([\w-]+)(?::([\w.-]+))?~', $line, $m) || !in_array($m[1], SERVICE_IMAGES, true)) {
+                continue;
+            }
+            $running = preg_match('/^(?:\S*\/)?' . preg_quote($m[1], '/') . '[:@\s]\S*\s*(\S*)$/m', $images, $r) ? trim($r[1]) : null;
+            $add('service', $m[1], $m[2] ?? 'any', substr($file, strlen($dir) + 1) . ':' . ($i + 1), $running, $running !== null && $running !== '' ? 'running' : 'not running');
+        }
+    }
+
+    // Tools the repo's scripts call.
+    foreach (['package.json' => $package['scripts'] ?? [], 'composer.json' => $composer['scripts'] ?? []] as $file => $scripts) {
+        foreach ((array) $scripts as $name => $script) {
+            $text = is_array($script) ? implode(' ', array_map('strval', $script)) : (string) $script;
+            foreach (['wp-env' => ['wp-env', '--version'], 'docker' => ['docker', '--version'], 'playwright' => null] as $tool => $command) {
+                if (preg_match('/\b' . preg_quote($tool, '/') . '\b/', $text)) {
+                    $have = $command === null ? null : installed_version($command);
+                    $add('tool', $tool, 'any', "$file (script \"$name\")", $have, $command === null ? 'not checked' : ($have === null ? 'missing' : 'met'));
+                }
+            }
+        }
+    }
+    foreach (['.env.example', '.env.sample', '.env.dist'] as $example) {
+        if (is_file("$dir/$example")) {
+            // Names are counted, never read out: an example file can hold a real value by mistake.
+            $count = preg_match_all('/^\s*[A-Za-z_][A-Za-z0-9_]*\s*=/m', (string) file_get_contents("$dir/$example"));
+            $add('file', '.env', "$count variable" . ($count === 1 ? '' : 's') . " named in $example", $example, is_file("$dir/.env") ? '.env' : null, is_file("$dir/.env") ? 'present' : 'missing');
+            break;
+        }
+    }
+    return array_values($needs);
+}
+
+/** What still stands between a project and "set up": the lines to show, empty when nothing is missing. */
+function setup_missing(string $ws, array $config): array
+{
+    $missing = [];
+    foreach ($config['repos'] ?? [] as $repo) {
+        if (!is_dir("$ws/{$repo['path']}")) {
+            $missing[] = "{$repo['name']} is not cloned";
+            continue;
+        }
+        if (empty($repo['base'])) {
+            $missing[] = "no working branch is recorded for {$repo['name']}: muster setup branch {$repo['name']} <branch>";
+        }
+        if (!is_file("$ws/project/cards/{$repo['name']}.md")) {
+            $missing[] = "no card was written for {$repo['name']} (project/cards/{$repo['name']}.md): the read-project skill writes it";
+        }
+    }
+    return $missing;
+}
+
+/** Stop a task from starting in a project whose setup was begun and not finished. */
+function setup_gate(array $config): void
+{
+    if (($config['setup_project']['state'] ?? null) === 'pending') {
+        stop('This project is not set up yet, so no task can start. Open Claude Code or Codex in this folder and say: ' . SETUP_SENTENCE . ' See what is missing: muster setup status', 1);
+    }
+}
+
+/** Open a coding tool in the workspace with its first sentence already given. Returns false when it could not start. */
+function open_tool(string $ws, string $tool): bool
+{
+    $override = getenv('MUSTER_OPEN_COMMAND');
+    $command = $override !== false && $override !== '' ? array_merge(preg_split('/\s+/', trim($override)) ?: [], [SETUP_PROMPT]) : [$tool === 'codex' ? 'codex' : 'claude', SETUP_PROMPT];
+    $p = @proc_open($command, [STDIN, STDOUT, STDERR], $pipes, $ws);
+    if (!is_resource($p)) {
+        return false;
+    }
+    proc_close($p);
+    return true;
+}
+
+/** `muster init` with no flags: the repo links, then the coding tool. Everything else is the setup-project skill's. */
+function ask_init(string $ws, array $opts): int
+{
+    out('Muster: a new workspace in ' . $ws);
+    out('This step only clones the repos and writes the skills. The setup itself happens in your coding tool, with you.');
+    out('');
+    $urls = (array) ($opts['repo'] ?? []);
+    while (!isset($opts['repo']) && ($link = ask_default('Repo link (Enter when you have given them all)')) !== '') {
+        $urls[] = $link;
+    }
+    if (!$urls) {
+        stop('at least one repo is needed', 2);
+    }
+    $entries = [];
+    foreach ($urls as $url) {
+        $repo = repo_name((string) $url);
+        if (isset($entries[$repo])) {
+            stop("two repos would be called $repo", 2);
+        }
+        $entries[$repo] = ['name' => $repo, 'url' => $url, 'path' => "repos/$repo"];
+    }
+    ob_start();
+    create_workspace($ws, (string) ($opts['name'] ?? basename($ws)), $entries, ['website' => null, 'blog' => null, 'docs' => null], array_keys(TOOLS), 'setup', true);
+    $lines = array_filter(explode("\n", (string) ob_get_clean()), fn ($l) => preg_match('/^(cloned|exists|FAILED)/', $l));
+    foreach ($lines as $line) {
+        out($line);
+    }
+    $config = read_json("$ws/project/muster.json");
+    $config['setup_project'] = ['state' => 'pending', 'started' => date('c')];
+    save_config($ws, $config);
+
+    out('');
+    out('The workspace is written for Claude Code, Codex, Gemini and Cursor. The setup-project skill is in each.');
+    $tool = strtolower(ask_default('Open one here now and start the setup? (claude, codex, or no)', 'claude'));
+    if (in_array($tool, ['claude', 'codex'], true)) {
+        out("Opening $tool. It reads the repos, asks you what it cannot find, and sets the project up with you.");
+        if (open_tool($ws, $tool)) {
+            return 0;
+        }
+        out("$tool could not be started from here.");
+    }
+    out('');
+    out('When you are ready, open your coding tool in this folder and say: ' . SETUP_SENTENCE);
+    out('No task can start in this project before that is done.');
+    return 0;
+}
+
+function cmd_setup(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $args = $opts['_'] ?? [];
+    $action = $args[0] ?? 'status';
+    $json = fn (array $data) => out((string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    $repoDir = function (?string $name) use ($ws, $config): array {
+        $entry = repo_entry($config, (string) $name) ?? stop(($name === null ? 'which repo?' : "$name is not a repo of this project.") . ' Repos: ' . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
+        if (!is_dir("$ws/{$entry['path']}")) {
+            stop("{$entry['name']} is not cloned at {$entry['path']}");
+        }
+        return [$entry['name'], "$ws/{$entry['path']}"];
+    };
+
+    if ($action === 'branches') {
+        [$repo, $dir] = $repoDir($args[1] ?? null);
+        $list = ordered_branches($dir);
+        if (!empty($opts['json'])) {
+            $json(['repo' => $repo] + $list);
+            return 0;
+        }
+        $shown = empty($opts['all']) ? 10 : count($list['branches']);
+        foreach (array_slice($list['branches'], 0, $shown) as $i => $b) {
+            out(sprintf('%3d  %-32s %s', $i + 1, $b['name'], $b['default'] ? 'the default' : $b['last_commit']));
+        }
+        if ($shown < count($list['branches'])) {
+            out('     and ' . (count($list['branches']) - $shown) . ' more: muster setup branches ' . $repo . ' --all');
+        }
+        return 0;
+    }
+
+    if ($action === 'branch') {
+        [$repo, $dir] = $repoDir($args[1] ?? null);
+        $branch = (string) ($args[2] ?? stop("which branch? muster setup branch $repo <branch>", 2));
+        use_branch($dir, $repo, $branch);
+        foreach ($config['repos'] as $i => $entry) {
+            if ($entry['name'] === $repo) {
+                $config['repos'][$i]['base'] = $branch;
+            }
+        }
+        save_config($ws, $config);
+        out("branch   $repo is on $branch, recorded as its base: ahead, behind and merged are counted against it");
+        return 0;
+    }
+
+    if ($action === 'needs') {
+        $only = $args[1] ?? null;
+        $all = [];
+        foreach ($config['repos'] ?? [] as $entry) {
+            if (($only === null || $only === $entry['name']) && is_dir("$ws/{$entry['path']}")) {
+                $all[$entry['name']] = project_needs("$ws/{$entry['path']}");
+            }
+        }
+        if (!empty($opts['json'])) {
+            $json($all);
+            return 0;
+        }
+        foreach ($all as $repo => $needs) {
+            out("$repo:");
+            foreach ($needs as $n) {
+                out(sprintf('  %-8s %-10s %-22s %-14s %s', $n['kind'], $n['need'], $n['wants'], $n['state'] . ($n['have'] && $n['kind'] !== 'file' ? " ({$n['have']})" : ''), $n['source']));
+            }
+            out($needs ? '' : "  nothing was found in its own files\n");
+        }
+        out('Read from the repos\' own files. A need Muster did not find can still exist: read the repo\'s readme and CI.');
+        return 0;
+    }
+
+    if ($action === 'done') {
+        $missing = setup_missing($ws, $config);
+        if ($missing) {
+            out('The project is not set up yet:');
+            foreach ($missing as $line) {
+                out("  - $line");
+            }
+            return 1;
+        }
+        $config['setup_project'] = ['state' => 'done', 'done' => date('c')] + (array) ($config['setup_project'] ?? []);
+        save_config($ws, $config);
+        out('The project is set up. A task can start: say it to your coding tool in one sentence.');
+        return 0;
+    }
+
+    if ($action !== 'status') {
+        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], or done.", 2);
+    }
+    $state = $config['setup_project']['state'] ?? null;
+    out('Setup: ' . ($state ?? 'not tracked for this workspace (it was made with flags)'));
+    foreach (setup_missing($ws, $config) as $line) {
+        out("  - $line");
+    }
+    if ($state === 'pending') {
+        out('Open Claude Code or Codex in this folder and say: ' . SETUP_SENTENCE);
+    }
+    return 0;
+}

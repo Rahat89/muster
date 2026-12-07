@@ -38,50 +38,63 @@ setup` or `muster mode vigilant` changes it later.
 
 ## 4. Start a new project
 
-In a new, empty folder:
+In a new, empty folder, run one command. `muster init` uses the folder you are in; it does not create one,
+and the folder can have any name.
 
 ```
 mkdir ~/Sites/<project>-workspace && cd ~/Sites/<project>-workspace
-muster init --name <project> --repo <git link> --repo <git link>
+muster init
 ```
 
-Add `--mode vigilant` for a project with its own workflow, and `--website`, `--blog`, `--docs` with the
-public links when there are any. The workspace is written for Claude Code, Codex, Gemini and Cursor unless
-you name some with `--tool`.
+This step is small on purpose: it asks for the git link of each repo, clones them, writes the skills for
+all four coding tools, and offers to open Claude Code or Codex. It decides nothing about the project.
+With flags it asks nothing and opens nothing, for scripts: `muster init --name <project> --repo <git
+link> --branch <repo>=<branch> --mode vigilant`.
 
-Then:
+### Set the project up, in your coding tool
 
-1. **Switch each repo to its working branch.** `muster init` checks out the repo's default branch. If work
-   happens on another one (`dev`), check it out once by hand in `repos/<repo>`.
-2. **Open your coding tool in the workspace folder and say "set up this project".** The `setup` skill runs
-   the steps below with you. You approve each part.
+The setup needs judgement, so a coding tool does it with you. If `muster init` did not open one, open
+Claude Code, Codex, Gemini or Cursor in the workspace folder and say **"set up this project"**. The
+`setup-project` skill works through these steps, asks one question at a time where the repos do not
+settle something, and saves nothing it has not tried:
 
-| Step | What happens | Where it lands |
+| Step | What it does | Its tool |
 |---|---|---|
-| Read | Every repo is read, and one fact card is written per repo. Each fact has its file and line | `project/cards/` |
-| Workflow (vigilant) | The project's own branch model, commit rules, merge gate and release steps, as found | `project/workflow.md`, checked with `muster workflow` |
-| Checks | `muster propose <repo>` reads lock files, scripts and Makefiles and prints setup lines and gates. You correct them, then `muster propose <repo> --write` | `project/muster.json` |
-| Time the gates | Each gate is run once and its limit set from the measured time | `"timeout"` per gate |
-| Test site | The project's site recipe: WordPress, Laravel or Node | `"env"` in `project/muster.json` |
-| Merge gate | How a change reaches the shared branch in this project | `"merge_gate"` |
-| Rules and promises | What done means, and what the product must never break | `project/done.md`, `project/invariants.md` |
-| Secret guard | `muster secrets status`, then `muster secrets guard`. In vigilant mode it installs only with `--yes` | each repo's local git hooks |
+| Working branch | Lists each repo's branches, reads what the repo says, asks, checks the branch out and records it as the base | `muster setup branches <repo>`, `muster setup branch <repo> <branch>` |
+| Reads the project | A card per repo, the overview, the feature map; in vigilant mode the project's own workflow | the `read-project` skill |
+| Mode | setup or vigilant, recommended with evidence after the reading | `muster mode` |
+| What the project needs | Runtimes, package managers, services its CI starts, tools its scripts call, an env file; installs packages, can start a service in Docker, asks before changing the machine | `muster setup needs`, `muster prepare` |
+| Checks | The repo's own lint, type, test and build scripts, each run once before it is saved, with a time limit from the measured run and what it needs | `muster propose <repo>`, `muster check` |
+| Roles and models | A build role per repo, a review role | `muster role add` |
+| The rest | Test site, merge gate, definition of done, first decisions, commit guard | |
+| Finish | Marks the project as set up; refuses while a repo has no working branch or no card | `muster setup done` |
 
-Finish with:
+- No task starts before the setup is finished. `muster setup status` shows what is missing.
+- What a check needs from your machine (a database address, a local key) goes into the workspace's own
+  `.env`, which is not committed. Muster hands its variables to every check and never prints a value.
+- A problem inside a repo that the setup uncovers is reported to you, with its output. It is not fixed.
 
-```
-muster prepare <repo>              # installs, so checks can run
-muster check <repo> --level full   # the first full pass
-muster check verify                # names any gate whose script is gone
-muster status
-```
+### What is left for you
 
-A project is ready when the full check passes and you have read and corrected the cards.
+1. Read the cards in `project/cards/` and correct them. Every later task rests on them.
+2. Go through what the setup assumed and what it left open (`project/to-confirm.md`, and the panel).
+3. In vigilant mode, `muster workflow`: no section should say UNFILLED.
+
+A project is ready when the cards are right and `muster check <repo> --level full` passes.
+
+`muster read` does the reading alone, in the background and without questions, and leaves a list to
+confirm (`muster read status`). Use it to read a project again after it changed a lot.
 
 ## 5. A task, start to finish
 
-Tell your coding tool the task. It runs the `run-task` skill (or `follow-project` in vigilant mode). The
-commands underneath:
+Tell your coding tool the task. It runs the `run-task` skill (or `follow-project` in vigilant mode).
+
+You do not type the commands below: the tool runs them, because its skills tell it when. They are commands
+and not advice so that every tool gets the same result, a record stays on disk, and a gate can refuse.
+What you type yourself is short: `muster init` once,
+`muster panel` to watch, `muster task list` and `muster task close` now and then, and "merge" in words.
+
+The commands the tool runs:
 
 | Step | What | Command or skill |
 |---|---|---|
