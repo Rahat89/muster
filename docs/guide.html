@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muster guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="doc">
+<div class="wrap">
+  <nav class="sitenav" aria-label="Site">
+    <a class="brand" href="index.html">Muster</a>
+    <a href="index.html">Start</a>
+    <a href="guide.html" aria-current="page">Guide</a>
+    <a href="commands.html">Commands</a>
+    <a class="out" href="https://github.com/Rahat89/muster">GitHub</a>
+  </nav>
+  <nav class="rail" aria-label="On this page">
+    <ol id="rail">
+      <li><a class="toc" href="#1-what-you-get">1. What you get</a></li>
+      <li><a class="toc" href="#2-install-once-per-machine">2. Install, once per machine</a></li>
+      <li><a class="toc" href="#3-choose-the-mode">3. Choose the mode</a></li>
+      <li><a class="toc" href="#4-start-a-new-project">4. Start a new project</a></li>
+      <li><a class="toc" href="#5-a-task-start-to-finish">5. A task, start to finish</a></li>
+      <li><a class="toc" href="#6-reading-a-check-run">6. Reading a check run</a></li>
+      <li><a class="toc" href="#7-the-merge-gate">7. The merge gate</a></li>
+      <li><a class="toc" href="#8-test-sites">8. Test sites</a></li>
+      <li><a class="toc" href="#9-several-tasks-at-once">9. Several tasks at once</a></li>
+      <li><a class="toc" href="#10-any-coding-tool-and-switching-in-the-middle">10. Any coding tool, and switching in the middle</a></li>
+      <li><a class="toc" href="#11-the-panel">11. The panel</a></li>
+      <li><a class="toc" href="#12-vigilant-mode-in-short">12. Vigilant mode, in short</a></li>
+      <li><a class="toc" href="#13-keeping-it-healthy">13. Keeping it healthy</a></li>
+      <li><a class="toc" href="#14-limits-today">14. Limits today</a></li>
+    </ol>
+  </nav>
+  <main>
+<h1>Muster: the workflow guide</h1>
+<p>How to start on a project with Muster and carry a task from the first line to the shared branch. Every command here exists; <code>muster help</code> lists them all.</p>
+<h2 id="1-what-you-get">1. What you get</h2>
+<p>Muster is a harness for day-to-day development. You tell it the task. It does not decide what is worth building.</p>
+<ul><li><strong>One workspace folder per project</strong>, beside the code, never inside it. The project&#039;s repos are cloned under <code>repos/</code>.</li><li><strong><code>project/</code></strong> is yours: the repo cards, the rules, the checks, the workflow. <code>muster update</code> never touches it.</li><li><strong><code>runs/</code></strong> holds one folder per task: the brief, logs, review and test reports. It is not committed.</li><li><strong><code>AGENTS.md</code> and the skills</strong> are generated for your coding tool. <code>muster update</code> rewrites them.</li></ul>
+<h2 id="2-install-once-per-machine">2. Install, once per machine</h2>
+<p>Needs PHP 8.1 or newer and git. The secret guard needs gitleaks. The test sites need Docker. A Node site also needs Node on the machine.</p>
+<pre><code>git clone &lt;the Muster repo link&gt; ~/.muster
+ln -s ~/.muster/bin/muster /usr/local/bin/muster
+muster version</code></pre>
+<h2 id="3-choose-the-mode">3. Choose the mode</h2>
+<table><thead><tr><th>Mode</th><th>Use it when</th><th>What Muster does</th></tr></thead><tbody>
+<tr><td><code>setup</code> (the default)</td><td>The project has little or no tooling of its own</td><td>Brings its own flow: brief, task branch, review, test, pull request</td></tr>
+<tr><td><code>vigilant</code></td><td>The project already has a good workflow, or the repos are not yours to shape</td><td>Reads the project&#039;s workflow and follows it. Changes no tracked file in any repo</td></tr>
+</tbody></table>
+<p><code>muster mode</code> in a workspace says what the repos already have and which mode it recommends. <code>muster mode setup</code> or <code>muster mode vigilant</code> changes it later.</p>
+<h2 id="4-start-a-new-project">4. Start a new project</h2>
+<p>In a new, empty folder:</p>
+<pre><code>mkdir ~/Sites/&lt;project&gt;-workspace &amp;&amp; cd ~/Sites/&lt;project&gt;-workspace
+muster init --name &lt;project&gt; --repo &lt;git link&gt; --repo &lt;git link&gt;</code></pre>
+<p>Add <code>--mode vigilant</code> for a project with its own workflow, and <code>--website</code>, <code>--blog</code>, <code>--docs</code> with the public links when there are any. The workspace is written for Claude Code, Codex, Gemini and Cursor unless you name some with <code>--tool</code>.</p>
+<p>Then:</p>
+<ol><li><strong>Switch each repo to its working branch.</strong> <code>muster init</code> checks out the repo&#039;s default branch. If work happens on another one (<code>dev</code>), check it out once by hand in <code>repos/&lt;repo&gt;</code>.</li><li><strong>Open your coding tool in the workspace folder and say &quot;set up this project&quot;.</strong> The <code>setup</code> skill runs the steps below with you. You approve each part.</li></ol>
+<table><thead><tr><th>Step</th><th>What happens</th><th>Where it lands</th></tr></thead><tbody>
+<tr><td>Read</td><td>Every repo is read, and one fact card is written per repo. Each fact has its file and line</td><td><code>project/cards/</code></td></tr>
+<tr><td>Workflow (vigilant)</td><td>The project&#039;s own branch model, commit rules, merge gate and release steps, as found</td><td><code>project/workflow.md</code>, checked with <code>muster workflow</code></td></tr>
+<tr><td>Checks</td><td><code>muster propose &lt;repo&gt;</code> reads lock files, scripts and Makefiles and prints setup lines and gates. You correct them, then <code>muster propose &lt;repo&gt; --write</code></td><td><code>project/muster.json</code></td></tr>
+<tr><td>Time the gates</td><td>Each gate is run once and its limit set from the measured time</td><td><code>&quot;timeout&quot;</code> per gate</td></tr>
+<tr><td>Test site</td><td>The project&#039;s site recipe: WordPress, Laravel or Node</td><td><code>&quot;env&quot;</code> in <code>project/muster.json</code></td></tr>
+<tr><td>Merge gate</td><td>How a change reaches the shared branch in this project</td><td><code>&quot;merge_gate&quot;</code></td></tr>
+<tr><td>Rules and promises</td><td>What done means, and what the product must never break</td><td><code>project/done.md</code>, <code>project/invariants.md</code></td></tr>
+<tr><td>Secret guard</td><td><code>muster secrets status</code>, then <code>muster secrets guard</code>. In vigilant mode it installs only with <code>--yes</code></td><td>each repo&#039;s local git hooks</td></tr>
+</tbody></table>
+<p>Finish with:</p>
+<pre><code>muster prepare &lt;repo&gt;              # installs, so checks can run
+muster check &lt;repo&gt; --level full   # the first full pass
+muster check verify                # names any gate whose script is gone
+muster status</code></pre>
+<p>A project is ready when the full check passes and you have read and corrected the cards.</p>
+<h2 id="5-a-task-start-to-finish">5. A task, start to finish</h2>
+<p>Tell your coding tool the task. It runs the <code>run-task</code> skill (or <code>follow-project</code> in vigilant mode). The commands underneath:</p>
+<table><thead><tr><th>Step</th><th>What</th><th>Command or skill</th></tr></thead><tbody>
+<tr><td>1. Open</td><td>A run folder for the task</td><td><code>muster run &lt;slug&gt; --repo &lt;repo&gt; --size small --type fix</code></td></tr>
+<tr><td>2. Plan</td><td>Scope, facts, your decisions one question at a time, the brief</td><td><code>plan-task</code>; the brief is shown as a page with <code>muster page runs/&lt;run&gt;/brief.md</code></td></tr>
+<tr><td>3. Build</td><td>Tests first and seen failing, then the code, small commits</td><td><code>muster prepare &lt;repo&gt;</code>, <code>build-task</code></td></tr>
+<tr><td>4. Check</td><td>The repo&#039;s own lint, types, tests and builds</td><td><code>muster check --task &lt;slug&gt;</code></td></tr>
+<tr><td>5. Review</td><td>The diff against the brief, by a role that did not write it</td><td><code>review-task</code></td></tr>
+<tr><td>6. Test</td><td>The change as a user meets it, on the task&#039;s own site</td><td><code>muster env up &lt;slug&gt;</code>, <code>qa-task</code></td></tr>
+<tr><td>7. Report</td><td>One page, the decision first</td><td><code>muster report &lt;slug&gt;</code></td></tr>
+<tr><td>8. Gate</td><td>Whether the task may go to the shared branch</td><td><code>muster gate --task &lt;slug&gt;</code></td></tr>
+<tr><td>9. Close</td><td>Stop the site, close the run</td><td><code>muster env down &lt;slug&gt;</code>, <code>muster task close &lt;slug&gt;</code></td></tr>
+</tbody></table>
+<p><strong>For a bug fix</strong>, two more lines before the code: <code>muster verify &lt;slug&gt; add &quot;&lt;the report&gt;&quot; confirmed --evidence &quot;&lt;proof&gt;&quot;</code> records that the report was checked against the code, and <code>muster verify &lt;slug&gt; failing &quot;&lt;line&gt;&quot;</code> records the test seen failing first.</p>
+<h3>What each size runs</h3>
+<table><thead><tr><th>Size</th><th>Plan</th><th>Check level</th><th>Review</th><th>Test</th></tr></thead><tbody>
+<tr><td>Trivial</td><td>One line</td><td>quick while working, fast before the gate</td><td>Your own read</td><td>Only if a user can see it</td></tr>
+<tr><td>Small</td><td>Short brief</td><td>quick while working, fast before the gate</td><td>One review that also runs the checks</td><td>Only what the two rules below demand</td></tr>
+<tr><td>Standard</td><td>Full brief</td><td>full</td><td>Separate review</td><td>Separate test</td></tr>
+<tr><td>Large</td><td>Full brief, confirmed before building</td><td>full</td><td>Separate review</td><td>Separate test</td></tr>
+</tbody></table>
+<p>Two rules hold at any size: a change a user can see is run in a headless browser with screenshots, and a new or changed call a client uses is called once for real against production settings. A change in a risky area (sign-in, permissions, payments, licensing, data changes) always gets the separate review.</p>
+<h2 id="6-reading-a-check-run">6. Reading a check run</h2>
+<pre><code>muster check &lt;repo&gt;                  # the fast level
+muster check &lt;repo&gt; --level full
+muster check --task &lt;slug&gt;           # the level the task&#039;s size needs, in each of its repos
+muster check status &lt;repo&gt; --level full</code></pre>
+<table><thead><tr><th>Line</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>PASS</code>, <code>FAIL</code></td><td>As they say. The log path is printed under a failure</td></tr>
+<tr><td><code>TIME</code></td><td>The gate ran past its limit</td></tr>
+<tr><td><code>SETUP</code></td><td>A precondition is missing. The line under it names the command that fixes it</td></tr>
+<tr><td><code>PEND</code></td><td>A gate that has never passed on the base branch. Shown, does not fail the run</td></tr>
+<tr><td><code>HOST</code></td><td>Runs only in the project&#039;s hosted checks. Not covered on this machine</td></tr>
+</tbody></table>
+<p>A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted changes, or when the gate list changes.</p>
+<h2 id="7-the-merge-gate">7. The merge gate</h2>
+<p><code>muster gate</code> prints the project&#039;s gate. <code>muster gate --task &lt;slug&gt;</code> also says whether each repo has the pass it needs at its current commit.</p>
+<table><thead><tr><th>Gate</th><th>What it means</th></tr></thead><tbody>
+<tr><td><code>reviewed-pr</code> (default)</td><td>One pull request per repo. Only you merge, on your word for that pull request</td></tr>
+<tr><td><code>self-merge-pr</code></td><td>The pull request is the record. Its author may merge once every check passed and the review has no open blocker</td></tr>
+<tr><td><code>direct</code></td><td>No pull request. The review is a file in the run folder, and the full check set must pass before the commit lands</td></tr>
+<tr><td><code>project</code> (vigilant)</td><td>The project&#039;s own gate, as <code>project/workflow.md</code> states it</td></tr>
+</tbody></table>
+<h3>What the gate asks of a task</h3>
+<p><code>muster gate --task &lt;slug&gt;</code> exits 1 until all of these hold:</p>
+<table><thead><tr><th>Line</th><th>Needed</th></tr></thead><tbody>
+<tr><td>Checks</td><td>A pass at the task&#039;s commit, at the level its size needs, in each of its repos</td></tr>
+<tr><td>Fix</td><td>For a fix: the report checked against the code, and the test seen failing first</td></tr>
+<tr><td>Connected repos</td><td>In a project with several repos, above trivial: what the change alters was searched for in every repo (<code>muster consumers &lt;slug&gt; search &quot;&lt;name&gt;&quot;</code>), and each repo outside the task that uses it has a verdict with evidence. An affected repo joins the task; an unknown one is your call</td></tr>
+<tr><td>Corrections</td><td>No correction given twice is left without a check (<code>muster pattern suggest</code> shows which)</td></tr>
+<tr><td>Review</td><td>Above trivial: who built is recorded (`muster step &lt;slug&gt; --built-by &lt;role</td><td>main&gt;`), and a review report exists from someone else. At any size: no report says &quot;Fix first&quot;</td></tr>
+</tbody></table>
+<p>The session you talk to builds only trivial tasks; <code>muster run &lt;slug&gt;</code> prints who builds. Set <code>&quot;main_builds&quot;: &quot;small&quot;</code> in <code>project/muster.json</code> to let it build small ones.</p>
+<h2 id="8-test-sites">8. Test sites</h2>
+<p>One site per task, on its own port, removed when the task is tested.</p>
+<pre><code>muster env up &lt;slug&gt; --dry-run   # the plan, every secret hidden
+muster env up &lt;slug&gt;
+muster env list
+muster env logs &lt;slug&gt;
+muster env exec &lt;slug&gt; -- &lt;command&gt;
+muster env down &lt;slug&gt;
+muster env down --all</code></pre>
+<table><thead><tr><th>Stack</th><th>Where it runs</th><th>Database</th></tr></thead><tbody>
+<tr><td>WordPress</td><td>Docker, PHP 8.1 and newer side by side, multisite when asked</td><td>In Docker</td></tr>
+<tr><td>Laravel</td><td>Docker, served with the app&#039;s own <code>artisan serve</code></td><td>In Docker</td></tr>
+<tr><td>Node</td><td>On the machine, with the installed Node</td><td>The task&#039;s own Postgres container</td></tr>
+</tbody></table>
+<p>The settings, with examples: <a href="https://github.com/Rahat89/muster/blob/main/docs/ENV.md">ENV.md</a>.</p>
+<h2 id="9-several-tasks-at-once">9. Several tasks at once</h2>
+<p>Give each task its own checkout, so two tasks never share a working tree:</p>
+<pre><code>muster work &lt;slug&gt; &lt;repo&gt; --branch &lt;name&gt;   # a git worktree inside the run folder
+muster env up &lt;slug&gt;                        # its own site and database
+muster check --task &lt;slug&gt;                  # the gates, in that checkout
+muster task close &lt;slug&gt;                    # after the merge: removes the checkout too</code></pre>
+<ul><li><strong>Small checkouts.</strong> Where the task&#039;s lock file is the same as the main checkout&#039;s, <code>muster work</code> clones <code>node_modules</code> and <code>vendor</code> from it (copy-on-write: near zero time and disk, and the task&#039;s own), and no install is needed. Where the lock file differs it tells you to install. Measured on a Node project with 219 MB of packages: the clone took 4 seconds and 33 MB of disk, a plain copy 16 seconds and 257 MB.</li><li><strong>Cleanup after the merge.</strong> <code>muster task list</code> and the panel mark a task whose branch is in the base branch. <code>muster task close &lt;slug&gt;</code> removes its checkouts that are clean and merged; <code>muster task sweep</code> does that for every such task. <code>&quot;cleanup&quot;: &quot;auto&quot;</code> in <code>project/muster.json</code> runs the sweep whenever a task starts or the list is shown. Branches are never removed.</li><li>A pull request merged by squashing is not seen as merged, because its commits are not in the base branch: close that task with <code>muster task close &lt;slug&gt; --remove-work</code>.</li></ul>
+<p>A worktree with uncommitted work is never removed for you. A suite that is sensitive to timing can fail when two full runs share the machine: run the failing file again alone before reading it as real.</p>
+<h2 id="10-any-coding-tool-and-switching-in-the-middle">10. Any coding tool, and switching in the middle</h2>
+<p>One workspace serves Claude Code, Codex, Gemini (the Antigravity CLI) and Cursor.</p>
+<table><thead><tr><th>Tool</th><th>Instructions</th><th>Skills</th><th>Roles</th></tr></thead><tbody>
+<tr><td>Claude Code</td><td><code>CLAUDE.md</code>, one line that imports <code>AGENTS.md</code></td><td><code>.claude/skills</code></td><td><code>.claude/agents/&lt;role&gt;.md</code></td></tr>
+<tr><td>Codex</td><td><code>AGENTS.md</code></td><td><code>.agents/skills</code></td><td><code>.codex/agents/&lt;role&gt;.toml</code></td></tr>
+<tr><td>Gemini</td><td><code>AGENTS.md</code></td><td><code>.agents/skills</code></td><td><code>.agents/agents/&lt;role&gt;.md</code></td></tr>
+<tr><td>Cursor</td><td><code>AGENTS.md</code></td><td><code>.agents/skills</code></td><td><code>.cursor/agents/&lt;role&gt;.md</code></td></tr>
+</tbody></table>
+<pre><code>muster tool list
+muster tool add codex
+muster tool remove cursor
+muster role add review --model &lt;claude model&gt; --model codex=&lt;codex model&gt;</code></pre>
+<ul><li><strong>Switching tools in a task.</strong> A task&#039;s state is its run folder: the brief, <code>run.json</code>, the reports, the pass records. Open the other tool in the workspace and say &quot;continue &lt;slug&gt;&quot;. It reads the run folder and <code>muster check status</code>, and goes on.</li><li><strong>Codex and trust.</strong> Codex reads <code>.codex/agents</code> only in a folder it trusts. Answer its trust question on first open, or run <code>codex exec --trust</code> in the workspace once. Untrusted, it ignores the role files and says nothing.</li><li><strong>A model name belongs to one tool.</strong> <code>--model &lt;name&gt;</code> is Claude Code&#039;s; <code>--model codex=&lt;name&gt;</code> is Codex&#039;s. Gemini&#039;s role files carry no model: choose it for the session.</li><li><strong>Keep <code>AGENTS.md</code> short.</strong> Every tool loads it whole in every session. <code>muster status</code> shows its size and warns past 200 lines or 32 KB.</li></ul>
+<h2 id="11-the-panel">11. The panel</h2>
+<p>What you look at instead of asking &quot;where are we&quot;: <code>muster panel</code>.</p>
+<table><thead><tr><th>Block</th><th>What it shows</th></tr></thead><tbody>
+<tr><td>Current task</td><td>Its type and size, the tool working on it, the step and how long ago it was recorded, the checklist</td></tr>
+<tr><td>Waiting on you</td><td>What a tool recorded as needing your word, and every open decision</td></tr>
+<tr><td>Checks</td><td>Per repo of the task: the commit, the best pass there, and whether the gate is open</td></tr>
+<tr><td>Test sites</td><td>Each recorded site with its address</td></tr>
+<tr><td>Other tasks</td><td>One line each</td></tr>
+<tr><td>Repos</td><td>Branch, uncommitted files, ahead or behind the base branch as last fetched, open pull requests (asked every 10 minutes at most)</td></tr>
+</tbody></table>
+<ul><li><strong>Claude Code:</strong> the panel is docked beside the chat as soon as you open the workspace. <code>/muster-panel</code> opens it again after you close it.</li><li><strong>Codex:</strong> keep <code>muster panel</code> running in a split next to it. <code>--task &lt;slug&gt;</code> pins it to one task; otherwise it follows the task whose step was written last.</li><li><strong>Kept current by the tool:</strong> <code>muster step &lt;slug&gt; &quot;&lt;what is happening now&gt;&quot;</code>, with <code>--item</code> for the checklist, <code>--at &lt;n&gt;</code> for the item in work, <code>--waiting &quot;&lt;line&gt;&quot;</code> for what needs you, <code>--done</code> at the end. The workspace instructions tell every tool to do this.</li><li><strong>When the tool forgets:</strong> a stop hook holds its turn once after 8 tool calls with no new step (set <code>&quot;panel&quot;: {&quot;stale_calls&quot;: &lt;n&gt;}</code> in <code>project/muster.json</code> to change that). <code>muster update</code> writes the hooks into <code>.claude/settings.json</code> and <code>.codex/hooks.json</code>, beside your own. In Codex, approve them once with <code>/hooks</code>; until then Codex skips them and says nothing.</li><li><strong>A repo whose work branch is not the remote&#039;s default:</strong> add <code>&quot;base&quot;: &quot;dev&quot;</code> to its entry in <code>project/muster.json</code>, so ahead and behind are counted against that branch.</li></ul>
+<h2 id="12-vigilant-mode-in-short">12. Vigilant mode, in short</h2>
+<ul><li>No tracked file in a repo changes because of Muster. A command that did so exits 3 with <code>VIGILANT</code>.</li><li>The project&#039;s instruction files and rules win over Muster&#039;s. <code>muster context --repo &lt;repo&gt;</code> names what to read, in order, with the gates and the merge gate.</li><li>Muster adds no branch, pull request or review round the project does not use, and leaves no sign of itself in a commit or a pull request.</li><li>The review still happens before each commit, as a file in the run folder.</li></ul>
+<h2 id="13-keeping-it-healthy">13. Keeping it healthy</h2>
+<table><thead><tr><th>When</th><th>Command</th></tr></thead><tbody>
+<tr><td>After updating Muster</td><td><code>muster update</code> in each workspace (<code>--check</code> shows what would change)</td></tr>
+<tr><td>A repo changed a lot</td><td>&quot;update the card for &lt;repo&gt;&quot;, then <code>muster scan</code></td></tr>
+<tr><td>Before a release, or on a schedule</td><td><code>muster secrets scan</code>, <code>muster audit leads &lt;repo&gt;</code>, <code>muster audit deps &lt;repo&gt;</code></td></tr>
+<tr><td>The same job done a third time</td><td><code>muster pattern add &lt;key&gt; &quot;&lt;what was done&gt;&quot;</code>, then <code>muster pattern suggest</code></td></tr>
+<tr><td>A ruling that must not be re-asked</td><td><code>muster decision add &quot;&lt;ruling&gt;&quot; --status locked</code></td></tr>
+<tr><td>You corrected the tool on the same thing again</td><td>The tool logs it (<code>--kind correction</code>); the second time it must write a check that fails on it</td></tr>
+<tr><td>An action that must never run without you</td><td>Add it under <code>&quot;one_way&quot;</code> in <code>project/muster.json</code>; <code>muster doors</code> lists them</td></tr>
+<tr><td>A feature that is a journey needs showing</td><td>&quot;record the journey&quot; (the <code>record-journey</code> skill), then <code>muster video &lt;slug&gt;</code>; the film is <code>runs/&lt;run&gt;/video/film.mp4</code> and on the report page</td></tr>
+<tr><td>What is still open</td><td><code>muster task list</code>, <code>muster env list</code></td></tr>
+</tbody></table>
+<h2 id="14-limits-today">14. Limits today</h2>
+<ul><li>Tried on macOS only.</li><li><code>muster init</code> checks out the default branch, not the working branch.</li><li><code>muster mode</code> judges a project by file names only. Read its recommendation, then decide.</li><li><code>muster self-update</code> has not been exercised. Update with <code>git pull</code> in the Muster folder.</li><li>The security pattern scan has rules for PHP and JavaScript, not Go.</li><li>Cursor&#039;s files follow its documentation and have not been run. Claude Code, Codex and the Antigravity CLI have each run a real task.</li></ul>
+  </main>
+  <footer>Muster is open source under the MIT licence: <a href="https://github.com/Rahat89/muster">github.com/Rahat89/muster</a>. This page is built from the repo by <code>bin/build-site</code>.</footer>
+</div>
+<script src="site.js"></script>
+</body>
+</html>

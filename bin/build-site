@@ -1,0 +1,77 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Builds the pages of the documentation site in docs/ that are made from other files:
+ *   docs/guide.html     from docs/GUIDE.md
+ *   docs/commands.html  from the command list of `muster help`
+ * docs/index.html, site.css and site.js are written by hand. The output carries no date, so it changes
+ * only when a source changes. `bin/build-site --check` writes nothing and exits 1 when a page is stale.
+ */
+declare(strict_types=1);
+
+require dirname(__DIR__) . '/lib/muster.php';
+
+use function Muster\e;
+use function Muster\md_body;
+
+$root = dirname(__DIR__);
+$repo = 'https://github.com/Rahat89/muster';
+
+$layout = function (string $title, string $current, string $rail, string $body) use ($repo): string {
+    $nav = '';
+    foreach (['index.html' => 'Start', 'guide.html' => 'Guide', 'commands.html' => 'Commands'] as $href => $label) {
+        $nav .= '    <a href="' . $href . '"' . ($href === $current ? ' aria-current="page"' : '') . ">$label</a>\n";
+    }
+    return "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        . '<title>' . e($title) . "</title>\n"
+        . "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n"
+        . "<link href=\"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap\" rel=\"stylesheet\">\n"
+        . "<link rel=\"stylesheet\" href=\"site.css\">\n</head>\n<body class=\"doc\">\n<div class=\"wrap\">\n"
+        . "  <nav class=\"sitenav\" aria-label=\"Site\">\n    <a class=\"brand\" href=\"index.html\">Muster</a>\n$nav    <a class=\"out\" href=\"$repo\">GitHub</a>\n  </nav>\n"
+        . "  <nav class=\"rail\" aria-label=\"On this page\">\n    <ol id=\"rail\">\n$rail    </ol>\n  </nav>\n"
+        . "  <main>\n$body  </main>\n"
+        . "  <footer>Muster is open source under the MIT licence: <a href=\"$repo\">github.com/Rahat89/muster</a>. This page is built from the repo by <code>bin/build-site</code>.</footer>\n"
+        . "</div>\n<script src=\"site.js\"></script>\n</body>\n</html>\n";
+};
+$slug = fn (string $text): string => trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower(html_entity_decode(strip_tags($text)))), '-');
+
+// The guide: links to other files of the repo point at GitHub, every section gets an anchor.
+$markdown = (string) file_get_contents("$root/docs/GUIDE.md");
+$markdown = (string) preg_replace_callback('/\]\((?!https?:)([^)#\s]+)\)/', fn ($m) => "]($repo/blob/main/" . (str_contains($m[1], '/') ? ltrim($m[1], './') : 'docs/' . $m[1]) . ')', $markdown);
+$body = md_body($markdown);
+$rail = '';
+$body = (string) preg_replace_callback('/<h2>(.*?)<\/h2>/', function ($m) use (&$rail, $slug) {
+    $id = $slug($m[1]);
+    $rail .= '      <li><a class="toc" href="#' . $id . '">' . $m[1] . "</a></li>\n";
+    return '<h2 id="' . $id . '">' . $m[1] . '</h2>';
+}, $body);
+$pages = ['guide.html' => $layout('Muster guide', 'guide.html', $rail, $body)];
+
+// The commands: one block each, in the order `muster help` prints them.
+$rail = '';
+$body = "<h1>Commands</h1>\n<p class=\"lede\">Every command of <code>muster</code>, as <code>muster help</code> prints it. Run them in a workspace folder.</p>\n";
+foreach (Muster\COMMANDS as $name => $help) {
+    $rail .= '      <li><a class="toc" href="#' . $name . '">' . e($name) . "</a></li>\n";
+    $body .= '<div class="command" id="' . $name . '"><h3>' . e($name) . '</h3><p>' . e(ucfirst($help)) . "</p></div>\n";
+}
+$pages['commands.html'] = $layout('Muster commands', 'commands.html', $rail, $body);
+
+$check = in_array('--check', $argv, true);
+$stale = 0;
+foreach ($pages as $file => $content) {
+    $path = "$root/docs/$file";
+    if (@file_get_contents($path) === $content) {
+        continue;
+    }
+    $stale++;
+    if ($check) {
+        fwrite(STDERR, "docs/$file is not current with its source. Run: php bin/build-site\n");
+    } else {
+        file_put_contents($path, $content);
+        echo "built    docs/$file\n";
+    }
+}
+if (!$stale) {
+    echo "The site's generated pages are current.\n";
+}
+exit($check && $stale ? 1 : 0);

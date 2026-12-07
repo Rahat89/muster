@@ -225,8 +225,8 @@ function md_inline(string $text): string
     return (string) preg_replace('/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/', '<a href="$2">$1</a>', (string) $text);
 }
 
-/** A small Markdown renderer for briefs, plans and notes. Everything is escaped first; no raw HTML passes. */
-function md_to_html(string $markdown, string $title): string
+/** Markdown as HTML, without a page around it. Everything is escaped first; no raw HTML passes. */
+function md_body(string $markdown): string
 {
     $lines = explode("\n", str_replace("\r\n", "\n", $markdown));
     $html = '';
@@ -281,6 +281,13 @@ function md_to_html(string $markdown, string $title): string
         }
     }
     $flush();
+    return $html;
+}
+
+/** A small Markdown renderer for briefs, plans and notes: one page with its own style. */
+function md_to_html(string $markdown, string $title): string
+{
+    $html = md_body($markdown);
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         . '<title>' . e($title) . '</title><style>'
         . ':root{--bg:#fff;--fg:#1a1a1a;--dim:#666;--line:#ddd;--code:#f4f4f4}'
