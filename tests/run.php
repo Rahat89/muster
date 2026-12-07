@@ -138,7 +138,7 @@ check('AGENTS.md has the marked Muster block', str_contains($agents, '<!-- muste
 check('CLAUDE.md points to AGENTS.md', trim((string) @file_get_contents("$ws/CLAUDE.md")) === '@AGENTS.md');
 check('core skills are written for Claude Code', is_file("$ws/.claude/skills/core-only/SKILL.md"));
 check('core skills are written for Codex', is_file("$ws/.agents/skills/core-only/SKILL.md"));
-check('the real core skills are written too', is_file("$ws/.claude/skills/read-project/SKILL.md") && is_file("$ws/.claude/skills/setup/SKILL.md"));
+check('the real core skills are written too', is_file("$ws/.claude/skills/read-project/SKILL.md") && is_file("$ws/.claude/skills/setup-project/SKILL.md"));
 $lock = json_decode((string) @file_get_contents("$ws/muster.lock"), true);
 check('muster.lock records the version and the generated files', ($lock['muster']['version'] ?? null) === trim(file_get_contents("$core/VERSION")) && isset($lock['generated']['.claude/skills/core-only/SKILL.md']));
 $ignore = (string) @file_get_contents("$ws/.gitignore");
@@ -716,7 +716,7 @@ check('after a vigilant init the project repo has nothing changed', trim($vstatu
 check('vigilant init writes the workflow profile to fill in', is_file("$vws/project/workflow.md") && str_contains((string) file_get_contents("$vws/project/workflow.md"), 'Merge gate'));
 check('vigilant init writes no decision, done or handoff file of its own', !is_file("$vws/project/decisions.md") && !is_file("$vws/project/done.md") && !is_file("$vws/project/handoff.md"));
 check('the merge gate of a vigilant workspace is the project\'s own', ($vcfg['merge_gate'] ?? null) === 'project');
-check('the loop skills are not handed to the coding tool in vigilant mode', !is_dir("$vws/.claude/skills/run-task") && !is_dir("$vws/.claude/skills/plan-task") && !is_dir("$vws/.claude/skills/build-task") && !is_dir("$vws/.claude/skills/setup"));
+check('the loop skills are not handed to the coding tool in vigilant mode, and the setup skill is', !is_dir("$vws/.claude/skills/run-task") && !is_dir("$vws/.claude/skills/plan-task") && !is_dir("$vws/.claude/skills/build-task") && is_file("$vws/.claude/skills/setup-project/SKILL.md"));
 check('the follow-project skill and the outside benefits are handed', is_file("$vws/.claude/skills/follow-project/SKILL.md") && is_file("$vws/.claude/skills/read-project/SKILL.md") && is_file("$vws/.claude/skills/security-audit/SKILL.md") && is_file("$vws/.claude/skills/review-task/SKILL.md"));
 check('a setup workspace does not get the follow-project skill', !is_dir("$cws/.claude/skills/follow-project") && is_dir("$cws/.claude/skills/run-task"));
 $vagents = (string) file_get_contents("$vws/AGENTS.md");
@@ -2252,7 +2252,7 @@ $guidePage = (string) @file_get_contents("$root/docs/guide.html");
 check('the guide page carries the guide\'s sections and links back to the start page', str_contains($guidePage, 'Start a new project') && str_contains($guidePage, 'href="index.html"') && str_contains($guidePage, 'site.css'));
 check('no page of the site names a project of the owner or carries a date stamp that would change on every build', !preg_match('/templately|schedopia|bettershield|thinkmatic/i', $guidePage . $commandsPage . (string) @file_get_contents("$root/docs/index.html")) && !preg_match('/Made by muster page on/', $guidePage . $commandsPage));
 
-echo "the setup wizard, and reading the project in the background\n";
+echo "reading the project in the background\n";
 $zRemote = "$tmp/remotes/acme-shop";
 put("$zRemote/README.md", "# Acme shop\n");
 put("$zRemote/CLAUDE.md", "# rules\n");
@@ -2279,20 +2279,13 @@ put($fake, '<?php $ws = getenv("MUSTER_WORKSPACE"); usleep((int) (getenv("FAKE_R
 putenv('MUSTER_READ_COMMAND=php ' . $fake);
 $zws = "$tmp/ws-wizard";
 mkdir($zws);
-// name, repo link, end of links, branch, mode, tools, website, blog, docs, checks?, roles?, build model, review model, guard?, reader tool, reader model, read now?
-$answers = implode("\n", ['Acme Shop', $zRemote, '', 'dev', '', 'claude, codex', '', '', '', 'n', 'y', 'small-model', '', 'n', '', 'mid-model', 'later']) . "\n";
-[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard'], $zws, $answers);
-$zc = json_decode((string) @file_get_contents("$zws/project/muster.json"), true);
-check('the wizard runs to its end on answers alone', $code === 0 && is_array($zc), $out);
-check('the wizard takes the project name and the repo from its questions', ($zc['name'] ?? null) === 'Acme Shop' && ($zc['repos'][0]['name'] ?? null) === 'acme-shop', $out);
-check('the wizard lists the repo\'s branches and marks the default one', (bool) preg_match('/Working branch for acme-shop.*dev.*main|Working branch for acme-shop.*main.*dev/s', $out) && (bool) preg_match('/\[main\]/', $out), $out);
-check('the branch answered is checked out and recorded as the repo\'s base', trim(git("$zws/repos/acme-shop", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'dev' && ($zc['repos'][0]['base'] ?? null) === 'dev' && is_file("$zws/repos/acme-shop/dev-only.txt"), json_encode($zc['repos'] ?? null));
-check('the wizard recommends a mode from what the repos have, and Enter takes it', (bool) preg_match('/recommend.*vigilant/i', $out) && ($zc['mode'] ?? null) === 'vigilant' && is_file("$zws/project/workflow.md"), $out);
-check('the tools answered are the workspace\'s tools', ($zc['tools'] ?? null) === ['claude', 'codex'] && is_dir("$zws/.agents/skills") && is_dir("$zws/.claude/skills"));
-check('the wizard shows what it proposes as checks and writes none when the answer is no', (bool) preg_match('/Write these checks for acme-shop\?/', $out) && empty($zc['checks']['acme-shop']), $out);
-check('the wizard adds a build role per repo and a review role, with the model given', ($zc['roles']['build-acme-shop']['model'] ?? null) === 'small-model' && isset($zc['roles']['review']) && !isset($zc['roles']['review']['model']) && is_file("$zws/.claude/agents/build-acme-shop.md"), json_encode($zc['roles'] ?? null));
-check('the reader tool and model are saved, and a reading is now required before a task', ($zc['read']['tool'] ?? null) === 'claude' && ($zc['read']['model'] ?? null) === 'mid-model' && ($zc['read']['required'] ?? null) === true, json_encode($zc['read'] ?? null));
-check('answering "later" starts no reading and says how to start it', !is_file("$zws/runs/read/state.json") && str_contains($out, 'muster read'), $out);
+[$code, $out] = muster($zcore, $zws, 'init', '--name', 'Acme Shop', '--repo', $zRemote, '--branch', 'acme-shop=dev', '--mode', 'vigilant', '--tool', 'claude', '--tool', 'codex');
+check('a workspace for the reading tests is made', $code === 0, $out);
+// A workspace can ask for a reading before any task: "read": {"required": true}.
+$zc = json_decode((string) file_get_contents("$zws/project/muster.json"), true);
+$zc['read'] = ['tool' => 'claude', 'required' => true];
+$zc['roles'] = new stdClass();
+file_put_contents("$zws/project/muster.json", json_encode($zc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 $zm = fn (string ...$a) => muster($zcore, $zws, ...$a);
 [$code, $out] = $zm('run', 'first-task', '--repo', 'acme-shop');
 check('a task cannot start in a project that was never read, and the notice names the command', $code === 1 && (bool) preg_match('/has not been read/i', $out) && str_contains($out, 'muster read') && !glob("$zws/runs/*-first-task"), $out);
@@ -2366,19 +2359,6 @@ for ($i = 0, $o = ''; $i < 60; $i++) {
 check('read status shows the result of the first check per repo', (bool) preg_match('/first check:\s+pass/i', $o) && str_contains($o, 'acme-shop'), $o);
 check('and the pass is recorded like any other check', str_contains($zm('check', 'status', 'acme-shop')[1], 'full'), $zm('check', 'status', 'acme-shop')[1]);
 
-// Yes at the end of the wizard starts both in the background.
-$zws2 = "$tmp/ws-wizard2";
-mkdir($zws2);
-$answers = implode("\n", ['', 'main', 'setup', '', '', '', '', 'n', 'n', 'n', 'claude', '', 'yes']) . "\n";
-[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard', '--repo', $zRemote], $zws2, $answers);
-check('answering yes at the end of the wizard starts the reading in the background', $code === 0 && is_file("$zws2/runs/read/state.json") && (bool) preg_match('/reading.*background/i', $out), $out);
-check('the wizard uses the folder\'s name when the name is left empty, and a repo given as a flag is not asked for', (json_decode((string) file_get_contents("$zws2/project/muster.json"), true)['name'] ?? null) === 'ws-wizard2' && !preg_match('/Repo link/', $out), $out);
-for ($i = 0; $i < 40 && preg_match('/running/i', muster($zcore, $zws2, 'read', 'status')[1]); $i++) {
-    usleep(250000);
-}
-[$code, $out] = run_in(['php', "$zcore/bin/muster", 'init', '--wizard'], $zws2, "\n");
-check('the wizard refuses a folder that is already a workspace', $code !== 0 && str_contains($out, 'already a Muster workspace'), $out);
-
 // Without the wizard: flags only, no questions, and the branch as a flag.
 $zws3 = "$tmp/ws-flags";
 mkdir($zws3);
@@ -2389,6 +2369,97 @@ check('a workspace made with flags does not demand a reading before a task', emp
 [$code, $out] = muster($zcore, "$tmp/ws-flags-bad" . (mkdir("$tmp/ws-flags-bad") ? '' : ''), 'init', '--repo', $zRemote, '--branch', 'acme-shop=nope');
 check('a branch that the repo does not have is refused by name', $code !== 0 && str_contains($out, 'nope'), $out);
 putenv('MUSTER_READ_COMMAND');
+
+echo "setup inside the coding tool: muster init does the small part, the setup-project skill the rest\n";
+$sRemote = "$tmp/remotes/needy";
+put("$sRemote/package.json", json_encode(['name' => 'needy', 'engines' => ['node' => '>=99.1'], 'scripts' => ['test' => 'vitest run', 'test:php' => 'wp-env run tests-cli phpunit', 'test:db' => 'vitest run --config db.ts']]));
+put("$sRemote/package-lock.json", "{}\n");
+put("$sRemote/composer.json", json_encode(['name' => 'acme/needy', 'require' => ['php' => '>=8.1']]));
+put("$sRemote/.env.example", "DATABASE_URL=\nAPI_KEY=\n");
+put("$sRemote/.github/workflows/ci.yml", "name: CI\njobs:\n  test:\n    services:\n      postgres:\n        image: postgres:16-alpine@sha256:abc\n      cache:\n        image: redis:7\n    steps:\n      - run: npm test\n");
+git($sRemote, 'init', '-q', '-b', 'main');
+git($sRemote, 'add', '-A');
+git($sRemote, 'commit', '-q', '-m', 'init');
+foreach (['dev', 'staging', 'feat-old', 'feat-new'] as $i => $branch) {
+    git($sRemote, 'checkout', '-q', '-b', $branch, 'main');
+    $when = date('c', strtotime('2026-02-01') + $i * 86400);
+    run(['env', "GIT_COMMITTER_DATE=$when", "GIT_AUTHOR_DATE=$when", 'git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', "work on $branch"], $sRemote);
+}
+git($sRemote, 'checkout', '-q', 'main');
+$score = fresh_core('core-setup');
+// A stand-in for the coding tool that muster init opens: it records where it was started and what it was told.
+$opened = "$tmp/opened.txt";
+$fakeTool = "$tmp/fake-tool.php";
+put($fakeTool, '<?php file_put_contents(' . var_export($opened, true) . ', getcwd() . "\n" . implode(" | ", array_slice($argv, 1)) . "\n");');
+putenv('MUSTER_OPEN_COMMAND=php ' . $fakeTool);
+$sws = "$tmp/ws-setup";
+mkdir($sws);
+// repo link, end of links, which tool to open
+[$code, $out] = run_in(['php', "$score/bin/muster", 'init', '--wizard'], $sws, "$sRemote\n\nclaude\n");
+$sc = json_decode((string) @file_get_contents("$sws/project/muster.json"), true);
+check('muster init asks only for the repo links and which tool to open', $code === 0 && is_array($sc) && substr_count($out, ': ') <= 6 && !preg_match('/Mode|Working branch|roles|Commit guard/i', $out), $out);
+check('it clones the repos and names the project after the folder', is_dir("$sws/repos/needy/.git") && ($sc['name'] ?? null) === 'ws-setup', json_encode($sc));
+check('the workspace is written for all four tools, so the setup skill is there whichever one opens', ($sc['tools'] ?? null) === ['claude', 'codex', 'gemini', 'cursor'] && is_file("$sws/.claude/skills/setup-project/SKILL.md") && is_file("$sws/.agents/skills/setup-project/SKILL.md"));
+check('the project is marked as not set up yet', ($sc['setup_project']['state'] ?? null) === 'pending', json_encode($sc['setup_project'] ?? null));
+$o = (string) @file_get_contents($opened);
+check('it opens the chosen tool in the workspace folder and tells it to set the project up', str_starts_with($o, realpath($sws) . "\n") && (bool) preg_match('/setup-project/', $o), $o);
+$sm = fn (string ...$a) => muster($score, $sws, ...$a);
+[$code, $out] = $sm('run', 'too-early', '--repo', 'needy');
+check('no task starts in a project that is not set up, and the notice says what to say to the tool', $code === 1 && (bool) preg_match('/not set up/i', $out) && (bool) preg_match('/set up this project/i', $out) && !glob("$sws/runs/*-too-early"), $out);
+[$code, $out] = $sm('setup', 'status');
+check('setup status says what is still missing: a working branch and a card for each repo', $code === 0 && (bool) preg_match('/pending/i', $out) && (bool) preg_match('/working branch.*needy/i', $out) && (bool) preg_match('/card.*needy/i', $out), $out);
+
+[$code, $out] = $sm('setup', 'branches', 'needy', '--json');
+$br = json_decode($out, true);
+check('setup branches --json lists a repo\'s branches: the default first, then the usual ones, then the newest', $code === 0 && array_column($br['branches'] ?? [], 'name') === ['main', 'dev', 'staging', 'feat-new', 'feat-old'] && ($br['default'] ?? null) === 'main' && ($br['branches'][0]['usual'] ?? null) === true && ($br['branches'][3]['usual'] ?? null) === false && is_string($br['branches'][3]['last_commit'] ?? null), $out);
+[$code, $out] = $sm('setup', 'branches', 'needy');
+check('setup branches prints one branch per line', $code === 0 && (bool) preg_match('/^\s*1\s+main\b/m', $out) && (bool) preg_match('/^\s*4\s+feat-new\b/m', $out), $out);
+[$code, $out] = $sm('setup', 'branch', 'needy', 'nope');
+check('setup branch refuses a branch the repo does not have', $code === 2 && str_contains($out, 'nope'), $out);
+[$code, $out] = $sm('setup', 'branch', 'needy', 'dev');
+check('setup branch checks the branch out and records it as the repo\'s base', $code === 0 && trim(git("$sws/repos/needy", 'rev-parse', '--abbrev-ref', 'HEAD')[1]) === 'dev' && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['repos'][0]['base'] ?? null) === 'dev', $out);
+
+[$code, $out] = $sm('setup', 'needs', '--json');
+$needs = json_decode($out, true)['needy'] ?? [];
+$need = fn (string $name) => current(array_filter($needs, fn ($n) => $n['need'] === $name)) ?: [];
+check('setup needs finds the runtimes a repo asks for, with where it says so', ($need('node')['wants'] ?? null) === '>=99.1' && ($need('node')['source'] ?? null) === 'package.json' && ($need('php')['wants'] ?? null) === '>=8.1' && ($need('php')['source'] ?? null) === 'composer.json', $out);
+check('a runtime the machine has in a new enough version is met; one it lacks or has too old is not', ($need('php')['state'] ?? null) === 'met' && in_array($need('node')['state'] ?? null, ['older', 'missing'], true), json_encode([$need('php'), $need('node')]));
+check('setup needs finds the services the repo\'s own CI starts, with their versions and the line', ($need('postgres')['kind'] ?? null) === 'service' && ($need('postgres')['wants'] ?? null) === '16-alpine' && (bool) preg_match('~^\.github/workflows/ci\.yml:\d+$~', (string) ($need('postgres')['source'] ?? '')) && ($need('redis')['wants'] ?? null) === '7', $out);
+check('setup needs finds tools the scripts call, and a .env file the repo expects', ($need('wp-env')['kind'] ?? null) === 'tool' && (bool) preg_match('/package\.json/', (string) ($need('wp-env')['source'] ?? '')) && ($need('.env')['kind'] ?? null) === 'file' && (bool) preg_match('/2 variable/', (string) ($need('.env')['wants'] ?? '')), $out);
+check('no value from an env file is ever part of the answer', !str_contains($out, 'API_KEY=') && !str_contains($out, 'DATABASE_URL='), $out);
+[$code, $out] = $sm('setup', 'needs');
+check('setup needs prints one line per need with its state', $code === 0 && (bool) preg_match('/postgres\s+16-alpine/', $out) && (bool) preg_match('/php\b.*met/', $out), $out);
+
+// What a check needs from the machine comes from the workspace's own .env, which is never committed.
+put("$sws/.env", "# local only\nFROM_ENV=hello\nQUOTED=\"two words\"\n");
+$sc = json_decode((string) file_get_contents("$sws/project/muster.json"), true);
+$sc['checks'] = ['needy' => [['name' => 'env', 'run' => 'test "$FROM_ENV" = hello && test "$QUOTED" = "two words"', 'level' => 'fast']]];
+$sc['roles'] = new stdClass();
+file_put_contents("$sws/project/muster.json", json_encode($sc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $sm('check', 'needy', '--level', 'fast');
+check('a check gets the variables of the workspace\'s .env', $code === 0 && (bool) preg_match('/PASS\s+env/', $out), $out);
+check('the workspace\'s .env is kept out of git', str_contains((string) file_get_contents("$sws/.gitignore"), ".env\n"));
+
+[$code, $out] = $sm('setup', 'done');
+check('setup done is refused while a repo has no card, and says which', $code === 1 && (bool) preg_match('/card.*needy/i', $out), $out);
+put("$sws/project/cards/needy.md", "# needy\n");
+[$code, $out] = $sm('setup', 'done');
+check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
+[$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
+check('a task starts once the project is set up', $code === 0, $out);
+[, $pj] = $sm('panel', '--json');
+check('the panel carries the setup state', (json_decode($pj, true)['setup_project'] ?? null) === 'done', $pj);
+
+$sws2 = "$tmp/ws-setup2";
+mkdir($sws2);
+@unlink($opened);
+[$code, $out] = run_in(['php', "$score/bin/muster", 'init', '--wizard', '--repo', $sRemote], $sws2, "no\n");
+check('answering no opens nothing and prints the sentence to say', $code === 0 && !is_file($opened) && (bool) preg_match('/set up this project/i', $out), $out);
+putenv('MUSTER_OPEN_COMMAND');
+$skill = (string) @file_get_contents("$sws/.claude/skills/setup-project/SKILL.md");
+check('the setup-project skill uses Muster\'s commands as its tools', str_contains($skill, 'muster setup branches') && str_contains($skill, 'muster setup needs') && str_contains($skill, 'muster propose') && str_contains($skill, 'muster setup done'));
+check('the skill asks one question at a time, tries a check before saving it, and keeps secrets in .env', (bool) preg_match('/one question at a time/i', $skill) && (bool) preg_match('/run (it|each)[^.]*before/i', $skill) && str_contains($skill, '.env'));
+check('the old setup skill is gone, so there is one way to set a project up', !is_dir("$sws/.claude/skills/setup"));
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
