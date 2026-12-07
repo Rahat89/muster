@@ -527,8 +527,8 @@ function cmd_init(array $opts): int
         out('Not given, left empty in project/muster.json: ' . implode(', ', $missing) . ' link');
     }
     out($mode === 'vigilant'
-        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: open your coding tool here and run the read-project skill; it fills project/workflow.md.'
-        : 'Next: open your coding tool in this folder and run the setup skill.');
+        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: muster read (a coding tool reads the project in the background and fills project/cards and project/workflow.md), or open your coding tool here and run the read-project skill.'
+        : 'Next: muster read (a coding tool reads the project in the background), then open your coding tool in this folder and run the setup skill.');
     return 0;
 }
 

@@ -54,30 +54,34 @@ muster version</code></pre>
 </tbody></table>
 <p><code>muster mode</code> in a workspace says what the repos already have and which mode it recommends. <code>muster mode setup</code> or <code>muster mode vigilant</code> changes it later.</p>
 <h2 id="4-start-a-new-project">4. Start a new project</h2>
-<p>In a new, empty folder:</p>
+<p>In a new, empty folder, run one command. <code>muster init</code> uses the folder you are in; it does not create one, and the folder can have any name.</p>
 <pre><code>mkdir ~/Sites/&lt;project&gt;-workspace &amp;&amp; cd ~/Sites/&lt;project&gt;-workspace
-muster init --name &lt;project&gt; --repo &lt;git link&gt; --repo &lt;git link&gt;</code></pre>
-<p>Add <code>--mode vigilant</code> for a project with its own workflow, and <code>--website</code>, <code>--blog</code>, <code>--docs</code> with the public links when there are any. The workspace is written for Claude Code, Codex, Gemini and Cursor unless you name some with <code>--tool</code>.</p>
-<p>Then:</p>
-<ol><li><strong>Switch each repo to its working branch.</strong> <code>muster init</code> checks out the repo&#039;s default branch. If work happens on another one (<code>dev</code>), check it out once by hand in <code>repos/&lt;repo&gt;</code>.</li><li><strong>Open your coding tool in the workspace folder and say &quot;set up this project&quot;.</strong> The <code>setup</code> skill runs the steps below with you. You approve each part.</li></ol>
-<table><thead><tr><th>Step</th><th>What happens</th><th>Where it lands</th></tr></thead><tbody>
-<tr><td>Read</td><td>Every repo is read, and one fact card is written per repo. Each fact has its file and line</td><td><code>project/cards/</code></td></tr>
-<tr><td>Workflow (vigilant)</td><td>The project&#039;s own branch model, commit rules, merge gate and release steps, as found</td><td><code>project/workflow.md</code>, checked with <code>muster workflow</code></td></tr>
-<tr><td>Checks</td><td><code>muster propose &lt;repo&gt;</code> reads lock files, scripts and Makefiles and prints setup lines and gates. You correct them, then <code>muster propose &lt;repo&gt; --write</code></td><td><code>project/muster.json</code></td></tr>
-<tr><td>Time the gates</td><td>Each gate is run once and its limit set from the measured time</td><td><code>&quot;timeout&quot;</code> per gate</td></tr>
-<tr><td>Test site</td><td>The project&#039;s site recipe: WordPress, Laravel or Node</td><td><code>&quot;env&quot;</code> in <code>project/muster.json</code></td></tr>
-<tr><td>Merge gate</td><td>How a change reaches the shared branch in this project</td><td><code>&quot;merge_gate&quot;</code></td></tr>
-<tr><td>Rules and promises</td><td>What done means, and what the product must never break</td><td><code>project/done.md</code>, <code>project/invariants.md</code></td></tr>
-<tr><td>Secret guard</td><td><code>muster secrets status</code>, then <code>muster secrets guard</code>. In vigilant mode it installs only with <code>--yes</code></td><td>each repo&#039;s local git hooks</td></tr>
+muster init</code></pre>
+<p>It asks one question at a time, and Enter takes the answer in brackets:</p>
+<table><thead><tr><th>It asks</th><th>What it does with your answer</th></tr></thead><tbody>
+<tr><td>Project name, repo links</td><td>Clones each repo into <code>repos/</code></td></tr>
+<tr><td>Working branch, per repo</td><td>Lists the repo&#039;s branches, checks out the one you pick, and records it as the repo&#039;s <code>base</code></td></tr>
+<tr><td>Mode</td><td>Recommends setup or vigilant from what the repos already have</td></tr>
+<tr><td>Coding tools, public links</td><td>Writes instructions, skills and roles for each tool</td></tr>
+<tr><td>Checks, per repo</td><td>Shows what <code>muster propose</code> found in the repo&#039;s own files, then asks whether to save it</td></tr>
+<tr><td>Build and review roles</td><td>Adds them, with a model for each</td></tr>
+<tr><td>Commit guard</td><td>A local git hook that refuses a secret; default no in vigilant mode</td></tr>
+<tr><td>Read the project now?</td><td>Yes starts the reading in the background; &quot;I will do this later&quot; starts nothing</td></tr>
 </tbody></table>
-<p>Finish with:</p>
-<pre><code>muster prepare &lt;repo&gt;              # installs, so checks can run
-muster check &lt;repo&gt; --level full   # the first full pass
-muster check verify                # names any gate whose script is gone
-muster status</code></pre>
-<p>A project is ready when the full check passes and you have read and corrected the cards.</p>
+<p>With flags it asks nothing, for scripts: <code>muster init --name &lt;project&gt; --repo &lt;git link&gt; --branch &lt;repo&gt;=&lt;branch&gt; --mode vigilant</code>. <code>--wizard</code> forces the questions.</p>
+<h3>Reading the project</h3>
+<p>A coding tool reads every repo and writes the cards (<code>project/cards/</code>), the feature map (<code>project/features.md</code>) and, in vigilant mode, the project&#039;s own workflow (<code>project/workflow.md</code>). It changes nothing in any repo, and it spends that tool&#039;s tokens on your account.</p>
+<pre><code>muster read            # start it, if you answered &quot;later&quot;
+muster read status     # running, done or failed; what is left to confirm; the first check&#039;s result
+muster read stop</code></pre>
+<ul><li>It runs Claude Code or Codex without a window. With Gemini or Cursor only, open the tool in the workspace folder and say &quot;read this project&quot;.</li><li>Nobody can answer a question in the background, so it does not ask and does not guess: each open point goes into the card&#039;s &quot;Not found&quot; list and into <code>project/to-confirm.md</code>. <code>muster read status</code> prints them, and the panel lists them under &quot;Waiting on you&quot;.</li><li>No new task starts while the reading runs. In a workspace made by the wizard, or once <code>muster read</code> was used, none starts before a reading is done either.</li><li>When you saved checks in the wizard, the first install and full check run in the background too (<code>muster read first-check</code> starts them by hand).</li></ul>
+<h3>What is left for you</h3>
+<ol><li>Read the cards and correct them. Every later task rests on them.</li><li>Answer each open point in its card and delete its line from <code>project/to-confirm.md</code>.</li><li>In vigilant mode, <code>muster workflow</code>: no section should say UNFILLED.</li><li>In setup mode, say &quot;set up this project&quot; to your coding tool for what the wizard does not cover: the test site recipe, the merge gate, the definition of done and the product&#039;s promises.</li></ol>
+<p>A project is ready when the cards are right and <code>muster check &lt;repo&gt; --level full</code> passes.</p>
 <h2 id="5-a-task-start-to-finish">5. A task, start to finish</h2>
-<p>Tell your coding tool the task. It runs the <code>run-task</code> skill (or <code>follow-project</code> in vigilant mode). The commands underneath:</p>
+<p>Tell your coding tool the task. It runs the <code>run-task</code> skill (or <code>follow-project</code> in vigilant mode).</p>
+<p>You do not type the commands below: the tool runs them, because its skills tell it when. They are commands and not advice so that every tool gets the same result, a record stays on disk, and a gate can refuse. What you type yourself is short: <code>muster init</code> once, <code>muster read status</code> while the project is read, <code>muster panel</code> to watch, <code>muster task list</code> and <code>muster task close</code> now and then, and &quot;merge&quot; in words.</p>
+<p>The commands the tool runs:</p>
 <table><thead><tr><th>Step</th><th>What</th><th>Command or skill</th></tr></thead><tbody>
 <tr><td>1. Open</td><td>A run folder for the task</td><td><code>muster run &lt;slug&gt; --repo &lt;repo&gt; --size small --type fix</code></td></tr>
 <tr><td>2. Plan</td><td>Scope, facts, your decisions one question at a time, the brief</td><td><code>plan-task</code>; the brief is shown as a page with <code>muster page runs/&lt;run&gt;/brief.md</code></td></tr>

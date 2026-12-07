@@ -47,15 +47,17 @@ muster version
 
 ```
 mkdir ~/Sites/my-project-workspace && cd ~/Sites/my-project-workspace
-muster init --name my-project --repo <git link> --repo <git link>
+muster init
 ```
 
-Then open your coding tool in that folder and say **"set up this project"**. It reads the repos, writes the
-cards, proposes the checks and the test site, and you approve each part. Add `--mode vigilant` for a
-project that already has its own workflow.
+`muster init` asks one question at a time: the repos, each repo's working branch, the mode, the tools, the
+checks it found, the build and review roles. Its last question offers to read the project in the
+background: a coding tool goes through every repo and writes fact cards into `project/`, while you get
+your terminal back (`muster read status`). No task starts before the project was read. With flags it asks
+nothing: `muster init --name my-project --repo <git link> --mode vigilant`.
 
-After that, a task is one sentence to your coding tool. The full walk-through, from a new project to a
-landed change: **[docs/GUIDE.md](docs/GUIDE.md)**.
+After that, a task is one sentence to your coding tool, and the tool runs Muster's commands for you. The
+full walk-through, from a new project to a landed change: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
 ## Any coding tool
 
