@@ -2004,6 +2004,100 @@ check('init writes the feature map for the project to fill', is_file("$kws/proje
 check('the read-project skill fills the feature map and the qa skill reads it', str_contains((string) file_get_contents("$kws/.claude/skills/read-project/SKILL.md"), 'project/features.md') && str_contains((string) file_get_contents("$kws/.claude/skills/qa-task/SKILL.md"), 'project/features.md'));
 check('the instructions tell every tool that a repeated correction becomes a check, and name the one-way doors', str_contains((string) file_get_contents("$kws/AGENTS.md"), '--kind correction') && str_contains((string) file_get_contents("$kws/AGENTS.md"), 'muster doors'));
 
+echo "journey films: one edited video a teammate can watch\n";
+$vcore = fresh_core('core-video');
+$vws = "$tmp/ws-video";
+mkdir($vws);
+muster($vcore, $vws, 'init', '--name', 'Acme Booking', '--repo', $repoA, '--tool', 'claude');
+muster($vcore, $vws, 'run', 'book-slot', '--repo', 'acme-booking', '--size', 'standard');
+$vdir = glob("$vws/runs/*-book-slot")[0];
+$vtl = function (array $t) use ($vdir) {
+    put("$vdir/video/timeline.json", json_encode($t, JSON_PRETTY_PRINT));
+};
+$goodTimeline = ['title' => 'A customer books a slot', 'proves' => 'A customer can pick a free slot and gets a confirmation.', 'steps' => [
+    ['name' => 'Open the booking form', 'look_for' => 'The form lists the free slots for today.', 'result' => 'pass', 'clip' => 'take.mp4', 'start' => 0, 'end' => 4],
+    ['name' => 'Save the booking', 'look_for' => 'A confirmation with the slot time appears.', 'result' => 'pass', 'clip' => 'take.mp4', 'start' => 4, 'end' => 20],
+]];
+[$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
+check('video check with no timeline says where it belongs and what it holds', $code === 1 && str_contains($out, 'video/timeline.json') && str_contains($out, 'look_for'), $out);
+$vtl(['title' => '', 'steps' => [['name' => 'Open the form', 'result' => 'maybe', 'clip' => 'missing.mp4', 'start' => 5, 'end' => 2]]]);
+[$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
+check('video check names every problem: no title, nothing it proves, no "look_for", a bad result, a missing clip, an end before its start', $code === 1 && str_contains($out, '"title"') && str_contains($out, '"proves"') && str_contains($out, 'look_for') && str_contains($out, 'pass or fail') && str_contains($out, 'missing.mp4') && (bool) preg_match('/end.*after.*start/i', $out), $out);
+$vtl(['title' => 'x', 'proves' => 'y', 'steps' => []]);
+[$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
+check('a timeline with no steps is refused', $code === 1 && (bool) preg_match('/no steps/i', $out), $out);
+[$code, $out] = muster($vcore, $vws, 'video', 'book-slot');
+check('no film is made from a timeline with problems', $code === 1 && !is_file("$vdir/video/film.mp4"), $out);
+$vskill = "$vws/.claude/skills/record-journey";
+check('the record-journey skill is written with its pointer script', is_file("$vskill/SKILL.md") && is_file("$vskill/pointer.js") && str_contains((string) @file_get_contents("$vskill/SKILL.md"), 'muster video'));
+check('the skill holds the rules that make a recording watchable', (bool) preg_match('/one window/i', (string) @file_get_contents("$vskill/SKILL.md")) && (bool) preg_match('/pointer/i', (string) @file_get_contents("$vskill/SKILL.md")) && (bool) preg_match('/password|secret/i', (string) @file_get_contents("$vskill/SKILL.md")) && (bool) preg_match('/one take|single take|uninterrupted/i', (string) @file_get_contents("$vskill/SKILL.md")));
+put("$vdir/video/film.mp4", 'not a real film');
+put("$vdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = muster($vcore, $vws, 'report', 'book-slot');
+check('the report page shows the film first when the run has one', $code === 0 && (bool) preg_match('/<video[^>]+src="video\/film\.mp4"/', (string) file_get_contents("$vdir/report.html")), $out);
+unlink("$vdir/video/film.mp4");
+
+$hasVideo = getenv('MUSTER_TESTS_NO_VIDEO') === false && run(['ffmpeg', '-version'])[0] === 0 && run(['ffprobe', '-version'])[0] === 0 && function_exists('imagettftext');
+if (!$hasVideo) {
+    echo "  skip  the film itself: ffmpeg, ffprobe or PHP GD with FreeType is not here (or MUSTER_TESTS_NO_VIDEO is set)\n";
+} else {
+    // A take of 20 seconds: 4 moving, 12 with nothing changing on screen, 4 moving.
+    [$code, $out] = run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x400:rate=25:duration=4', '-f', 'lavfi', '-i', 'color=c=navy:size=640x400:rate=25:duration=12',
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x400:rate=25:duration=4', '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0', '-pix_fmt', 'yuv420p', "$vdir/video/take.mp4"]);
+    check('a test take can be made', $code === 0, $out);
+    $vtl($goodTimeline);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
+    check('video check passes a complete timeline whose clip exists', $code === 0, $out);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot');
+    $film = "$vdir/video/film.mp4";
+    check('video makes one film in the run folder and says so', $code === 0 && is_file($film) && str_contains($out, 'video/film.mp4'), $out);
+    $probe = json_decode(run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,pix_fmt:format=duration', '-of', 'json', $film])[1], true);
+    $vs = $probe['streams'][0] ?? [];
+    $len = (float) ($probe['format']['duration'] ?? 0);
+    check('the film plays anywhere: H.264, 1920 by 1080, yuv420p', ($vs['codec_name'] ?? null) === 'h264' && ($vs['width'] ?? null) === 1920 && ($vs['height'] ?? null) === 1080 && ($vs['pix_fmt'] ?? null) === 'yuv420p', json_encode($probe));
+    check('the 12 seconds with nothing on screen are cut down: a 20 second take gives a film of 14 to 19 seconds with its cards', $len >= 14 && $len <= 19, "film is $len s\n$out");
+    check('video says how long the real run was, how long the film is, and what was cut', (bool) preg_match('/real run.*20/i', $out) && (bool) preg_match('/cut.*1 /i', $out) && (bool) preg_match('/PROVEN/', $out) && !str_contains($out, 'NOT PROVEN'), $out);
+    $vr = json_decode((string) file_get_contents("$vdir/run.json"), true);
+    check('the film is recorded in run.json with its result and both lengths', ($vr['video']['film'] ?? null) === 'video/film.mp4' && ($vr['video']['result'] ?? null) === 'proven' && abs(($vr['video']['real_seconds'] ?? 0) - 20) < 0.6 && ($vr['video']['film_seconds'] ?? 99) < 19, json_encode($vr['video'] ?? null));
+    check('a poster and a sheet of one frame per step are written beside the film, for a look before it is shared', is_file("$vdir/video/poster.jpg") && is_file("$vdir/video/sheet.jpg"));
+    $frame = "$vdir/video/frame-test.png";
+    $pixel = function (float $at, int $x, int $y) use ($film, $frame) {
+        run(['ffmpeg', '-v', 'error', '-y', '-ss', (string) $at, '-i', $film, '-frames:v', '1', $frame]);
+        $im = @imagecreatefrompng($frame);
+        return $im ? imagecolorsforindex($im, imagecolorat($im, $x, $y)) : ['red' => -1, 'green' => -1, 'blue' => -1];
+    };
+    $badge = $pixel(5.0, 1790, 1010);
+    check('a step that passed carries a green mark in its caption bar', $badge['green'] > 120 && $badge['green'] > $badge['red'] + 40, json_encode($badge));
+    $titleBg = $pixel(1.0, 20, 20);
+    $inStep = $pixel(5.0, 960, 400);
+    check('the film opens on a title card and then shows the recording', $titleBg['red'] < 60 && $titleBg['green'] < 60 && ($inStep['red'] + $inStep['green'] + $inStep['blue']) > 60, json_encode([$titleBg, $inStep]));
+
+    $failing = $goodTimeline;
+    $failing['steps'][1]['result'] = 'fail';
+    $failing['steps'][1]['note'] = 'No confirmation appeared.';
+    $vtl($failing);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot');
+    check('a journey with a failed step still gets its film, and it is labelled NOT PROVEN', $code === 0 && str_contains($out, 'NOT PROVEN') && (json_decode((string) file_get_contents("$vdir/run.json"), true)['video']['result'] ?? null) === 'not proven', $out);
+    $badge = $pixel(8.0, 1790, 1010);
+    check('the failed step carries a red mark', $badge['red'] > 150 && $badge['red'] > $badge['green'] + 40, json_encode($badge));
+    $waits = $goodTimeline;
+    $waits['steps'][1]['waits'] = [[4, 16]];
+    $vtl($waits);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot', '--no-freeze-cut');
+    $len2 = (float) (json_decode(run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', $film])[1], true)['format']['duration'] ?? 0);
+    check('a wait the recorder logged is cut even with freeze detection off', $code === 0 && $len2 >= 14 && $len2 <= 19, "film is $len2 s\n$out");
+    $vtl($goodTimeline);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot', '--no-freeze-cut');
+    $len3 = (float) (json_decode(run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', $film])[1], true)['format']['duration'] ?? 0);
+    check('with freeze detection off and no logged wait nothing is cut', $code === 0 && $len3 >= 25 && $len3 <= 29, "film is $len3 s\n$out");
+    $long = $goodTimeline;
+    $long['steps'][0]['look_for'] = str_repeat('A very long line of what to look for that will not fit on one line of the caption bar. ', 4);
+    $vtl($long);
+    [$code, $out] = muster($vcore, $vws, 'video', 'book-slot', 'check');
+    check('a "look_for" too long to read in the caption bar is a warning, with its length', $code === 0 && (bool) preg_match('/WARN.*look_for.*\d+ characters/i', $out), $out);
+    check('nothing is left behind but the film, the poster, the sheet, the take and the timeline', !glob("$vdir/video/.build*") && !glob("$vdir/video/seg-*"));
+}
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
