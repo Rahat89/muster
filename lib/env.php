@@ -289,7 +289,8 @@ function env_db_query(array $site, string $sql): array
 {
     // Over TCP on purpose: while the image sets itself up for the first time it runs a temporary server
     // that answers on its socket only, and a database made then can be lost when the real server starts.
-    return run(['docker', 'exec', $site['db'], 'mariadb', '--protocol=tcp', '-h127.0.0.1', '-uroot', '-p' . $site['password'], '-e', $sql], null, 60);
+    // A MariaDB image has the client `mariadb`, a MySQL image has `mysql`: use the one that is there.
+    return run(['docker', 'exec', $site['db'], 'sh', '-c', 'c=$(command -v mariadb || command -v mysql) && exec "$c" "$@"', 'sh', '--protocol=tcp', '-h127.0.0.1', '-uroot', '-p' . $site['password'], '-e', $sql], null, 60);
 }
 
 /** Install WordPress in a site whose database is empty. $fresh is false on a reset: the config file is already written. */
@@ -358,18 +359,28 @@ function env_up_one(array $site, array $settings): void
     $id = $site['id'];
     env_network($site);
     [, $dbState] = docker('ps', '-a', '--filter', "name=^{$site['db']}$", '--format', '{{.State}}');
+    $firstStart = $dbState === '';
     if ($dbState === '') {
         docker('volume', 'create', '--label', "muster.workspace=$id", $site['db']);
         [$code, $out] = docker('run', '-d', '--name', $site['db'], '--network', $site['network'], '--label', "muster.workspace=$id", '--label', 'muster.kind=db',
-            '-e', 'MARIADB_ROOT_PASSWORD=' . $site['password'], '-v', "{$site['db']}:/var/lib/mysql", $settings['database']);
+            '-e', 'MARIADB_ROOT_PASSWORD=' . $site['password'], '-e', 'MYSQL_ROOT_PASSWORD=' . $site['password'], '-v', "{$site['db']}:/var/lib/mysql", $settings['database']);
         if ($code !== 0) {
             stop("the shared database could not be started:\n" . substr($out, -800));
         }
     } elseif ($dbState !== 'running') {
         docker('start', $site['db']);
     }
-    if (!wait_until(fn () => env_db_query($site, 'SELECT 1')[0] === 0, 120)) {
-        stop("the shared database did not become ready in 120 seconds. See: docker logs {$site['db']}");
+    // A first start sets the database's files up, which a MySQL image was measured to take three minutes
+    // for; a later start does not. A container that has exited will never answer, so the wait ends there.
+    $limit = $firstStart ? 420 : 120;
+    $exited = fn (): bool => trim(docker('ps', '-a', '--filter', "name=^{$site['db']}$", '--format', '{{.State}}')[1]) === 'exited';
+    $ready = wait_until(fn () => env_db_query($site, 'SELECT 1')[0] === 0 || $exited(), $limit);
+    if ($exited()) {
+        [, $log] = docker('logs', '--tail', '6', $site['db']);
+        stop("the shared database stopped while starting. Its last lines:\n" . substr($log, -600) . "\nRemove it and try again: muster env down --all");
+    }
+    if (!$ready) {
+        stop("the shared database did not become ready in $limit seconds. See: docker logs {$site['db']}");
     }
     $made = fn (): bool => env_db_query($site, "CREATE DATABASE IF NOT EXISTS `{$site['database']}`")[0] === 0
         && str_contains(env_db_query($site, "SHOW DATABASES LIKE '{$site['database']}'")[1], $site['database']);
