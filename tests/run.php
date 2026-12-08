@@ -716,11 +716,11 @@ check('after a vigilant init the project repo has nothing changed', trim($vstatu
 check('vigilant init writes the workflow profile to fill in', is_file("$vws/project/workflow.md") && str_contains((string) file_get_contents("$vws/project/workflow.md"), 'Merge gate'));
 check('vigilant init writes no decision, done or handoff file of its own', !is_file("$vws/project/decisions.md") && !is_file("$vws/project/done.md") && !is_file("$vws/project/handoff.md"));
 check('the merge gate of a vigilant workspace is the project\'s own', ($vcfg['merge_gate'] ?? null) === 'project');
-check('the loop skills are not handed to the coding tool in vigilant mode, and the setup skill is', !is_dir("$vws/.claude/skills/run-task") && !is_dir("$vws/.claude/skills/plan-task") && !is_dir("$vws/.claude/skills/build-task") && is_file("$vws/.claude/skills/setup-project/SKILL.md"));
+check('vigilant mode hands the whole working loop too: plan, build, run and test are done from the workspace', is_file("$vws/.claude/skills/run-task/SKILL.md") && is_file("$vws/.claude/skills/plan-task/SKILL.md") && is_file("$vws/.claude/skills/build-task/SKILL.md") && is_file("$vws/.claude/skills/qa-task/SKILL.md") && is_file("$vws/.claude/skills/setup-project/SKILL.md"));
 check('the follow-project skill and the outside benefits are handed', is_file("$vws/.claude/skills/follow-project/SKILL.md") && is_file("$vws/.claude/skills/read-project/SKILL.md") && is_file("$vws/.claude/skills/security-audit/SKILL.md") && is_file("$vws/.claude/skills/review-task/SKILL.md"));
 check('a setup workspace does not get the follow-project skill', !is_dir("$cws/.claude/skills/follow-project") && is_dir("$cws/.claude/skills/run-task"));
 $vagents = (string) file_get_contents("$vws/AGENTS.md");
-check('the instructions block states the vigilant rules and names the workflow profile', str_contains($vagents, 'vigilant') && str_contains($vagents, 'project/workflow.md') && !str_contains($vagents, 'plan-task'), $vagents);
+check('the instructions block states the vigilant rules and names the workflow profile', str_contains($vagents, 'vigilant') && str_contains($vagents, 'project/workflow.md') && str_contains($vagents, 'run-task') && (bool) preg_match('/no tooling file|nothing tracked/i', $vagents), $vagents);
 [$code, $out] = muster($core, $vws, 'update');
 check('update does not ask for the project files a vigilant workspace leaves to the project', $code === 0 && !str_contains($out, 'decisions.md') && !str_contains($out, 'handoff.md'), $out);
 [$code, $out] = muster($core, $vws, 'status');
@@ -762,7 +762,7 @@ check('a repo with instruction files, a decision record, check commands and a do
 [$code, $out] = muster($core, $vws, 'mode', 'watchful');
 check('mode refuses a mode that does not exist', $code === 2, $out);
 [$code, $out] = muster($core, $cws, 'mode', 'vigilant');
-check('mode vigilant switches a workspace by the developer\'s command and regenerates', $code === 0 && !is_dir("$cws/.claude/skills/run-task") && is_dir("$cws/.claude/skills/follow-project"), $out);
+check('mode vigilant switches a workspace by the developer\'s command and regenerates', $code === 0 && is_dir("$cws/.claude/skills/run-task") && is_dir("$cws/.claude/skills/follow-project"), $out);
 check('switching to vigilant keeps the project files that were already there', is_file("$cws/project/decisions.md"));
 [$code, $out] = muster($core, $cws, 'mode', 'setup');
 check('mode setup switches back', $code === 0 && is_dir("$cws/.claude/skills/run-task") && !is_dir("$cws/.claude/skills/follow-project"), $out);
@@ -2443,6 +2443,9 @@ check('the workspace\'s .env is kept out of git', str_contains((string) file_get
 [$code, $out] = $sm('setup', 'done');
 check('setup done is refused while a repo has no card, and says which', $code === 1 && (bool) preg_match('/card.*needy/i', $out), $out);
 put("$sws/project/cards/needy.md", "# needy\n");
+foreach (['build-needy', 'qa-needy', 'qa-head', 'review', 'collect', 'research'] as $skipped) {
+    $sm('setup', 'fleet', '--skip', $skipped, '--reason', 'not part of this test');
+}
 [$code, $out] = $sm('setup', 'done');
 check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
 [$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
@@ -2460,6 +2463,82 @@ $skill = (string) @file_get_contents("$sws/.claude/skills/setup-project/SKILL.md
 check('the setup-project skill uses Muster\'s commands as its tools', str_contains($skill, 'muster setup branches') && str_contains($skill, 'muster setup needs') && str_contains($skill, 'muster propose') && str_contains($skill, 'muster setup done'));
 check('the skill asks one question at a time, tries a check before saving it, and keeps secrets in .env', (bool) preg_match('/one question at a time/i', $skill) && (bool) preg_match('/run (it|each)[^.]*before/i', $skill) && str_contains($skill, '.env'));
 check('the old setup skill is gone, so there is one way to set a project up', !is_dir("$sws/.claude/skills/setup"));
+
+echo "the core fleet: the same skills and roles in both modes, and setup settles them\n";
+$core6 = ['grill-task', 'research', 'find-bug', 'judge-pr', 'orchestrate', 'qa-task', 'qa-lead'];
+$loop = ['plan-task', 'build-task', 'run-task', 'review-task'];
+$fcore = fresh_core('core-fleet');
+foreach (['setup', 'vigilant'] as $fmode) {
+    $fws = "$tmp/ws-fleet-$fmode";
+    mkdir($fws);
+    muster($fcore, $fws, 'init', '--name', 'fleet', '--repo', $repoA, '--mode', $fmode);
+    $lacking = array_values(array_filter(array_merge($core6, $loop), fn ($n) => !is_file("$fws/.claude/skills/$n/SKILL.md") || !is_file("$fws/.agents/skills/$n/SKILL.md") && is_dir("$fws/.agents")));
+    check("a $fmode workspace gets the core skills: grilling, research, find-bug, judge-pr, orchestrate, QA and the QA lead", $lacking === [], implode(', ', $lacking));
+}
+$fws = "$tmp/ws-fleet-vigilant";
+$fm = fn (string ...$a) => muster($fcore, $fws, ...$a);
+foreach ($core6 as $n) {
+    $text = (string) @file_get_contents("$fws/.claude/skills/$n/SKILL.md");
+    check("the $n skill has a name, a description that says when to use it, and a body", (bool) preg_match('/^---\nname: ' . preg_quote($n, '/') . '\ndescription: .{60,}\n---\n/', $text) && strlen($text) > 1500, substr($text, 0, 120));
+}
+check('the grilling skill asks one question at a time, with a recommended answer', (bool) preg_match('/one question (at a time|per turn)/i', (string) @file_get_contents("$fws/.claude/skills/grill-task/SKILL.md")) && (bool) preg_match('/recommend/i', (string) @file_get_contents("$fws/.claude/skills/grill-task/SKILL.md")));
+check('find-bug and judge-pr stop at a report and post nothing', (bool) preg_match('/(do not|never) (start|write|begin) the fix/i', (string) @file_get_contents("$fws/.claude/skills/find-bug/SKILL.md")) && (bool) preg_match('/nothing (is )?posted|never post/i', (string) @file_get_contents("$fws/.claude/skills/judge-pr/SKILL.md")));
+check('known roles include the QA head and the researcher', $fm('role', 'add', 'nope')[1] !== '' && str_contains($fm('role', 'add', 'nope')[1], 'qa-head') && str_contains($fm('role', 'add', 'nope')[1], 'research'));
+
+[$code, $out] = $fm('setup', 'fleet', '--json');
+$fleet = json_decode($out, true);
+$names = array_column($fleet['roles'] ?? [], 'name');
+check('setup fleet proposes a build and a QA role per repo, a QA head, a reviewer, a collector and a researcher', $code === 0 && !array_diff(['build-acme-booking', 'qa-acme-booking', 'qa-head', 'review', 'collect', 'research'], $names), $out);
+check('each proposed role says why it is proposed and whether it exists', !array_filter($fleet['roles'] ?? [1], fn ($r) => empty($r['why']) || ($r['state'] ?? null) !== 'missing'), $out);
+$fm('role', 'add', 'build', '--repo', 'acme-booking');
+$fm('role', 'add', 'qa', '--repo', 'acme-booking');
+$fm('role', 'add', 'qa-head');
+$fm('role', 'add', 'review');
+$build = (string) @file_get_contents("$fws/.claude/agents/build-acme-booking.md");
+check('in vigilant mode a build role builds by the build skill, and is told to change no tooling file in the repo', str_contains($build, 'build-task') && is_file("$fws/.claude/skills/build-task/SKILL.md") && (bool) preg_match('/vigilant/i', $build), $build);
+check('the QA role works in vigilant mode: its skill is there', str_contains((string) @file_get_contents("$fws/.claude/agents/qa-acme-booking.md"), 'qa-task') && is_file("$fws/.claude/skills/qa-task/SKILL.md"));
+foreach (glob("$fws/.claude/agents/*.md") ?: [] as $agent) {
+    preg_match('/^skills:[ \t]*(.+)$/m', (string) file_get_contents($agent), $m);
+    $gone = array_filter(array_map('trim', explode(',', $m[1] ?? '')), fn ($sk) => $sk !== '' && !is_dir("$fws/.claude/skills/$sk"));
+    check('the role file ' . basename($agent) . ' names only skills the workspace has', !$gone, implode(', ', $gone));
+}
+put("$fws/project/roles/qa-acme-booking.md", "The booking form is at /book. Source: project/cards/acme-booking.md:12\n");
+$fm('update');
+$qa = (string) @file_get_contents("$fws/.claude/agents/qa-acme-booking.md");
+check('what a role must know about this project (project/roles/<name>.md) is part of its role file', str_contains($qa, 'The booking form is at /book') && (bool) preg_match('/In this project/i', $qa), $qa);
+check('and of the Codex form of the same role', str_contains((string) @file_get_contents("$fws/.codex/agents/qa-acme-booking.toml"), 'The booking form is at /book') || !is_dir("$fws/.codex"));
+
+// Setup is not done while a proposed role is neither added nor turned down with a reason.
+$fc = json_decode((string) file_get_contents("$fws/project/muster.json"), true);
+$fc['setup_project'] = ['state' => 'pending'];
+$fc['repos'][0]['base'] = 'main';
+file_put_contents("$fws/project/muster.json", json_encode($fc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+put("$fws/project/cards/acme-booking.md", "# acme-booking\n");
+[$code, $out] = $fm('setup', 'done');
+check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && str_contains($out, 'research') && str_contains($out, 'collect') && !str_contains($out, 'qa-head'), $out);
+[$code, $out] = $fm('setup', 'fleet', '--skip', 'research');
+check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/reason/i', $out), $out);
+[$code, $out] = $fm('setup', 'fleet', '--skip', 'research', '--reason', 'the developer researches himself');
+check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
+$fm('role', 'add', 'collect');
+[$code, $out] = $fm('setup', 'fleet');
+check('setup fleet prints one line per role with its state', $code === 0 && (bool) preg_match('/qa-head\s+added/', $out) && (bool) preg_match('/research\s+turned down/', $out), $out);
+[$code, $out] = $fm('setup', 'done');
+check('with every proposed role added or turned down, setup done passes', $code === 0, $out);
+
+// A project switched to vigilant during setup gets the vigilant gate.
+$gws = "$tmp/ws-fleet-setup";
+$gc = json_decode((string) file_get_contents("$gws/project/muster.json"), true);
+$gc['setup_project'] = ['state' => 'pending'];
+file_put_contents("$gws/project/muster.json", json_encode($gc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($fcore, $gws, 'mode', 'vigilant');
+check('switching to vigilant while setup is pending makes the merge gate the project\'s own, and says so', $code === 0 && (json_decode((string) file_get_contents("$gws/project/muster.json"), true)['merge_gate'] ?? null) === 'project' && str_contains($out, 'project'), $out);
+$sk = (string) @file_get_contents("$fws/.claude/skills/setup-project/SKILL.md");
+check('the setup skill designs the fleet for the project: the fleet command, a role\'s project notes, and project skills', str_contains($sk, 'muster setup fleet') && str_contains($sk, 'project/roles/') && str_contains($sk, 'project/skills/'));
+foreach (['AGENTS.block.md', 'AGENTS.vigilant.md'] as $block) {
+    $b = (string) file_get_contents("$fcore/templates/workspace/$block");
+    check("$block names the core skills", !array_filter(['grill-task', 'research', 'find-bug', 'judge-pr', 'orchestrate', 'qa-task'], fn ($n) => !str_contains($b, "`$n`")));
+}
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
