@@ -2452,6 +2452,7 @@ foreach (['build-needy', 'qa-needy', 'qa-head', 'review', 'collect', 'research']
 }
 $sm('setup', 'accept', 'pass:needy', '--reason', 'only a fast check exists in this test');
 $sm('practice', 'keep');
+$sm('setup', 'bench', 'run');
 [$code, $out] = $sm('setup', 'done');
 check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
 [$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
@@ -2529,6 +2530,7 @@ check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/r
 check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
 $fm('role', 'add', 'collect');
 $fm('practice', 'keep');
+$fm('setup', 'bench', 'run');
 foreach (array_keys(json_decode((string) file_get_contents("$fws/project/muster.json"), true)['roles'] ?? []) as $roleName) {
     $fm('setup', 'accept', "role:$roleName", '--reason', 'role notes are not part of this test');
 }
@@ -2786,6 +2788,7 @@ check('setup status shows the same lines while setup is pending', (bool) preg_ma
 check('accepting one needs the developer\'s reason', $code === 2 && (bool) preg_match('/reason/', $out), $out);
 $dm('check', 'acme-booking', '--level', 'full');
 $dm('practice', 'keep');
+$dm('setup', 'bench', 'run');
 [$code, $out] = $dm('setup', 'done');
 check('with the checks saved and passing at full level, setup done passes', $code === 0, $out);
 $dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
@@ -2861,6 +2864,7 @@ put("$pws/project/cards/prac-two.md", "# two\n");
 [$code, $out] = $pm('setup', 'done');
 check('setup done is refused while a practice value is not settled, and names them', $code === 1 && (bool) preg_match('/practice.*handoff/', $out) && !preg_match('/practice.*check_handover/', $out), $out);
 $pm('setup', 'accept', 'role:build-prac-two', '--reason', 'role notes are tested further down');
+$pm('setup', 'bench', 'run');
 [$code, $out] = $pm('practice', 'keep');
 check('practice keep settles every open value on the core default, as the developer\'s word', $code === 0 && ($pcfg()['practice']['handoff']['*']['value'] ?? null) === 'project/handoff.md' && (bool) preg_match('/developer/', $pcfg()['practice']['handoff']['*']['source'] ?? ''), $out);
 check('and leaves a value that was already set alone', ($pcfg()['practice']['check_handover']['*']['value'] ?? null) === 'full');
@@ -2942,6 +2946,87 @@ check('setup done is refused while a role has no notes that pass, and names the 
 [$code2, $out2] = $pm('setup', 'done');
 check('the developer can go on without one role\'s notes, with a reason', $code === 0 && $code2 === 0, $out . $out2);
 check('the setup skill has the reading step: a brief per role, a check, and the questions back to the developer', str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster role brief') && str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster role check'), '');
+
+
+// The bench trial: before setup is done, the test site was started once and a headless browser was looked for.
+$bws = "$tmp/ws-bench";
+mkdir($bws);
+muster($icore, $bws, 'init', '--name', 'bench', '--repo', $pone);
+$bdirs = "$tmp/browsers";
+@mkdir("$bdirs/empty", 0777, true);
+@mkdir("$bdirs/full/chromium-1234", 0777, true);
+$bm = function (string $browsers, string ...$a) use ($icore, $bws, $bdirs): array {
+    putenv("MUSTER_BROWSER_DIRS=$bdirs/$browsers");
+    $r = muster($icore, $bws, ...$a);
+    putenv('MUSTER_BROWSER_DIRS');
+    return $r;
+};
+$bcfg = fn (): array => json_decode((string) file_get_contents("$bws/project/muster.json"), true);
+$bset = function (callable $change) use ($bws, $bcfg): void {
+    $c = $bcfg();
+    $change($c);
+    file_put_contents("$bws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$bset(function (array &$c): void {
+    $c['setup_project'] = ['state' => 'pending'];
+    $c['repos'][0]['base'] = 'main';
+    $c['fleet_skipped'] = array_fill_keys(['build-prac-one', 'qa-head', 'review', 'collect', 'research'], 'not part of this test');
+    $c['setup_accepted'] = ['checks:prac-one' => 'test', 'role:qa-prac-one' => 'test'];
+    $c['env'] = ['up' => 'echo starting; echo http://127.0.0.1:9911', 'down' => 'true'];
+});
+put("$bws/project/cards/prac-one.md", "# one\n");
+$bm('full', 'practice', 'keep');
+$bm('full', 'role', 'add', 'qa', '--repo', 'prac-one');
+[$code, $out] = $bm('full', 'setup', 'bench');
+check('setup bench shows each part of the bench as not tried before a trial, and starts nothing', $code === 0 && (bool) preg_match('/site\s+not tried/', $out) && (bool) preg_match('/browser\s+not tried/', $out) && !glob("$bws/runs/*bench*"), $out);
+[$code, $out] = $bm('full', 'setup', 'done');
+check('setup done is refused while the bench was never tried, and names the command', $code === 1 && (bool) preg_match('/bench.*muster setup bench run/', $out), $out);
+[$code, $out] = $bm('full', 'setup', 'bench', 'run');
+check('the trial starts the test site once, records its address, and stops it', $code === 0 && (bool) preg_match('/site\s+ok\b.*http:\/\/127\.0\.0\.1:9911/', $out) && ($bcfg()['bench']['site']['state'] ?? null) === 'ok', $out);
+check('and finds the headless browser', (bool) preg_match('/browser\s+ok\b.*chromium-1234/', $out), $out);
+check('the trial leaves no run folder behind', !glob("$bws/runs/*bench*"), implode(' ', glob("$bws/runs/*") ?: []));
+[$code, $out] = $bm('full', 'setup', 'done');
+check('with the bench tried, setup done passes', $code === 0, $out);
+
+$bset(function (array &$c): void {
+    $c['env'] = ['up' => 'echo the database refused the connection; exit 3', 'down' => 'true'];
+});
+[$code, $out] = $bm('empty', 'setup', 'bench', 'run');
+check('a test site that does not start is recorded as failed, with its last line', $code === 1 && (bool) preg_match('/site\s+FAILED.*database refused/', $out), $out);
+check('and a machine with no headless browser as not available, with how to get one', (bool) preg_match('/browser\s+NOT AVAILABLE.*playwright install/i', $out), $out);
+$qaFile = (string) @file_get_contents("$bws/.claude/agents/qa-prac-one.md");
+check('the QA role file says what is not available, so it is reported as not tested and not found out mid-task', (bool) preg_match('/## The bench on this machine/', $qaFile) && (bool) preg_match('/test site.*did not start.*not tested/is', $qaFile) && (bool) preg_match('/headless browser.*not tested/is', $qaFile), $qaFile);
+$bset(function (array &$c): void {
+    $c['setup_project'] = ['state' => 'pending'];
+});
+[$code, $out] = $bm('empty', 'setup', 'done');
+check('a failed part does not block setup: it was tried, and it is named', $code === 0 && (bool) preg_match('/not available.*site.*browser/is', $out), $out);
+$bset(function (array &$c): void {
+    unset($c['env']);
+});
+[$code, $out] = $bm('full', 'setup', 'bench', 'run');
+check('with no test site configured the site is not available, and the trial says how to configure one', (bool) preg_match('/site\s+NOT AVAILABLE.*"env"/', $out), $out);
+
+// A repo that starts its product its own way: only someone who runs the line can say it works.
+$bm('full', 'practice', 'set', 'product_start', 'npm run dev', '--repo', 'prac-one', '--source', 'developer');
+[$code, $out] = $bm('full', 'setup', 'bench', 'run');
+check('a repo with its own start line gets a part of its own, not tried until someone ran the line', (bool) preg_match('/start:prac-one\s+not tried.*npm run dev/', $out), $out);
+$bset(function (array &$c): void {
+    $c['setup_project'] = ['state' => 'pending'];
+});
+[$code, $out] = $bm('full', 'setup', 'done');
+check('setup done is refused while that line was never run', $code === 1 && (bool) preg_match('/start:prac-one/', $out), $out);
+[$code, $out] = $bm('full', 'setup', 'bench', 'record', 'start:prac-one', 'ok');
+check('recording a part needs a note of what was seen', $code === 2 && (bool) preg_match('/note/', $out), $out);
+[$code, $out] = $bm('full', 'setup', 'bench', 'record', 'start:nowhere', 'ok', '--note', 'x');
+check('and a part that exists', $code === 2, $out);
+[$code, $out] = $bm('full', 'setup', 'bench', 'record', 'start:prac-one', 'ok', '--note', 'answered 200 on http://localhost:5173 after 4 s');
+[$code2, $out2] = $bm('full', 'setup', 'done');
+check('once it is recorded with what was seen, setup done passes', $code === 0 && $code2 === 0, $out . $out2);
+[$code, $out] = $bm('full', 'setup', 'bench', '--json');
+$bj = json_decode($out, true);
+check('setup bench --json gives each part with its state and note', ($bj['start:prac-one']['state'] ?? null) === 'ok' && ($bj['browser']['state'] ?? null) === 'ok' && ($bj['site']['state'] ?? null) === 'not available', $out);
+check('the setup skill and qa-task name the bench trial', str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster setup bench run') && (bool) preg_match('/bench on this machine/i', (string) file_get_contents("$root/skills/qa-task/SKILL.md")), '');
 
 
 rm_dir($tmp);

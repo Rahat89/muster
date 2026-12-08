@@ -121,6 +121,19 @@ muster role check               # per role: notes exist, long enough, a source o
 `role check` also lists what the notes call "not documented": those are the questions for you. Run it
 again after a repo changed a lot; a cited line that moved is reported.
 
+### The bench, tried once
+
+Before setup is done the test site is started once and stopped, and a headless browser is looked for:
+
+```
+muster setup bench run          # site: ok, FAILED or NOT AVAILABLE; browser: the same
+muster setup bench              # the state, without starting anything
+```
+
+A repo that starts its product its own way gets a part of its own (`start:<repo>`), recorded by whoever
+ran the line. What failed or is not available is written into the QA roles' files, so a check that needs
+it is reported as not tested, by name, and nobody finds out in the middle of a task.
+
 A value is refused without a source that can be checked: a file and line that exist, a commit, or
 `developer`. Each role file carries its repo's values, and `muster gate --task` uses the level, so a role
 gets one answer. Do not copy a core skill into `project/skills/` to change one of these: a copy stops
