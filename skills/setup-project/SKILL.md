@@ -1,6 +1,6 @@
 ---
 name: setup-project
-description: Set a project up in its Muster workspace, with the developer: the working branch of each repo, reading the repos, what the project needs to run, the mode, the checks, the roles. Use when the developer says "set up this project", when `muster init` opened you, when `muster setup status` says pending, or to add a repo or a coding tool later.
+description: Set a project up in its Muster workspace, with the developer: the working branch of each repo, reading the repos, what the project needs to run, the mode, the checks, the fleet of roles with what each knows about this project, and the project's own skills. Use when the developer says "set up this project", when `muster init` opened you, when `muster setup status` says pending, or to add a repo or a coding tool later.
 ---
 
 # Set up a project
@@ -114,16 +114,59 @@ repo's own scripts, never from you.
    when the full run passes, or when every line that is not a pass is one the developer has seen and
    accepted, with the reason written in the card.
 
-## 6. Roles and models
+## 6. The fleet: roles, what each knows, and the project's own skills
 
-With roles, the session the developer talks to plans and reads results, a build role writes the code and
-a review role checks it. Ask which roles they want (the default: a build role per repo and one review
-role) and which model each should run on. A cheaper model on the build roles saves tokens on small work.
+A project is worked on by a fleet, not by one session: the session the developer talks to plans and reads
+results; a build role per repo writes the code; a reviewer reads every change; a QA head decides what to
+test and a QA role per repo tests it; a collector finds facts on a cheaper model; a researcher prepares
+decisions. This is the same in both modes. Setup is not finished until every proposed role is either
+added or turned down by the developer with a reason, so nothing is left out by silence.
 
-```
-muster role add build --repo <repo> --model <model id>
-muster role add review --model <model id>
-```
+1. `muster setup fleet` shows the proposal for this project, with why each role is there.
+2. **Design it for this project** from what you read in step 2, and say what you would change and why,
+   each with its source in a card or a repo file:
+   - a repo with nothing a user or a client can meet (a config repo, a shared library with only unit
+     tests) may not need its own QA role: propose turning it down, with that reason;
+   - a project with a risky area (sign-in, payments, licensing, personal data, a public API) gets the
+     reviewer on a strong model and a line in its notes naming those areas;
+   - a repo with two very different sides (a PHP plugin with a React admin, an API with a worker) may
+     want the build role's notes split by side;
+   - an alias when the team already has a name for a role (`--alias`).
+3. Ask the developer, one question at a time: which roles, and which model each runs on. Recommend:
+   building, reviewing, QA and research on a model fit to judge; collecting on a cheaper one. Never
+   choose a cheaper model for them to save tokens.
+   ```
+   muster role add build --repo <repo> --model <model id>
+   muster role add qa --repo <repo> --model <model id>
+   muster role add qa-head --model <model id>
+   muster role add review --model <model id>
+   muster role add collect --model <model id>
+   muster role add research --model <model id>
+   muster setup fleet --skip <name> --reason "<the developer's reason>"
+   ```
+4. **Write what each role must know about this project**: `project/roles/<role name>.md`, ten to thirty
+   lines, every line with its source (a card, a file and line). It becomes part of that role's agent file
+   in every tool (`muster update` after writing). A thin role file is a weak role. Put in:
+   - **build-<repo>**: the commands to install, build and test; the folder layout that matters; the
+     repo's own rules a builder breaks most easily; what must never be edited by hand (generated files,
+     vendored code); the checks and how long they take.
+   - **qa-<repo>**: how the product is started for a test and at which address; the kinds of user and how
+     a test user is made (names of variables, never values); the screens or calls that matter most; what
+     cannot be tested on this machine today, by name.
+   - **qa-head**: which repo's QA covers what; the check that crosses repos; what counts as a release.
+   - **review**: the risky areas of this project by path; the promises in `project/invariants.md`; what
+     the hosted checks cover that local checks do not.
+   - **research** and **collect**: where decisions and specs live in the repos; the tracker and the docs
+     site when the project has them.
+5. **Propose the project's own skills** (`project/skills/<name>/SKILL.md`). Look for procedures this
+   project repeats that no core skill covers, and show the developer a short list, each with where you
+   saw it: a release (version bump, changelog, tag, build), a database migration, adding a setting or an
+   endpoint end to end across the repos, publishing a package, a recurring report. Write only the ones
+   they say yes to, each from the repo's own documented steps with their sources, never from a guess.
+   `muster update` hands them to every tool. Fewer good skills beat many thin ones; none is a fine answer
+   when the project has no such procedure yet (`suggest-skill` adds them later as patterns appear).
+6. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
+   matter here, and what earlier testing in the repos' history shows was missed, when the repos say so.
 
 ## 7. The rest of the project file
 
@@ -147,7 +190,8 @@ Ask only for what the repos do not already settle, and write each with its sourc
 
 ## 8. Finish
 
-1. `muster setup done`. It refuses while a repo has no working branch or no card, and says which.
+1. `muster setup done`. It refuses while a repo has no working branch or no card, or while a proposed
+   role is neither added nor turned down, and says which.
 2. `muster status` and `muster setup status`.
 3. Tell the developer, in a short list: what is set up; what is not, and why; what waits on them
    (the open points, a runtime to install, a finding in a repo). Then they can give a task, in one
@@ -156,6 +200,12 @@ Ask only for what the repos do not already settle, and write each with its sourc
 The workspace's own first commit and where it is pushed are the developer's.
 
 ## Later
+
+- **Muster was updated** (`muster update` says setup asks for more, or the developer says "bring this
+  project's setup up to date"): nothing is started again. `muster setup status` lists what is new since
+  this project was set up. Do only those steps, usually step 6: the roles that are missing, the notes of
+  each role (`project/roles/`), the project's own skills. Keep every answer the developer already gave:
+  the branches, the mode, the checks and the existing roles with their models stay as they are.
 
 - **A new repo**: add it to `"repos"` in `project/muster.json`, clone it under `repos/`, then steps 1, 2,
   4 and 5 for that repo.

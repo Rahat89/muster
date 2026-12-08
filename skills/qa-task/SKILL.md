@@ -34,6 +34,13 @@ You test a change that is already built. You do not fix what you find and you do
 7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
    screenshot or the output.
 
+## In a vigilant workspace
+
+The project's own way of testing comes first: its test commands, its fixtures, its test site, as
+`project/workflow.md` and the repo's card name them. Use Muster's (`muster env`, the browser script, the
+film) for what the project has no way of its own for. Everything you write (scripts, screenshots, reports)
+stays in the run folder: nothing is added to a repo for testing's sake.
+
 ## Your report
 
 Write `runs/<run>/reports/<your role name>.json` in the same format the review role uses (`role`, `tool`, `model`,

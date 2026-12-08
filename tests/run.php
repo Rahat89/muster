@@ -2526,6 +2526,13 @@ check('setup fleet prints one line per role with its state', $code === 0 && (boo
 [$code, $out] = $fm('setup', 'done');
 check('with every proposed role added or turned down, setup done passes', $code === 0, $out);
 
+// A project that was set up before a newer Muster asked for more is told what is new, not sent back to the start.
+$fm('role', 'remove', 'collect');
+[$code, $out] = $fm('update');
+check('update tells a project that is already set up what setup asks for now, and that nothing starts again', $code === 0 && str_contains($out, 'collect') && (bool) preg_match('/nothing has to be started again/i', $out) && (bool) preg_match('/up to date/i', $out), $out);
+check('the project stays set up, so work goes on meanwhile', (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done');
+check('the setup skill has the steps for a project set up with an older Muster', (bool) preg_match('/Muster was updated/', (string) file_get_contents("$fcore/skills/setup-project/SKILL.md")));
+
 // A project switched to vigilant during setup gets the vigilant gate.
 $gws = "$tmp/ws-fleet-setup";
 $gc = json_decode((string) file_get_contents("$gws/project/muster.json"), true);

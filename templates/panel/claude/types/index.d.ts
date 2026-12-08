@@ -58,6 +58,6 @@ export type Seen = { panel: Panel | null; problem: string | null }
 
 declare module 'claude-code' {
   interface PluginState {
-    'muster-panel': { seen: Shaped<Seen> }
+    'muster-panel': { seen: Shaped<Seen>; isDismissed: boolean }
   }
 }

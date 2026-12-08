@@ -11,6 +11,7 @@ declare(strict_types=1);
 namespace Muster;
 
 const SETUP_SENTENCE = 'Set up this project.';
+const SETUP_UPDATE_SENTENCE = 'Bring this project\'s setup up to date with the setup-project skill.';
 const SETUP_PROMPT = 'Set up this project with the setup-project skill.';
 /** The usual long-lived branches, in the order a developer looks for them. */
 const USUAL_BRANCHES = ['main', 'master', 'dev', 'develop', 'development', 'staging', 'stage', 'release', 'production'];
@@ -127,10 +128,45 @@ function project_needs(string $dir): array
     return array_values($needs);
 }
 
+/**
+ * The roles a project of this shape is proposed to have, each with why and where it stands: "added",
+ * "turned down" (with the developer's reason) or "missing". The developer decides; setup is not done while
+ * one is missing, so no role is left out by silence.
+ */
+function proposed_fleet(array $config): array
+{
+    $repos = array_column($config['repos'] ?? [], 'name');
+    $many = count($repos) > 1;
+    $proposed = [];
+    foreach ($repos as $repo) {
+        $proposed["build-$repo"] = ['build', $repo, "writes the changes in $repo, tests first, so the session you talk to plans and reads results"];
+    }
+    $proposed['review'] = ['review', null, 'reads every change against its brief before it lands; the one who built never reviews'];
+    foreach ($repos as $repo) {
+        $proposed["qa-$repo"] = ['qa', $repo, "tests a finished change in $repo the way a user or a client meets it, with screenshots or output as proof"];
+    }
+    $proposed['qa-head'] = ['qa-head', null, 'decides what a change needs tested, hands it to the QA roles' . ($many ? ', owns the check that crosses repos' : '') . ', and gives one verdict'];
+    $proposed['collect'] = ['collect', null, 'finds, reads and counts on a cheaper model, with sources and no verdicts'];
+    $proposed['research'] = ['research', null, 'answers a question or prepares a decision: today\'s behaviour, the options with their cost, a recommendation'];
+    $skipped = (array) ($config['fleet_skipped'] ?? []);
+    $roles = [];
+    foreach ($proposed as $name => [$kind, $repo, $why]) {
+        $state = isset($config['roles'][$name]) ? 'added' : (isset($skipped[$name]) ? 'turned down' : 'missing');
+        $roles[] = ['name' => $name, 'role' => $kind, 'repo' => $repo, 'why' => $why, 'state' => $state,
+            'model' => $config['roles'][$name]['model'] ?? null, 'reason' => $skipped[$name] ?? null,
+            'add' => 'muster role add ' . $kind . ($repo !== null ? " --repo $repo" : '') . ' --model <model id>'];
+    }
+    return $roles;
+}
+
 /** What still stands between a project and "set up": the lines to show, empty when nothing is missing. */
 function setup_missing(string $ws, array $config): array
 {
     $missing = [];
+    $open = array_column(array_filter(proposed_fleet($config), fn ($r) => $r['state'] === 'missing'), 'name');
+    if ($open) {
+        $missing[] = 'the fleet is not settled: ' . implode(', ', $open) . (count($open) === 1 ? ' is' : ' are') . ' neither added nor turned down (muster setup fleet)';
+    }
     foreach ($config['repos'] ?? [] as $repo) {
         if (!is_dir("$ws/{$repo['path']}")) {
             $missing[] = "{$repo['name']} is not cloned";
@@ -283,6 +319,35 @@ function cmd_setup(array $opts): int
         return 0;
     }
 
+    if ($action === 'fleet') {
+        if (isset($opts['skip'])) {
+            $name = (string) (is_array($opts['skip']) ? end($opts['skip']) : $opts['skip']);
+            if (!in_array($name, array_column(proposed_fleet($config), 'name'), true)) {
+                stop("$name is not a proposed role. See: muster setup fleet", 2);
+            }
+            $reason = trim((string) (is_array($opts['reason'] ?? '') ? end($opts['reason']) : ($opts['reason'] ?? '')));
+            if ($reason === '' || $reason === '1') {
+                stop("turning a role down needs the developer's reason: muster setup fleet --skip $name --reason \"<why this project does not need it>\"", 2);
+            }
+            $config['fleet_skipped'][$name] = $reason;
+            save_config($ws, $config);
+            out("fleet    $name is turned down: $reason");
+            return 0;
+        }
+        $roles = proposed_fleet($config);
+        if (!empty($opts['json'])) {
+            $json(['roles' => $roles]);
+            return 0;
+        }
+        foreach ($roles as $r) {
+            out(sprintf('  %-28s %-12s %s', $r['name'], $r['state'], $r['state'] === 'turned down' ? $r['reason'] : ($r['state'] === 'added' ? ($r['model'] ?? 'the session\'s model') : $r['why'])));
+        }
+        $open = array_filter($roles, fn ($r) => $r['state'] === 'missing');
+        out($open ? 'Add one: muster role add <role> [--repo <repo>] --model <model id>. Turn one down: muster setup fleet --skip <name> --reason "<why>".'
+            : 'The fleet is settled. What each role must know about this project goes in project/roles/<name>.md.');
+        return 0;
+    }
+
     if ($action === 'done') {
         $missing = setup_missing($ws, $config);
         if ($missing) {
@@ -299,7 +364,7 @@ function cmd_setup(array $opts): int
     }
 
     if ($action !== 'status') {
-        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], or done.", 2);
+        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, or done.", 2);
     }
     $state = $config['setup_project']['state'] ?? null;
     out('Setup: ' . ($state ?? 'not tracked for this workspace (it was made with flags)'));

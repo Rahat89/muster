@@ -3,9 +3,10 @@
  * Two ways to run a workspace.
  *
  * setup     Muster sets the project up: its own plan, build, review loop and project files.
- * vigilant  The project already has its own tooling. Muster reads it, follows it, and adds nothing to it:
- *           no tracked file in a project repo changes because of Muster, the project's rules win, and
- *           Muster's own files live in the workspace only.
+ * vigilant  Nothing is added to the project's repos for tooling: no tracked file in a repo changes because
+ *           of Muster, and Muster's own files live in the workspace only. The work itself is the same in
+ *           both modes (plan, build, review, test, research), done from the workspace, by the repo's own
+ *           standards where they are good.
  *
  * The mode is per workspace, and only the developer changes it (`muster mode <mode>`).
  */
@@ -14,8 +15,11 @@ declare(strict_types=1);
 namespace Muster;
 
 const MODES = ['setup', 'vigilant'];
-/** Core skills that belong to one mode. Any other skill, and every project skill, is handed in both. */
-const SKILL_MODES = ['plan-task' => 'setup', 'build-task' => 'setup', 'run-task' => 'setup', 'qa-task' => 'setup', 'follow-project' => 'vigilant'];
+/**
+ * Core skills that belong to one mode. Every other skill, and every project skill, is handed in both: the
+ * working loop and the fleet are the same everywhere. Only the vigilant rules are extra there.
+ */
+const SKILL_MODES = ['follow-project' => 'vigilant'];
 const WORKFLOW_SECTIONS = ['Instruction files', 'Decision record', 'Current state', 'Plan and definition of done', 'Check commands', 'Branch model',
     'Merge gate', 'Commit rules', 'Release steps', 'Review practice', 'Forbidden', 'Seams between repos'];
 const INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md', '.cursorrules', '.github/copilot-instructions.md', 'CONTRIBUTING.md'];
@@ -62,6 +66,13 @@ function cmd_mode(array $opts): int
     $new = $opts['_'][0] ?? null;
     if ($new !== null) {
         $config['mode'] = check_mode($new);
+        // While the project is still being set up nobody has chosen a gate yet, so the mode's own default applies.
+        $pending = ($config['setup_project']['state'] ?? null) === 'pending';
+        $default = $new === 'vigilant' ? 'project' : 'reviewed-pr';
+        $gateSet = $pending && ($config['merge_gate'] ?? null) !== $default;
+        if ($gateSet) {
+            $config['merge_gate'] = $default;
+        }
         save_config($ws, $config);
         foreach (sync_generated($ws, $config['tools'] ?? ['claude'], false, false) as $line) {
             out($line);
@@ -70,7 +81,7 @@ function cmd_mode(array $opts): int
             write_file("$ws/project/workflow.md", (string) file_get_contents(core_dir() . '/templates/workspace/project/workflow.md'));
             out('created  project/workflow.md');
         }
-        out("Mode: $new. The project files already in project/ were kept. \"merge_gate\" in project/muster.json was not changed: it is \"" . ($config['merge_gate'] ?? 'reviewed-pr') . '".');
+        out("Mode: $new. The project files already in project/ were kept. \"merge_gate\" in project/muster.json " . ($gateSet ? 'is now' : 'was not changed: it is') . ' "' . ($config['merge_gate'] ?? 'reviewed-pr') . '"' . ($gateSet ? ', the default of this mode, because setup is not finished.' : '.'));
         return 0;
     }
     out('Mode:         ' . mode_of($config));

@@ -14,6 +14,10 @@ const seen = atom({ plugin: 'muster-panel', key: 'seen' } as const, { panel: nul
   shape: 'seen-1',
 })
 
+// The person closed the pane. A reload runs session.start again: without this every reload would open
+// the pane they had just closed.
+const dismissed = atom({ plugin: 'muster-panel', key: 'isDismissed' } as const, false)
+
 const age = (seconds: number | null) => {
   if (seconds === null) return ''
   if (seconds < 90) return `${seconds}s ago`
@@ -70,18 +74,88 @@ async function refresh($: EngineInterface): Promise<void> {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'muster-panel', description: 'Show the Muster panel: the current task, what waits on you, checks, sites, repos' })
-    if (e.isInteractive) void $.ui.open({ id: PANE, title: TITLE, columns: WIDTH }).catch(() => undefined)
+    // Opened in every session. One with no screen (claude -p, an SDK host) refuses the open: not an error here.
+    if (!(await read($, dismissed))) void $.ui.open({ id: PANE, title: TITLE, columns: WIDTH }).catch(() => undefined)
     void refresh($)
     $.clock.every(EVERY_MS, () => void refresh($))
 
     return next(e)
   })
 
-  on('command.run', { command: 'muster-panel' }, async $ => {
+  // `/muster-panel` opens and refreshes; `/muster-panel close` (or off, hide) closes.
+  on('command.run', { command: 'muster-panel' }, async ($, e) => {
+    const word = (e.args ?? '').trim().toLowerCase()
+    if (word === 'close' || word === 'off' || word === 'hide') {
+      await update($, dismissed, () => true)
+      await $.ui.close({ id: PANE })
+      $.ui.invalidate('ui.render')
+
+      return { text: 'Muster panel closed. /muster-panel opens it again.' }
+    }
+    await update($, dismissed, () => false)
     await $.ui.open({ id: PANE, title: TITLE, columns: WIDTH })
     await refresh($)
+    $.ui.invalidate('ui.render')
 
-    return { text: 'Muster panel opened.' }
+    return { text: 'Muster panel opened. /muster-panel close closes it.' }
+  })
+
+  // The person's own close is remembered, so a reload does not open it again.
+  on('ui.close', async ($, e, next) => {
+    if (e.id === PANE && e.origin.kind === 'person') await update($, dismissed, () => true)
+    const closed = await next(e)
+    if (e.id === PANE) $.ui.invalidate('ui.render')
+
+    return closed
+  })
+
+  // One row above the prompt whenever the panel is not on screen (closed, or the terminal is too narrow
+  // to seat it): the task and what waits in short, and a button that opens the panel.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const { panel } = await read($, seen)
+    if (e.props.hasSurvey || panel === null) return next(e)
+
+    const { Box, Button, Text } = $.ui.resolve(e)
+    await read($, dismissed)
+    let isOpen = false
+    try {
+      isOpen = (await $.ui.panes()).some(one => one.id === PANE && one.isPlaced)
+    } catch {
+      isOpen = false
+    }
+    if (isOpen) return next(e)
+
+    const cur = panel.current
+    const waiting = panel.waiting.length
+    const room = Math.max(0, (e.props.bodyColumns ?? 80) - 48)
+    const task = cur === null ? 'no open task' : cur.slug
+    const label = task.length > room ? `${task.slice(0, Math.max(0, room - 1))}…` : task
+
+    return (
+      <Box width={e.props.bodyColumns} justifyContent="flex-end">
+        <Text wrap="truncate-end">
+          <Text color="cyan" bold>
+            MUSTER{' '}
+          </Text>
+          {room > 8 ? <Text dimColor>{label} · </Text> : null}
+          <Text color={waiting > 0 ? 'yellow' : undefined} dimColor={waiting === 0}>
+            {waiting} waiting on you
+          </Text>
+          <Text> </Text>
+        </Text>
+        <Button
+          key="toggle"
+          hotkey="h"
+          onPress={async () => {
+            await update($, dismissed, () => false)
+            await $.ui.open({ id: PANE, title: TITLE, columns: WIDTH })
+            $.ui.invalidate('ui.render')
+          }}
+        >
+          <Text color="cyan">[ ▸ show panel ]</Text>
+        </Button>
+      </Box>
+    )
   })
 
   // A step just recorded shows at once, not at the next tick.

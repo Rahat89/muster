@@ -51,7 +51,7 @@ const COMMANDS = [
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
-    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup done (refused while a repo has no working branch or no card). No task starts while the setup is pending',
+    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup fleet [--json] (the roles proposed for this project, each added, turned down or missing; --skip <name> --reason "<why>" turns one down); setup done (refused while a repo has no working branch or no card, or a proposed role is neither added nor turned down). No task starts while the setup is pending',
     'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
     'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
@@ -545,6 +545,15 @@ function cmd_update(array $opts): int
     }
     foreach (missing_project_files($ws) as $name => $rel) {
         out("missing  $rel (yours to keep; create it with: muster template $name)");
+    }
+    // A project set up with an older Muster: say what setup asks for now, so nobody has to start again.
+    $behind = ($config['setup_project']['state'] ?? null) === 'done' ? setup_missing($ws, $config) : [];
+    if ($behind) {
+        out('Since this project was set up, Muster\'s setup asks for more:');
+        foreach ($behind as $line) {
+            out("  - $line");
+        }
+        out('Nothing has to be started again. Open your coding tool here and say: ' . SETUP_UPDATE_SENTENCE);
     }
     $v = version();
     out($report ? '' : 'Nothing to change.');

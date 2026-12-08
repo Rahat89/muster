@@ -50,7 +50,7 @@ muster version</code></pre>
 <h2 id="3-choose-the-mode">3. Choose the mode</h2>
 <table><thead><tr><th>Mode</th><th>Use it when</th><th>What Muster does</th></tr></thead><tbody>
 <tr><td><code>setup</code> (the default)</td><td>The project has little or no tooling of its own</td><td>Brings its own flow: brief, task branch, review, test, pull request</td></tr>
-<tr><td><code>vigilant</code></td><td>The project already has a good workflow, or the repos are not yours to shape</td><td>Reads the project&#039;s workflow and follows it. Changes no tracked file in any repo</td></tr>
+<tr><td><code>vigilant</code></td><td>The project already has a good workflow, or the repos are not yours to shape</td><td>Adds no tooling file to any repo and changes nothing tracked there. The work is the same as in setup mode, done from the workspace, and finished by the repo&#039;s own workflow, rules and process</td></tr>
 </tbody></table>
 <p><code>muster mode</code> in a workspace says what the repos already have and which mode it recommends. <code>muster mode setup</code> or <code>muster mode vigilant</code> changes it later.</p>
 <h2 id="4-start-a-new-project">4. Start a new project</h2>
@@ -66,9 +66,9 @@ muster init</code></pre>
 <tr><td>Mode</td><td>setup or vigilant, recommended with evidence after the reading</td><td><code>muster mode</code></td></tr>
 <tr><td>What the project needs</td><td>Runtimes, package managers, services its CI starts, tools its scripts call, an env file; installs packages, can start a service in Docker, asks before changing the machine</td><td><code>muster setup needs</code>, <code>muster prepare</code></td></tr>
 <tr><td>Checks</td><td>The repo&#039;s own lint, type, test and build scripts, each run once before it is saved, with a time limit from the measured run and what it needs</td><td><code>muster propose &lt;repo&gt;</code>, <code>muster check</code></td></tr>
-<tr><td>Roles and models</td><td>A build role per repo, a review role</td><td><code>muster role add</code></td></tr>
+<tr><td>The fleet</td><td>Proposes the roles for this project (a build and a QA role per repo, a QA head, a reviewer, a collector, a researcher), asks which and on which model, writes what each must know about this project (<code>project/roles/&lt;name&gt;.md</code>), and proposes the project&#039;s own skills</td><td><code>muster setup fleet</code>, <code>muster role add</code></td></tr>
 <tr><td>The rest</td><td>Test site, merge gate, definition of done, first decisions, commit guard</td><td></td></tr>
-<tr><td>Finish</td><td>Marks the project as set up; refuses while a repo has no working branch or no card</td><td><code>muster setup done</code></td></tr>
+<tr><td>Finish</td><td>Marks the project as set up; refuses while a repo has no working branch or no card, or a proposed role is neither added nor turned down</td><td><code>muster setup done</code></td></tr>
 </tbody></table>
 <ul><li>No task starts before the setup is finished. <code>muster setup status</code> shows what is missing.</li><li>What a check needs from your machine (a database address, a local key) goes into the workspace&#039;s own <code>.env</code>, which is not committed. Muster hands its variables to every check and never prints a value.</li><li>A problem inside a repo that the setup uncovers is reported to you, with its output. It is not fixed.</li></ul>
 <h3>What is left for you</h3>
@@ -76,7 +76,16 @@ muster init</code></pre>
 <p>A project is ready when the cards are right and <code>muster check &lt;repo&gt; --level full</code> passes.</p>
 <p><code>muster read</code> does the reading alone, in the background and without questions, and leaves a list to confirm (<code>muster read status</code>). Use it to read a project again after it changed a lot.</p>
 <h2 id="5-a-task-start-to-finish">5. A task, start to finish</h2>
-<p>Tell your coding tool the task. It runs the <code>run-task</code> skill (or <code>follow-project</code> in vigilant mode).</p>
+<p>Tell your coding tool the task. It runs the <code>run-task</code> skill; in vigilant mode the <code>follow-project</code> skill adds the repo&#039;s own workflow on top.</p>
+<p>Both modes have the same core skills and the same fleet of roles:</p>
+<table><thead><tr><th>You say</th><th>Skill</th><th>Who does it</th></tr></thead><tbody>
+<tr><td>&quot;do this task&quot;</td><td><code>grill-task</code> (questions, one at a time), <code>plan-task</code>, <code>run-task</code></td><td>the session you talk to, then <code>build-&lt;repo&gt;</code></td></tr>
+<tr><td>a task in several repos, or several tasks</td><td><code>orchestrate</code></td><td>the session you talk to, handing parts to the roles</td></tr>
+<tr><td>&quot;test this&quot;, &quot;is this ready&quot;</td><td><code>qa-lead</code>, <code>qa-task</code></td><td><code>qa-head</code>, then <code>qa-&lt;repo&gt;</code></td></tr>
+<tr><td>&quot;research X&quot;, &quot;should we X or Y&quot;</td><td><code>research</code></td><td><code>research</code>, with <code>collect</code> gathering facts</td></tr>
+<tr><td>&quot;X is not working&quot;</td><td><code>find-bug</code></td><td>stops at a report page; no fix unless you ask</td></tr>
+<tr><td>&quot;judge this PR&quot;</td><td><code>judge-pr</code></td><td><code>review</code>; the verdict comes to you only</td></tr>
+</tbody></table>
 <p>You do not type the commands below: the tool runs them, because its skills tell it when. They are commands and not advice so that every tool gets the same result, a record stays on disk, and a gate can refuse. What you type yourself is short: <code>muster init</code> once, <code>muster panel</code> to watch, <code>muster task list</code> and <code>muster task close</code> now and then, and &quot;merge&quot; in words.</p>
 <p>The commands the tool runs:</p>
 <table><thead><tr><th>Step</th><th>What</th><th>Command or skill</th></tr></thead><tbody>

@@ -42,7 +42,7 @@ function known_roles(): array
  * every tool: who the role is, where it works, and which skill holds the procedure. Only the wrapping
  * differs. The plain name is the name; the alias is extra.
  */
-function render_role(string $name, array $role, array $config, string $tool = 'claude'): ?string
+function render_role(string $name, array $role, array $config, string $tool = 'claude', string $notes = ''): ?string
 {
     $template = @file_get_contents(core_dir() . "/templates/agents/{$role['role']}.md");
     if ($template === false || !preg_match('/^---\n(.*?)\n---\n(.*)$/s', $template, $m)) {
@@ -70,6 +70,13 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
         $scope = "In this project you are also called {$role['alias']}. $scope";
     }
     $body = strtr($body, ['{{scope}}' => $scope, '{{name}}' => $name, '{{project}}' => (string) ($config['name'] ?? ''), '{{repo}}' => (string) $repo]);
+    if (mode_of($config) === 'vigilant') {
+        $body = rtrim($body) . "\n\nThis workspace is vigilant: add or change no tooling file inside a repo (an instruction file, a skill, an agent,\na hook, a config or an ignore entry). Follow the repo's own standards where it has them; the\n`follow-project` skill says how. What you write for yourself goes in the run folder.\n";
+    }
+    if (trim($notes) !== '') {
+        // What this role must know about this project, written at setup and kept by the developer.
+        $body = rtrim($body) . "\n\n## In this project\n\n" . trim($notes) . "\n";
+    }
     // A model name belongs to one tool: "model" and "effort" are Claude Code's, "models" and "efforts" hold the others'.
     $model = $tool === 'claude' ? ($role['model'] ?? null) : ($role['models'][$tool] ?? null);
     $effort = $tool === 'claude' ? ($role['effort'] ?? null) : ($role['efforts'][$tool] ?? null);
@@ -127,7 +134,7 @@ function role_files(string $ws, string $tool = 'claude'): array
     [$folder, $extension] = AGENT_FILES[$tool] ?? [null, null];
     $files = [];
     foreach ($folder === null ? [] : ($config['roles'] ?? []) as $name => $role) {
-        $content = is_array($role) ? render_role($name, $role, $config, $tool) : null;
+        $content = is_array($role) ? render_role($name, $role, $config, $tool, (string) @file_get_contents("$ws/project/roles/$name.md")) : null;
         if ($content !== null) {
             $files["$folder/$name.$extension"] = $content;
         }
