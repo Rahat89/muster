@@ -174,7 +174,19 @@ added or turned down by the developer with a reason, so nothing is left out by s
    they say yes to, each from the repo's own documented steps with their sources, never from a guess.
    `muster update` hands them to every tool. Fewer good skills beat many thin ones; none is a fine answer
    when the project has no such procedure yet (`suggest-skill` adds them later as patterns appear).
-6. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
+6. **Settle the project's practice** (`muster practice`). The core skills name seven values and no value
+   of their own: the check level before a handover and before the gate, who pushes, the state file, the
+   commit shape and format, how the product is started. For each, look in the workflow profile and the
+   repos' own rules, and set what they say, with the file and line: `muster practice set <key> <value>
+   --source "<file>:<line>"`, with `--repo <repo>` where one repo differs. Show the developer the list
+   (`muster practice`) with each source. A value the repos do not settle is asked, once, in one question
+   for all of them; what the developer keeps as Muster's default is recorded with `muster practice keep`.
+   Never keep a default for them. The role files carry these values from then on.
+   **Never copy a core skill into `project/skills/` to change such a value**: a copy stops receiving the
+   core's changes (`muster update` then reports it as an override, and as BEHIND once the core's copy
+   changes). A project copy of a core skill is for a procedure that really differs, on the developer's
+   word.
+7. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
    matter here, and what earlier testing in the repos' history shows was missed, when the repos say so.
 
 ## 7. The rest of the project file
@@ -201,7 +213,7 @@ Ask only for what the repos do not already settle, and write each with its sourc
 
 1. `muster setup done`. It refuses, and says which, while a repo has no working branch, no card, no
    saved checks or no full pass of them at its commit; while a proposed role is neither added nor turned
-   down; or while a role follows a skill the workspace does not have. A repo that really goes on without
+   down; while a practice value is not settled; or while a role follows a skill the workspace does not have. A repo that really goes on without
    checks, or without a full pass yet, needs the developer's reason: `muster setup accept checks:<repo>
    --reason "..."` or `pass:<repo>`. Never accept one for them.
 2. `muster status` and `muster setup status`.
@@ -216,7 +228,7 @@ The workspace's own first commit and where it is pushed are the developer's.
 - **Muster was updated** (`muster update` says setup asks for more, or the developer says "bring this
   project's setup up to date"): nothing is started again. `muster setup status` lists what is new since
   this project was set up. Do only those steps, usually step 6: the roles that are missing, the notes of
-  each role (`project/roles/`), the project's own skills. Keep every answer the developer already gave:
+  each role (`project/roles/`), the project's practice (`muster practice`), the project's own skills. Keep every answer the developer already gave:
   the branches, the mode, the checks and the existing roles with their models stay as they are.
 
 - **A new repo**: add it to `"repos"` in `project/muster.json`, clone it under `repos/`, then steps 1, 2,

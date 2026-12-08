@@ -269,5 +269,18 @@ function cmd_skill(array $opts): int
         return 0;
     }
 
-    stop("unknown action: skill $action. Use used or list.", 2);
+    if ($action === 'compared') {
+        $name = (string) ($args[1] ?? '');
+        $mark = ($skills[$name]['source'] ?? null) === 'project' ? core_skill_mark($name) : null;
+        if ($mark === null) {
+            stop(json_encode($name) . ' is not a project skill that replaces a core skill. See: muster skill list', 2);
+        }
+        $lock = read_json("$ws/muster.lock");
+        $lock['overrides'][$name] = $mark;
+        write_json("$ws/muster.lock", $lock);
+        out("compared project/skills/$name against the core's copy as it is now");
+        return 0;
+    }
+
+    stop("unknown action: skill $action. Use used, list or compared.", 2);
 }

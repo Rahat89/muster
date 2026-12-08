@@ -195,6 +195,11 @@ function cmd_context(array $opts): int
     }
     foreach ($repos as $repo) {
         out('');
+        out("Practice for $repo:");
+        foreach (practice_table($config, (string) $repo) as $line) {
+            out($line);
+        }
+        out('');
         $gates = $config['checks'][$repo] ?? [];
         out("Gates for $repo:" . ($gates ? '' : ' none configured in project/muster.json'));
         foreach ($gates as $gate) {

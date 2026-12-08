@@ -14,6 +14,13 @@ How one task is carried from brief to landing is the `run-task` skill. In a vigi
 commit rules, its way of landing a change. This skill is what sits above both: who does what, in which
 order, and what you never wait on.
 
+## Whose rule wins
+
+This skill is the procedure. How this project does a step is the project's: the "Practice in this project"
+lines of your role file (`muster practice <repo>` prints the same), the role's own notes, `project/rules.md`,
+and in a vigilant workspace `project/workflow.md`. Where one of those and a default written in this skill
+differ, the project wins. This skill names a practice key and no value of its own.
+
 ## 1. Settle the task before anyone is sent
 
 A role that has to stop and ask costs a round. So first: scope, facts looked up, decisions settled with the

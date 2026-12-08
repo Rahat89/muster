@@ -327,9 +327,21 @@ function verify_gates(string $ws, array $config, ?string $only = null): array
 }
 
 /** The level a task must have passed at before its merge gate. */
-function needed_level(array $run): string
+function needed_level(array $run, array $config = [], ?string &$why = null): string
 {
-    return in_array($run['size'] ?? 'standard', ['trivial', 'small'], true) && empty($run['risky']) ? 'fast' : 'full';
+    $why = null;
+    if (!in_array($run['size'] ?? 'standard', ['trivial', 'small'], true) || !empty($run['risky'])) {
+        return 'full';
+    }
+    // What a small task needs is the project's practice; where the task's repos differ, the stricter one.
+    foreach ((array) ($run['repos'] ?? [null]) as $repo) {
+        $p = practice_for($config, $repo === null ? null : (string) $repo)['check_gate_small'];
+        if ($p['value'] === 'full') {
+            $why = 'the project\'s practice asks for the full set at any size: ' . $p['source'];
+            return 'full';
+        }
+    }
+    return 'fast';
 }
 
 function cmd_check(array $opts): int
@@ -451,7 +463,7 @@ function cmd_check(array $opts): int
             stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo> [--repo <repo>]", 2);
         }
         if (!isset($opts['level']) && empty($opts['quick'])) {
-            $level = needed_level($task);
+            $level = needed_level($task, $config);
         }
     } elseif (isset($opts['run'])) {
         $runDir = find_run($ws, (string) $opts['run']) ?? stop("no run called {$opts['run']}. Create it with: muster run {$opts['run']}", 2);

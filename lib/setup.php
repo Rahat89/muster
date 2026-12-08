@@ -219,6 +219,10 @@ function setup_missing(string $ws, array $config): array
             }
         }
     }
+    $open = practice_open($config);
+    if ($open) {
+        $missing[] = 'the project\'s practice is not settled for: ' . implode(', ', $open) . '. Settle each from the project\'s own rules (muster practice set <key> <value> --source "<file>:<line>"), or keep Muster\'s default on the developer\'s word (muster practice keep)';
+    }
     // A role whose file names a skill this workspace does not hand is a role that cannot work.
     $skills = array_keys(skill_sources($ws));
     foreach ((array) ($config['roles'] ?? []) as $name => $role) {

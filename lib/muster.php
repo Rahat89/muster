@@ -44,7 +44,8 @@ const COMMANDS = [
     'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
     'mode' => 'the workspace\'s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it',
     'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source. A source is a file and line in backticks (`docs/x.md:12`), a commit (`commit 1a2b3c4`), a command that was run, or the developer',
-    'context' => 'what to read before working in the named repos, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
+    'practice' => 'how this project does the steps a skill would otherwise guess (check level before a handover and before the gate, who pushes, the state file, commit shape and format, how the product is started), each with its source: practice [<repo>] [--json]; practice set <key> <value> --source "<file>:<line>"|"commit <hash>"|developer [--repo <repo>]; practice keep [<key>] (the developer keeps Muster\'s default); practice unset <key> [--repo <repo>]. The skills name the key and no value; role files carry the values',
+    'context' => 'what to read before working in the named repos, their practice, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
     'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions; gate --task <slug> also says whether the task\'s repos have the pass they need at HEAD, and exits 1 when not',
     'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
@@ -59,7 +60,7 @@ const COMMANDS = [
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks and marks the ones whose branch is merged; task close <slug> stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task ("cleanup": "auto" in project/muster.json does that whenever a task starts or the list is shown)',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect|correction], pattern check <key> --guard "<test or gate>" --failing "<line>" (a correction given twice needs a check), pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
-    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
+    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used; skill compared <name> records that a project skill which replaces a core skill was compared with the core\'s copy as it is now (update says BEHIND until then)',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture; audit record <slug> "<title>": a private finding file in the run folder; audit records <slug>: which records have a part unfilled',
     'self-update' => 'update the installed Muster core',
@@ -80,6 +81,7 @@ require_once __DIR__ . '/panel.php';
 require_once __DIR__ . '/video.php';
 require_once __DIR__ . '/read.php';
 require_once __DIR__ . '/setup.php';
+require_once __DIR__ . '/practice.php';
 
 class Stop extends \Exception
 {
@@ -407,7 +409,7 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
 
     if (!$check) {
         ksort($generated);
-        write_json("$ws/muster.lock", ['muster' => version(), 'tools' => array_values($tools), 'generated' => $generated]);
+        write_json("$ws/muster.lock", ['muster' => version(), 'tools' => array_values($tools), 'generated' => $generated] + array_intersect_key($lock, ['overrides' => 1]));
     }
     return $report;
 }
@@ -547,6 +549,9 @@ function cmd_update(array $opts): int
     foreach (missing_project_files($ws) as $name => $rel) {
         out("missing  $rel (yours to keep; create it with: muster template $name)");
     }
+    foreach (skill_overrides($ws, !$check) as $line) {
+        out($line);
+    }
     // A project set up with an older Muster: say what setup asks for now, so nobody has to start again.
     $behind = ($config['setup_project']['state'] ?? null) === 'done' ? setup_missing($ws, $config) : [];
     if ($behind) {
@@ -560,6 +565,51 @@ function cmd_update(array $opts): int
     out($report ? '' : 'Nothing to change.');
     out(($check ? 'Checked against' : 'Now on') . " Muster {$v['version']}" . ($v['commit'] ? " ({$v['commit']})" : '') . ($check && $report ? '. Nothing was written.' : '.'));
     return 0;
+}
+
+/** One mark for a core skill's content, to tell whether it changed. */
+function core_skill_mark(string $name): ?string
+{
+    $dir = core_dir() . "/skills/$name";
+    if (!is_file("$dir/SKILL.md")) {
+        return null;
+    }
+    $all = '';
+    foreach (files_in($dir) as $rel => $abs) {
+        $all .= $rel . "\0" . file_get_contents($abs) . "\0";
+    }
+    return hash('sha256', $all);
+}
+
+/**
+ * A project skill with a core skill's name replaces it, and so stops receiving the core's changes. The
+ * core's mark is kept from when the two were last compared; when it differs, the copy is behind.
+ */
+function skill_overrides(string $ws, bool $write): array
+{
+    $lock = read_json("$ws/muster.lock");
+    $seen = (array) ($lock['overrides'] ?? []);
+    $lines = [];
+    $now = [];
+    foreach (all_skills($ws) as $name => $skill) {
+        $mark = $skill['source'] === 'project' ? core_skill_mark($name) : null;
+        if ($mark === null) {
+            continue;
+        }
+        if (!isset($seen[$name])) {
+            $lines[] = "override project/skills/$name replaces the core skill of that name. It no longer receives the core's changes; update says here when the core's copy changes.";
+            $now[$name] = $mark;
+        } elseif ($seen[$name] !== $mark) {
+            $lines[] = "BEHIND   project/skills/$name replaces a core skill that has changed since the two were last compared. Compare: diff -u " . core_dir() . "/skills/$name/SKILL.md project/skills/$name/SKILL.md. Take over what applies, then: muster skill compared $name";
+            $now[$name] = $seen[$name];
+        } else {
+            $now[$name] = $mark;
+        }
+    }
+    if ($write && $now !== $seen && is_file("$ws/muster.lock")) {
+        write_json("$ws/muster.lock", ['overrides' => $now] + $lock);
+    }
+    return $lines;
 }
 
 /** The coding tools of an existing workspace: any of them can be added or taken away at any time. */
@@ -669,7 +719,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -702,6 +752,8 @@ function main(array $argv): int
                 return cmd_consumers($opts);
             case 'invariants':
                 return cmd_invariants($opts);
+            case 'practice':
+                return cmd_practice($opts);
             case 'workflow':
                 return cmd_workflow($opts);
             case 'context':

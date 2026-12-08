@@ -234,7 +234,7 @@ function panel_data(string $ws, array $config, array $opts): array
         $current['merged'] = task_merged($ws, $config, $run);
         $connected = connected_state($config, $run);
         $current['connected'] = $connected === null ? null : ['ok' => $connected[0], 'text' => $connected[1]];
-        $need = needed_level($run);
+        $need = needed_level($run, $config);
         foreach ($current['repos'] as $repo) {
             $cwd = repo_entry($config, (string) $repo) === null ? null : task_checkout($ws, $config, (string) $repo, $run);
             if ($cwd === null || !is_dir($cwd)) {

@@ -172,9 +172,9 @@ function cmd_gate(array $opts): int
     if (empty($run['repos'])) {
         stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo>", 2);
     }
-    $need = needed_level($run);
+    $need = needed_level($run, $config, $levelWhy);
     out('');
-    out('Checks needed before the gate for ' . basename($dir) . ": $need" . (!empty($run['risky']) ? ' (a risky area always needs the full set)' : ' (size ' . ($run['size'] ?? 'standard, by default') . ')'));
+    out('Checks needed before the gate for ' . basename($dir) . ": $need" . (!empty($run['risky']) ? ' (a risky area always needs the full set)' : ($levelWhy !== null ? " ($levelWhy)" : '') . ' (size ' . ($run['size'] ?? 'standard, by default') . ')'));
     $closed = true;
     foreach ($run['repos'] as $repo) {
         $entry = repo_entry($config, (string) $repo);

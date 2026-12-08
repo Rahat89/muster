@@ -40,6 +40,7 @@
       <li><a class="toc" href="#invariants">invariants</a></li>
       <li><a class="toc" href="#mode">mode</a></li>
       <li><a class="toc" href="#workflow">workflow</a></li>
+      <li><a class="toc" href="#practice">practice</a></li>
       <li><a class="toc" href="#context">context</a></li>
       <li><a class="toc" href="#gate">gate</a></li>
       <li><a class="toc" href="#template">template</a></li>
@@ -85,7 +86,8 @@
 <div class="command" id="invariants"><h3>invariants</h3><p>The product&#039;s promises and their guard tests (project/invariants.md); invariants --repo &lt;repo&gt; names the ones the changed files touch</p></div>
 <div class="command" id="mode"><h3>mode</h3><p>The workspace&#039;s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it</p></div>
 <div class="command" id="workflow"><h3>workflow</h3><p>Vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source. A source is a file and line in backticks (`docs/x.md:12`), a commit (`commit 1a2b3c4`), a command that was run, or the developer</p></div>
-<div class="command" id="context"><h3>context</h3><p>What to read before working in the named repos, their gates and the merge gate: context --repo &lt;repo&gt; [--repo &lt;repo&gt;]</p></div>
+<div class="command" id="practice"><h3>practice</h3><p>How this project does the steps a skill would otherwise guess (check level before a handover and before the gate, who pushes, the state file, commit shape and format, how the product is started), each with its source: practice [&lt;repo&gt;] [--json]; practice set &lt;key&gt; &lt;value&gt; --source &quot;&lt;file&gt;:&lt;line&gt;&quot;|&quot;commit &lt;hash&gt;&quot;|developer [--repo &lt;repo&gt;]; practice keep [&lt;key&gt;] (the developer keeps Muster&#039;s default); practice unset &lt;key&gt; [--repo &lt;repo&gt;]. The skills name the key and no value; role files carry the values</p></div>
+<div class="command" id="context"><h3>context</h3><p>What to read before working in the named repos, their practice, their gates and the merge gate: context --repo &lt;repo&gt; [--repo &lt;repo&gt;]</p></div>
 <div class="command" id="gate"><h3>gate</h3><p>What stands between a change and the shared branch in this project (its &quot;merge_gate&quot;), and the open decisions; gate --task &lt;slug&gt; also says whether the task&#039;s repos have the pass they need at HEAD, and exits 1 when not</p></div>
 <div class="command" id="template"><h3>template</h3><p>Write a project file that is missing, from its template: template decisions|done|handoff|rules</p></div>
 <div class="command" id="page"><h3>page</h3><p>Turn a Markdown file of the workspace into a page beside it: page &lt;file.md&gt;</p></div>
@@ -100,7 +102,7 @@
 <div class="command" id="hook"><h3>hook</h3><p>Called by a coding tool&#039;s own hooks (written by `muster update`): hook pre|tool|stop --tool &lt;tool&gt;</p></div>
 <div class="command" id="task"><h3>task</h3><p>Task list shows the open tasks and marks the ones whose branch is merged; task close &lt;slug&gt; stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task (&quot;cleanup&quot;: &quot;auto&quot; in project/muster.json does that whenever a task starts or the list is shown)</p></div>
 <div class="command" id="pattern"><h3>pattern</h3><p>The log of repeated work: pattern add &lt;key&gt; &quot;&lt;what was done&gt;&quot; [--repo &lt;repo&gt;] [--kind defect|correction], pattern check &lt;key&gt; --guard &quot;&lt;test or gate&gt;&quot; --failing &quot;&lt;line&gt;&quot; (a correction given twice needs a check), pattern list, pattern suggest, pattern skill &lt;key&gt; (writes a draft skill), pattern dismiss &lt;key&gt; --reason &quot;&lt;why&gt;&quot;</p></div>
-<div class="command" id="skill"><h3>skill</h3><p>Skill used &lt;name&gt; records a use; skill list shows each skill with its source and how often it was used</p></div>
+<div class="command" id="skill"><h3>skill</h3><p>Skill used &lt;name&gt; records a use; skill list shows each skill with its source and how often it was used; skill compared &lt;name&gt; records that a project skill which replaces a core skill was compared with the core&#039;s copy as it is now (update says BEHIND until then)</p></div>
 <div class="command" id="secrets"><h3>secrets</h3><p>Secrets status: the scanner and each repo&#039;s commit guard; secrets guard [&lt;repo&gt;] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [&lt;repo&gt;]: remove it; secrets scan [&lt;repo&gt;]: scan full git history</p></div>
 <div class="command" id="audit"><h3>audit</h3><p>Audit leads &lt;repo&gt;: places a reviewer should look, by pattern; audit deps &lt;repo&gt;: dependency advisories; audit score: the rules against the planted fixture; audit record &lt;slug&gt; &quot;&lt;title&gt;&quot;: a private finding file in the run folder; audit records &lt;slug&gt;: which records have a part unfilled</p></div>
 <div class="command" id="self-update"><h3>self-update</h3><p>Update the installed Muster core</p></div>

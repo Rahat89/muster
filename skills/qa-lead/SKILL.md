@@ -13,6 +13,13 @@ Read first: the brief (`runs/<run>/brief.md`), `project/features.md` (where a us
 the steps that show it works), and `project/qa.md` when the project has one (what earlier testing missed,
 the test accounts by name, the widths and states that matter here).
 
+## Whose rule wins
+
+This skill is the procedure. How this project does a step is the project's: the "Practice in this project"
+lines of your role file (`muster practice <repo>` prints the same), the role's own notes, `project/rules.md`,
+and in a vigilant workspace `project/workflow.md`. Where one of those and a default written in this skill
+differ, the project wins. This skill names a practice key and no value of its own.
+
 ## 1. Scope it. Do not test everything.
 
 Read the diff of every repo the task touched. Pick the levels from what changed, and write down what you
