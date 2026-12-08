@@ -31,7 +31,7 @@ muster version
 | Mode | Use it when | What Muster does |
 |---|---|---|
 | `setup` (the default) | The project has little or no tooling of its own | Brings its own flow: brief, task branch, review, test, pull request |
-| `vigilant` | The project already has a good workflow, or the repos are not yours to shape | Reads the project's workflow and follows it. Changes no tracked file in any repo |
+| `vigilant` | The project already has a good workflow, or the repos are not yours to shape | Adds no tooling file to any repo and changes nothing tracked there. The work is the same as in setup mode, done from the workspace, and finished by the repo's own workflow, rules and process |
 
 `muster mode` in a workspace says what the repos already have and which mode it recommends. `muster mode
 setup` or `muster mode vigilant` changes it later.
@@ -65,9 +65,9 @@ settle something, and saves nothing it has not tried:
 | Mode | setup or vigilant, recommended with evidence after the reading | `muster mode` |
 | What the project needs | Runtimes, package managers, services its CI starts, tools its scripts call, an env file; installs packages, can start a service in Docker, asks before changing the machine | `muster setup needs`, `muster prepare` |
 | Checks | The repo's own lint, type, test and build scripts, each run once before it is saved, with a time limit from the measured run and what it needs | `muster propose <repo>`, `muster check` |
-| Roles and models | A build role per repo, a review role | `muster role add` |
+| The fleet | Proposes the roles for this project (a build and a QA role per repo, a QA head, a reviewer, a collector, a researcher), asks which and on which model, writes what each must know about this project (`project/roles/<name>.md`), and proposes the project's own skills | `muster setup fleet`, `muster role add` |
 | The rest | Test site, merge gate, definition of done, first decisions, commit guard | |
-| Finish | Marks the project as set up; refuses while a repo has no working branch or no card | `muster setup done` |
+| Finish | Marks the project as set up; refuses while a repo has no working branch or no card, or a proposed role is neither added nor turned down | `muster setup done` |
 
 - No task starts before the setup is finished. `muster setup status` shows what is missing.
 - What a check needs from your machine (a database address, a local key) goes into the workspace's own
@@ -87,7 +87,19 @@ confirm (`muster read status`). Use it to read a project again after it changed 
 
 ## 5. A task, start to finish
 
-Tell your coding tool the task. It runs the `run-task` skill (or `follow-project` in vigilant mode).
+Tell your coding tool the task. It runs the `run-task` skill; in vigilant mode the `follow-project` skill
+adds the repo's own workflow on top.
+
+Both modes have the same core skills and the same fleet of roles:
+
+| You say | Skill | Who does it |
+|---|---|---|
+| "do this task" | `grill-task` (questions, one at a time), `plan-task`, `run-task` | the session you talk to, then `build-<repo>` |
+| a task in several repos, or several tasks | `orchestrate` | the session you talk to, handing parts to the roles |
+| "test this", "is this ready" | `qa-lead`, `qa-task` | `qa-head`, then `qa-<repo>` |
+| "research X", "should we X or Y" | `research` | `research`, with `collect` gathering facts |
+| "X is not working" | `find-bug` | stops at a report page; no fix unless you ask |
+| "judge this PR" | `judge-pr` | `review`; the verdict comes to you only |
 
 You do not type the commands below: the tool runs them, because its skills tell it when. They are commands
 and not advice so that every tool gets the same result, a record stays on disk, and a gate can refuse.

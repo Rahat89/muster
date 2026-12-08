@@ -69,3 +69,22 @@ test('with no workspace the pane says so and draws nothing else', async ($, on) 
   expect((await ui.find({ type: 'Text' }))?.text).toBe('No Muster workspace here, or the muster command is not installed.')
   await ui.unmount()
 })
+
+test('the pane is opened at the start of every session, whatever the session says about itself', async ($, on) => {
+  let opened = 0
+  on('command.register', () => ({ value: { command: 'muster-panel' } }))
+  on('ui.open', () => {
+    opened += 1
+
+    return { value: { isPlaced: true } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-9' }))
+  on('session.cwd', () => ({ value: '/ws' }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+
+  await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: false })
+  await new Promise(done => setTimeout(done, 50))
+
+  expect(opened).toBe(1)
+})

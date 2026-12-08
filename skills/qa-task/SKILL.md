@@ -34,9 +34,24 @@ You test a change that is already built. You do not fix what you find and you do
 7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
    screenshot or the output.
 
+## In a vigilant workspace
+
+The project's own way of testing comes first: its test commands, its fixtures, its test site, as
+`project/workflow.md` and the repo's card name them. Use Muster's (`muster env`, the browser script, the
+film) for what the project has no way of its own for. Everything you write (scripts, screenshots, reports)
+stays in the run folder: nothing is added to a repo for testing's sake.
+
 ## Your report
 
 Write `runs/<run>/reports/<your role name>.json` in the same format the review role uses (`role`, `tool`, `model`,
 `verdict`, `summary`, `checked`, `not_checked`, `findings` with `severity`, `title`, `file`, `line`,
-`evidence`, `status`). Put screenshot paths in `evidence`. Then run `muster report <run>` and reply with
-the decision line it prints and at most 10 lines of your own. Do not merge anything.
+`evidence`, `status`).
+
+Screenshots go in the run folder (`shots/`) and are named in the report file, or nobody sees them:
+a finding's own in its `"shots"`, and the ones a pass rests on in the report's top-level `"shots"`. Each is
+`{"file": "shots/<name>.png", "caption": "<width, kind of user, what it shows>", "when": "before" | "after"}`.
+A path written in a sentence is shown to nobody; a screenshot that does not exist is refused.
+
+Then run `muster report <run> --plain "<what you found, in two or three sentences a person who did not do
+the work can read>"`. It prints the decision and the page's address: hand the developer that address on
+its own line, and at most 10 lines of your own. Do not merge anything.

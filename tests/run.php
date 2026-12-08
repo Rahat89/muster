@@ -119,6 +119,10 @@ function reviewed(string $core, string $ws, string $slug): void
 
 rm_dir($tmp);
 mkdir($tmp, 0777, true);
+// No test starts a page server by accident; the one test of it turns this off for itself.
+putenv('MUSTER_NO_AUTOSERVE=1');
+// Nor keeps the machine awake.
+putenv('MUSTER_NO_WAKE_LOCK=1');
 $repoA = fixture_repo('acme-booking');
 
 echo "init\n";
@@ -552,7 +556,7 @@ check('serve gives a page of the workspace an address on this machine', $up && $
 [$s2] = $fetch('project/muster.json');
 [$s3] = $fetch("runs/$west-far-west/brief.md");
 [$s4] = $fetch('AGENTS.md');
-check('serve does not serve sign-in details, config, raw files or anything outside runs/ and project/', $s1 === 404 && $s2 === 404 && $s3 === 404 && $s4 === 404, "$s1 $s2 $s3 $s4");
+check('serve does not serve sign-in details, config or anything outside runs/ and project/; a Markdown file inside them is served as a page', $s1 === 404 && $s2 === 404 && $s3 === 200 && $s4 === 404, "$s1 $s2 $s3 $s4");
 [$code, $out] = muster($core, $gws, 'page', "runs/$west-far-west/brief.md");
 check('with the server running, page prints the address to click', $code === 0 && str_contains($out, 'http://127.0.0.1:18391/runs/') && !str_contains($out, 'run `muster serve`'), $out);
 $st = proc_get_status($server);
@@ -716,11 +720,11 @@ check('after a vigilant init the project repo has nothing changed', trim($vstatu
 check('vigilant init writes the workflow profile to fill in', is_file("$vws/project/workflow.md") && str_contains((string) file_get_contents("$vws/project/workflow.md"), 'Merge gate'));
 check('vigilant init writes no decision, done or handoff file of its own', !is_file("$vws/project/decisions.md") && !is_file("$vws/project/done.md") && !is_file("$vws/project/handoff.md"));
 check('the merge gate of a vigilant workspace is the project\'s own', ($vcfg['merge_gate'] ?? null) === 'project');
-check('the loop skills are not handed to the coding tool in vigilant mode, and the setup skill is', !is_dir("$vws/.claude/skills/run-task") && !is_dir("$vws/.claude/skills/plan-task") && !is_dir("$vws/.claude/skills/build-task") && is_file("$vws/.claude/skills/setup-project/SKILL.md"));
+check('vigilant mode hands the whole working loop too: plan, build, run and test are done from the workspace', is_file("$vws/.claude/skills/run-task/SKILL.md") && is_file("$vws/.claude/skills/plan-task/SKILL.md") && is_file("$vws/.claude/skills/build-task/SKILL.md") && is_file("$vws/.claude/skills/qa-task/SKILL.md") && is_file("$vws/.claude/skills/setup-project/SKILL.md"));
 check('the follow-project skill and the outside benefits are handed', is_file("$vws/.claude/skills/follow-project/SKILL.md") && is_file("$vws/.claude/skills/read-project/SKILL.md") && is_file("$vws/.claude/skills/security-audit/SKILL.md") && is_file("$vws/.claude/skills/review-task/SKILL.md"));
 check('a setup workspace does not get the follow-project skill', !is_dir("$cws/.claude/skills/follow-project") && is_dir("$cws/.claude/skills/run-task"));
 $vagents = (string) file_get_contents("$vws/AGENTS.md");
-check('the instructions block states the vigilant rules and names the workflow profile', str_contains($vagents, 'vigilant') && str_contains($vagents, 'project/workflow.md') && !str_contains($vagents, 'plan-task'), $vagents);
+check('the instructions block states the vigilant rules and names the workflow profile', str_contains($vagents, 'vigilant') && str_contains($vagents, 'project/workflow.md') && str_contains($vagents, 'run-task') && (bool) preg_match('/no tooling file|nothing tracked/i', $vagents), $vagents);
 [$code, $out] = muster($core, $vws, 'update');
 check('update does not ask for the project files a vigilant workspace leaves to the project', $code === 0 && !str_contains($out, 'decisions.md') && !str_contains($out, 'handoff.md'), $out);
 [$code, $out] = muster($core, $vws, 'status');
@@ -762,7 +766,7 @@ check('a repo with instruction files, a decision record, check commands and a do
 [$code, $out] = muster($core, $vws, 'mode', 'watchful');
 check('mode refuses a mode that does not exist', $code === 2, $out);
 [$code, $out] = muster($core, $cws, 'mode', 'vigilant');
-check('mode vigilant switches a workspace by the developer\'s command and regenerates', $code === 0 && !is_dir("$cws/.claude/skills/run-task") && is_dir("$cws/.claude/skills/follow-project"), $out);
+check('mode vigilant switches a workspace by the developer\'s command and regenerates', $code === 0 && is_dir("$cws/.claude/skills/run-task") && is_dir("$cws/.claude/skills/follow-project"), $out);
 check('switching to vigilant keeps the project files that were already there', is_file("$cws/project/decisions.md"));
 [$code, $out] = muster($core, $cws, 'mode', 'setup');
 check('mode setup switches back', $code === 0 && is_dir("$cws/.claude/skills/run-task") && !is_dir("$cws/.claude/skills/follow-project"), $out);
@@ -2443,6 +2447,10 @@ check('the workspace\'s .env is kept out of git', str_contains((string) file_get
 [$code, $out] = $sm('setup', 'done');
 check('setup done is refused while a repo has no card, and says which', $code === 1 && (bool) preg_match('/card.*needy/i', $out), $out);
 put("$sws/project/cards/needy.md", "# needy\n");
+foreach (['build-needy', 'qa-needy', 'qa-head', 'review', 'collect', 'research'] as $skipped) {
+    $sm('setup', 'fleet', '--skip', $skipped, '--reason', 'not part of this test');
+}
+$sm('setup', 'accept', 'pass:needy', '--reason', 'only a fast check exists in this test');
 [$code, $out] = $sm('setup', 'done');
 check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
 [$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
@@ -2460,6 +2468,327 @@ $skill = (string) @file_get_contents("$sws/.claude/skills/setup-project/SKILL.md
 check('the setup-project skill uses Muster\'s commands as its tools', str_contains($skill, 'muster setup branches') && str_contains($skill, 'muster setup needs') && str_contains($skill, 'muster propose') && str_contains($skill, 'muster setup done'));
 check('the skill asks one question at a time, tries a check before saving it, and keeps secrets in .env', (bool) preg_match('/one question at a time/i', $skill) && (bool) preg_match('/run (it|each)[^.]*before/i', $skill) && str_contains($skill, '.env'));
 check('the old setup skill is gone, so there is one way to set a project up', !is_dir("$sws/.claude/skills/setup"));
+
+echo "the core fleet: the same skills and roles in both modes, and setup settles them\n";
+$core6 = ['grill-task', 'research', 'find-bug', 'judge-pr', 'orchestrate', 'qa-task', 'qa-lead'];
+$loop = ['plan-task', 'build-task', 'run-task', 'review-task'];
+$fcore = fresh_core('core-fleet');
+foreach (['setup', 'vigilant'] as $fmode) {
+    $fws = "$tmp/ws-fleet-$fmode";
+    mkdir($fws);
+    muster($fcore, $fws, 'init', '--name', 'fleet', '--repo', $repoA, '--mode', $fmode);
+    $lacking = array_values(array_filter(array_merge($core6, $loop), fn ($n) => !is_file("$fws/.claude/skills/$n/SKILL.md") || !is_file("$fws/.agents/skills/$n/SKILL.md") && is_dir("$fws/.agents")));
+    check("a $fmode workspace gets the core skills: grilling, research, find-bug, judge-pr, orchestrate, QA and the QA lead", $lacking === [], implode(', ', $lacking));
+}
+$fws = "$tmp/ws-fleet-vigilant";
+$fm = fn (string ...$a) => muster($fcore, $fws, ...$a);
+foreach ($core6 as $n) {
+    $text = (string) @file_get_contents("$fws/.claude/skills/$n/SKILL.md");
+    check("the $n skill has a name, a description that says when to use it, and a body", (bool) preg_match('/^---\nname: ' . preg_quote($n, '/') . '\ndescription: .{60,}\n---\n/', $text) && strlen($text) > 1500, substr($text, 0, 120));
+}
+check('the grilling skill asks one question at a time, with a recommended answer', (bool) preg_match('/one question (at a time|per turn)/i', (string) @file_get_contents("$fws/.claude/skills/grill-task/SKILL.md")) && (bool) preg_match('/recommend/i', (string) @file_get_contents("$fws/.claude/skills/grill-task/SKILL.md")));
+check('find-bug and judge-pr stop at a report and post nothing', (bool) preg_match('/(do not|never) (start|write|begin) the fix/i', (string) @file_get_contents("$fws/.claude/skills/find-bug/SKILL.md")) && (bool) preg_match('/nothing (is )?posted|never post/i', (string) @file_get_contents("$fws/.claude/skills/judge-pr/SKILL.md")));
+check('known roles include the QA head and the researcher', $fm('role', 'add', 'nope')[1] !== '' && str_contains($fm('role', 'add', 'nope')[1], 'qa-head') && str_contains($fm('role', 'add', 'nope')[1], 'research'));
+
+[$code, $out] = $fm('setup', 'fleet', '--json');
+$fleet = json_decode($out, true);
+$names = array_column($fleet['roles'] ?? [], 'name');
+check('setup fleet proposes a build and a QA role per repo, a QA head, a reviewer, a collector and a researcher', $code === 0 && !array_diff(['build-acme-booking', 'qa-acme-booking', 'qa-head', 'review', 'collect', 'research'], $names), $out);
+check('each proposed role says why it is proposed and whether it exists', !array_filter($fleet['roles'] ?? [1], fn ($r) => empty($r['why']) || ($r['state'] ?? null) !== 'missing'), $out);
+$fm('role', 'add', 'build', '--repo', 'acme-booking');
+$fm('role', 'add', 'qa', '--repo', 'acme-booking');
+$fm('role', 'add', 'qa-head');
+$fm('role', 'add', 'review');
+$build = (string) @file_get_contents("$fws/.claude/agents/build-acme-booking.md");
+check('in vigilant mode a build role builds by the build skill, and is told to change no tooling file in the repo', str_contains($build, 'build-task') && is_file("$fws/.claude/skills/build-task/SKILL.md") && (bool) preg_match('/vigilant/i', $build), $build);
+check('the QA role works in vigilant mode: its skill is there', str_contains((string) @file_get_contents("$fws/.claude/agents/qa-acme-booking.md"), 'qa-task') && is_file("$fws/.claude/skills/qa-task/SKILL.md"));
+foreach (glob("$fws/.claude/agents/*.md") ?: [] as $agent) {
+    preg_match('/^skills:[ \t]*(.+)$/m', (string) file_get_contents($agent), $m);
+    $gone = array_filter(array_map('trim', explode(',', $m[1] ?? '')), fn ($sk) => $sk !== '' && !is_dir("$fws/.claude/skills/$sk"));
+    check('the role file ' . basename($agent) . ' names only skills the workspace has', !$gone, implode(', ', $gone));
+}
+put("$fws/project/roles/qa-acme-booking.md", "The booking form is at /book. Source: project/cards/acme-booking.md:12\n");
+$fm('update');
+$qa = (string) @file_get_contents("$fws/.claude/agents/qa-acme-booking.md");
+check('what a role must know about this project (project/roles/<name>.md) is part of its role file', str_contains($qa, 'The booking form is at /book') && (bool) preg_match('/In this project/i', $qa), $qa);
+check('and of the Codex form of the same role', str_contains((string) @file_get_contents("$fws/.codex/agents/qa-acme-booking.toml"), 'The booking form is at /book') || !is_dir("$fws/.codex"));
+
+// Setup is not done while a proposed role is neither added nor turned down with a reason.
+$fc = json_decode((string) file_get_contents("$fws/project/muster.json"), true);
+$fc['setup_project'] = ['state' => 'pending'];
+$fc['repos'][0]['base'] = 'main';
+file_put_contents("$fws/project/muster.json", json_encode($fc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+put("$fws/project/cards/acme-booking.md", "# acme-booking\n");
+$fm('setup', 'accept', 'checks:acme-booking', '--reason', 'checks are not part of this test');
+[$code, $out] = $fm('setup', 'done');
+check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && str_contains($out, 'research') && str_contains($out, 'collect') && !str_contains($out, 'qa-head'), $out);
+[$code, $out] = $fm('setup', 'fleet', '--skip', 'research');
+check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/reason/i', $out), $out);
+[$code, $out] = $fm('setup', 'fleet', '--skip', 'research', '--reason', 'the developer researches himself');
+check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
+$fm('role', 'add', 'collect');
+[$code, $out] = $fm('setup', 'fleet');
+check('setup fleet prints one line per role with its state', $code === 0 && (bool) preg_match('/qa-head\s+added/', $out) && (bool) preg_match('/research\s+turned down/', $out), $out);
+[$code, $out] = $fm('setup', 'done');
+check('with every proposed role added or turned down, setup done passes', $code === 0, $out);
+
+// A project that was set up before a newer Muster asked for more is told what is new, not sent back to the start.
+$fm('role', 'remove', 'collect');
+[$code, $out] = $fm('update');
+check('update tells a project that is already set up what setup asks for now, and that nothing starts again', $code === 0 && str_contains($out, 'collect') && (bool) preg_match('/nothing has to be started again/i', $out) && (bool) preg_match('/up to date/i', $out), $out);
+check('the project stays set up, so work goes on meanwhile', (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done');
+check('the setup skill has the steps for a project set up with an older Muster', (bool) preg_match('/Muster was updated/', (string) file_get_contents("$fcore/skills/setup-project/SKILL.md")));
+
+// A project switched to vigilant during setup gets the vigilant gate.
+$gws = "$tmp/ws-fleet-setup";
+$gc = json_decode((string) file_get_contents("$gws/project/muster.json"), true);
+$gc['setup_project'] = ['state' => 'pending'];
+file_put_contents("$gws/project/muster.json", json_encode($gc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($fcore, $gws, 'mode', 'vigilant');
+check('switching to vigilant while setup is pending makes the merge gate the project\'s own, and says so', $code === 0 && (json_decode((string) file_get_contents("$gws/project/muster.json"), true)['merge_gate'] ?? null) === 'project' && str_contains($out, 'project'), $out);
+$sk = (string) @file_get_contents("$fws/.claude/skills/setup-project/SKILL.md");
+check('the setup skill designs the fleet for the project: the fleet command, a role\'s project notes, and project skills', str_contains($sk, 'muster setup fleet') && str_contains($sk, 'project/roles/') && str_contains($sk, 'project/skills/'));
+foreach (['AGENTS.block.md', 'AGENTS.vigilant.md'] as $block) {
+    $b = (string) file_get_contents("$fcore/templates/workspace/$block");
+    check("$block names the core skills", !array_filter(['grill-task', 'research', 'find-bug', 'judge-pr', 'orchestrate', 'qa-task'], fn ($n) => !str_contains($b, "`$n`")));
+}
+
+echo "the report page: screenshots, plain words, an index of runs, and a link that opens\n";
+$pcore = fresh_core('core-page');
+$pws = "$tmp/ws-page";
+mkdir($pws);
+muster($pcore, $pws, 'init', '--name', 'pages', '--repo', $repoA);
+$pm = fn (string ...$a) => muster($pcore, $pws, ...$a);
+$pm('run', 'shot-task', '--repo', 'acme-booking', '--size', 'small');
+$pdir = glob("$pws/runs/*-shot-task")[0];
+$prel = 'runs/' . basename($pdir);
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+put("$pdir/shots/form.png", $png);
+put("$pdir/shots/after.png", $png);
+put("$pdir/shots/loose.png", $png);
+put("$pdir/brief.md", "# The brief\n\nBook a slot.\n");
+$review = ['role' => 'qa-head', 'verdict' => 'notes', 'summary' => 'Tested the form.', 'shots' => [['file' => 'shots/after.png', 'caption' => '1280 wide, signed in: the slot is booked', 'when' => 'after']],
+    'findings' => [['severity' => 'minor', 'title' => 'Label is cut', 'evidence' => 'seen at 375 wide, shots/loose.png', 'shots' => [['file' => 'shots/form.png', 'caption' => '375 wide, signed out']]]]];
+put("$pdir/reports/qa-head.json", json_encode($review));
+[$code, $out] = $pm('report', 'shot-task', '--plain', 'The booking form works. One label is cut on a phone.');
+$html = (string) @file_get_contents("$pdir/report.html");
+check('a finding\'s screenshots are shown in the page, with their captions', $code === 0 && (bool) preg_match('~<img[^>]+src="shots/form\.png"~', $html) && str_contains($html, '375 wide, signed out'), $out);
+check('a report\'s proof screenshots are shown, marked before or after', (bool) preg_match('~<img[^>]+src="shots/after\.png"~', $html) && str_contains($html, 'the slot is booked') && (bool) preg_match('/>after</i', $html));
+check('an image named in a finding\'s evidence is shown too', (bool) preg_match('~<img[^>]+src="shots/loose\.png"~', $html));
+check('the page says in plain words what was found, under the decision', (bool) preg_match('/In plain words/i', $html) && str_contains($html, 'One label is cut on a phone.') && strpos($html, 'One label is cut on a phone.') < strpos($html, 'Open findings'));
+$pm('report', 'shot-task');
+check('the plain words stay when the page is made again', str_contains((string) file_get_contents("$pdir/report.html"), 'One label is cut on a phone.'));
+check('report prints the page\'s full address on its own line', (bool) preg_match('~^http://127\.0\.0\.1:\d+/' . preg_quote($prel, '~') . '/report\.html$~m', $out), $out);
+$index = (string) @file_get_contents("$pws/runs/index.html");
+check('every report rebuilds the index of runs: the run, its decision, its open findings, a link to its page', str_contains($index, 'shot-task') && (bool) preg_match('/Fix first|Ship|No verdict/', $index) && (bool) preg_match('/Open findings/i', $index) && str_contains($index, basename($pdir) . '/report.html'), substr($index, -600));
+[$code, $out] = $pm('report');
+check('report with no run rebuilds the index and prints its address', $code === 0 && (bool) preg_match('~^http://127\.0\.0\.1:\d+/runs/index\.html$~m', $out), $out);
+$bad = $review;
+$bad['findings'][0]['shots'][] = ['file' => 'shots/missing.png', 'caption' => 'x'];
+put("$pdir/reports/qa-head.json", json_encode($bad));
+[$code, $out] = $pm('report', 'shot-task');
+check('a screenshot that does not exist is refused by name, so no report points at nothing', $code === 1 && str_contains($out, 'shots/missing.png'), $out);
+$bad['findings'][0]['shots'] = [['file' => '../../project/muster.json', 'caption' => 'x']];
+put("$pdir/reports/qa-head.json", json_encode($bad));
+[$code, $out] = $pm('report', 'shot-task');
+check('a screenshot outside the run folder is refused', $code === 1 && (bool) preg_match('/outside|not (in|inside)/i', $out), $out);
+put("$pdir/reports/qa-head.json", json_encode($review));
+
+// The link opens: the page server starts by itself, on a port of this workspace, and stops on command.
+$port = 18000 + random_int(0, 900);
+$pc = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+$pc['serve_port'] = $port;
+file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+putenv('MUSTER_NO_AUTOSERVE');
+[$code, $out] = $pm('report', 'shot-task');
+$fetch = function (string $path) use ($port): array {
+    $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]);
+    $body = @file_get_contents("http://127.0.0.1:$port/$path", false, $ctx);
+    return [(int) (preg_match('~ (\d{3}) ~', $http_response_header[0] ?? '', $m) ? $m[1] : 0), (string) $body];
+};
+[$status, $body] = $fetch("$prel/report.html");
+check('report starts the page server when it is not running, so the address it prints opens', $code === 0 && str_contains($out, "http://127.0.0.1:$port/$prel/report.html") && $status === 200 && str_contains($body, 'shot-task'), "$status\n$out");
+[$status, $body] = $fetch("$prel/shots/form.png");
+check('the server serves the run\'s screenshots', $status === 200 && $body === $png);
+[$status, $body] = $fetch("$prel/brief.md");
+check('a Markdown file is served as a page', $status === 200 && str_contains($body, '<h1') && str_contains($body, 'Book a slot.'), substr($body, 0, 200));
+[$status, $body] = $fetch("$prel/brief.md?raw");
+check('and as the file itself with ?raw', $status === 200 && str_starts_with($body, '# The brief'), substr($body, 0, 80));
+[$status] = $fetch('project/muster.json');
+[$status2] = $fetch("$prel/run.json");
+check('the server still serves no config and no JSON', $status === 404 && $status2 === 404, "$status $status2");
+[$code, $out] = $pm('link', "$prel/brief.md");
+check('link prints the address of any page or image of the workspace', $code === 0 && trim($out) === "http://127.0.0.1:$port/$prel/brief.md", $out);
+[$code, $out] = $pm('link', 'project/muster.json');
+check('link refuses a file the server does not serve', $code === 2, $out);
+[$code, $out] = $pm('serve', 'stop');
+usleep(300000);
+check('serve stop stops the server this workspace started', $code === 0 && $fetch("$prel/report.html")[0] === 0, $out);
+putenv('MUSTER_NO_AUTOSERVE=1');
+foreach (['qa-task', 'review-task', 'qa-lead'] as $n) {
+    $text = (string) file_get_contents("$pcore/skills/$n/SKILL.md");
+    check("the $n skill names the screenshots in the report file and hands over the link", str_contains($text, '"shots"') || str_contains($text, '`shots`'), '');
+}
+
+echo "issues from a real setup: help changes nothing, sources, card paths, baselines, timing, services\n";
+$icore = fresh_core('core-issues');
+$iws = "$tmp/ws-issues";
+mkdir($iws);
+$repoB = fixture_repo('acme-shop');
+muster($icore, $iws, 'init', '--name', 'issues', '--repo', $repoA, '--repo', $repoB, '--mode', 'vigilant');
+$im = fn (string ...$a) => muster($icore, $iws, ...$a);
+$icfg = fn () => json_decode((string) file_get_contents("$iws/project/muster.json"), true);
+$iset = function (callable $change) use ($iws, $icfg) {
+    $c = $icfg();
+    $change($c);
+    file_put_contents("$iws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+
+[$code, $out] = $im('role', 'add', 'build', '--help');
+check('--help on a subcommand prints its help and changes nothing', $code === 0 && str_contains($out, '--repo') && empty((array) ($icfg()['roles'] ?? [])) && !glob("$iws/.claude/agents/*.md"), $out);
+[$code, $out] = $im('help', 'role');
+check('help <command> prints that command\'s help', $code === 0 && str_contains($out, 'role add') && !str_contains($out, 'unexpected'), $out);
+$im('role', 'add', 'review');
+[$code, $out] = $im('role');
+check('role with no argument lists the roles once and exits 0', $code === 0 && substr_count($out, 'review') === 1, $out);
+[$code, $out] = $im('env', '--help');
+check('env --help says where the test site\'s settings are described', $code === 0 && (bool) preg_match('/"env"/', $out) && (bool) preg_match('/env (init|doctor)/', $out), $out);
+
+$wf = (string) file_get_contents("$iws/project/workflow.md");
+$wf = preg_replace('/^## Commit rules[ \t]*\n.*?(?=^## |\z)/ms', "## Commit rules\n\nCommits start with a type and a colon, seen in `commit 1a2b3c4` and `commit 9f8e7d6c5b4a`.\n\n", $wf);
+file_put_contents("$iws/project/workflow.md", $wf);
+[$code, $out] = $im('workflow');
+check('workflow accepts a commit as the source of a line drawn from history', (bool) preg_match('/^Commit rules\s+found/m', $out), $out);
+check('the read-project skill shows that form', str_contains((string) file_get_contents("$icore/skills/read-project/SKILL.md"), '`commit '));
+
+put("$iws/repos/acme-booking/.gitignore", "build/\n");
+put("$iws/repos/acme-booking/src/app.js", "x\n");
+put("$iws/repos/acme-booking/app/scripts/gen.mjs", "x\n");
+put("$iws/repos/acme-shop/src/client.js", "x\n");
+put("$iws/project/cards/acme-booking.md", "# acme-booking\n\n## Layout\n\n`src/app.js` is the entry. `src/gone.js` was the old one.\n\n## Build output\n\n`build/index.js`, ignored.\n\n## Works with\n\nThe shop calls it from `acme-shop/src/client.js:1` and `src/client.js`.\n\nA generator: `scripts/gen.mjs`.\n\n## Not found\n\n- `src/missing-by-design.js`\n");
+[$code, $out] = $im('scan');
+check('scan still warns about a card path that is really gone', str_contains($out, 'src/gone.js'), $out);
+check('scan does not warn about a sibling repo\'s path, an ignored folder, a sub-package path or a "Not found" entry', !str_contains($out, 'client.js') && !str_contains($out, 'build/index.js') && !str_contains($out, 'gen.mjs') && !str_contains($out, 'missing-by-design'), $out);
+
+// A baseline is counted from a run that is the same as the check's own.
+put("$iws/.env", "TOKEN_FOR_TEST=abc\n");
+put("$iws/repos/acme-booking/gate.sh", "test \"\$TOKEN_FOR_TEST\" = abc || { echo 'no token'; exit 2; }\necho run >> ran.txt\necho '1) FirstTest::a'\necho '2) SecondTest::b'\nexit 1\n");
+$iset(function (&$c) {
+    $c['checks']['acme-booking'] = [['name' => 'suite', 'run' => 'sh gate.sh', 'level' => 'fast'], ['name' => 'broken', 'run' => 'echo cannot start; exit 3', 'level' => 'fast'],
+        ['name' => 'needy', 'run' => 'echo "1) X::y"; exit 1', 'level' => 'fast', 'needs' => 'false', 'fix' => 'start the thing'], ['name' => 'quickone', 'run' => 'true', 'level' => 'fast', 'timeout' => 5]];
+});
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'suite', '--match', '^[0-9]+\) \w+::');
+check('baseline runs the gate with the workspace\'s .env, as check does, and counts its findings', $code === 0 && ($icfg()['checks']['acme-booking'][0]['baseline']['count'] ?? null) === 2, $out);
+$runs = substr_count((string) file_get_contents("$iws/repos/acme-booking/ran.txt"), 'run');
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'suite', '--from-log');
+check('baseline --from-log counts from the last log and does not run the gate again', $code === 0 && substr_count((string) file_get_contents("$iws/repos/acme-booking/ran.txt"), 'run') === $runs && ($icfg()['checks']['acme-booking'][0]['baseline']['count'] ?? null) === 2, $out);
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'broken', '--match', '^[0-9]+\) \w+::');
+check('a gate that fails with no finding is not recorded as a baseline of 0', $code === 1 && !isset($icfg()['checks']['acme-booking'][1]['baseline']) && (bool) preg_match('/no finding|did not get far/i', $out), $out);
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'needy', '--match', '^[0-9]+\) \w+::');
+check('baseline checks the gate\'s precondition first, and says how to fix it', $code === 1 && !isset($icfg()['checks']['acme-booking'][2]['baseline']) && str_contains($out, 'start the thing'), $out);
+[$code, $out] = $im('check', 'time', 'acme-booking', 'quickone');
+check('check time runs a gate and records its timeout: three times the measured time, never under a minute', $code === 0 && ($icfg()['checks']['acme-booking'][3]['timeout'] ?? null) === 60 && (bool) preg_match('/quickone.*60/', $out), $out);
+check('the setup skill times a gate with the command, not a stopwatch', str_contains((string) file_get_contents("$icore/skills/setup-project/SKILL.md"), 'muster check time'));
+
+// A service need is met only by a container that is this project's or that publishes the port the repo names.
+put("$iws/repos/acme-booking/docker-compose.yml", "services:\n  db:\n    image: mysql:8.0\n    ports:\n      - \"3307:3306\"\n  cache:\n    image: redis:7\n");
+put("$iws/repos/acme-booking/.github/workflows/ci.yml", "name: CI\njobs:\n  t:\n    services:\n      pg:\n        image: postgres:16\n    steps:\n      - run: true\n");
+$ps = "$tmp/docker-ps.txt";
+put($ps, "mysql:8.0 otherproject-mysql 0.0.0.0:3306->3306/tcp\nredis:7 ws-issues-redis 0.0.0.0:6379->6379/tcp\n");
+putenv('MUSTER_DOCKER_PS=cat ' . $ps);
+[$code, $out] = $im('setup', 'needs', 'acme-booking', '--json');
+$ineeds = json_decode($out, true)['acme-booking'] ?? [];
+$ineed = fn (string $name) => current(array_filter($ineeds, fn ($n) => $n['need'] === $name)) ?: [];
+check('another project\'s container of the same image does not meet a service need, and is named', ($ineed('mysql')['state'] ?? null) === 'other container' && ($ineed('mysql')['have'] ?? null) === 'otherproject-mysql', json_encode($ineed('mysql')));
+check('this workspace\'s own container meets it', ($ineed('redis')['state'] ?? null) === 'running', json_encode($ineed('redis')));
+put($ps, "mysql:8.0 somebody-mysql 0.0.0.0:3307->3306/tcp\n");
+[$code, $out] = $im('setup', 'needs', 'acme-booking', '--json');
+$ineeds = json_decode($out, true)['acme-booking'] ?? [];
+$ineed = fn (string $name) => current(array_filter($ineeds, fn ($n) => $n['need'] === $name)) ?: [];
+check('a container that publishes the port the repo\'s file names meets it', ($ineed('mysql')['state'] ?? null) === 'running', json_encode($ineed('mysql')));
+check('a service only the hosted workflow starts is marked hosted; one in a compose file is local', ($ineed('postgres')['where'] ?? null) === 'hosted' && ($ineed('mysql')['where'] ?? null) === 'local', json_encode([$ineed('postgres'), $ineed('mysql')]));
+putenv('MUSTER_DOCKER_PS');
+
+// Checks that share a lock never overlap, across repos.
+$seq = "$tmp/sequence.txt";
+$iset(function (&$c) use ($seq) {
+    $gate = ['name' => 'shared', 'run' => 'echo start >> ' . escapeshellarg($seq) . '; sleep 1; echo end >> ' . escapeshellarg($seq), 'level' => 'fast', 'lock' => 'test-db'];
+    $c['checks'] = ['acme-booking' => [$gate], 'acme-shop' => [$gate]];
+});
+$procs = [];
+foreach (['acme-booking', 'acme-shop'] as $r) {
+    $procs[] = proc_open(['php', "$icore/bin/muster", 'check', $r, '--level', 'fast'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$tmp/lock-$r.out", 'w'], 2 => ['redirect', 1]], $pp, $iws);
+}
+foreach ($procs as $proc) {
+    proc_close($proc);
+}
+check('two checks that name the same lock run one after the other, never at once', preg_split('/\s+/', trim((string) @file_get_contents($seq))) === ['start', 'end', 'start', 'end'], (string) @file_get_contents($seq) . file_get_contents("$tmp/lock-acme-booking.out") . file_get_contents("$tmp/lock-acme-shop.out"));
+
+// A check keeps the machine awake while it runs (macOS), and only then.
+$fakeBin = "$tmp/fakebin";
+put("$fakeBin/caffeinate", "#!/bin/sh\necho \"\$@\" >> " . escapeshellarg("$tmp/caffeinate.txt") . "\n");
+chmod("$fakeBin/caffeinate", 0755);
+$oldPath = getenv('PATH');
+putenv("PATH=$fakeBin:$oldPath");
+putenv('MUSTER_NO_WAKE_LOCK');
+$iset(function (&$c) { $c['checks'] = ['acme-booking' => [['name' => 'awake', 'run' => 'sleep 0.3', 'level' => 'fast']]]; });
+$im('check', 'acme-booking', '--level', 'fast');
+usleep(300000);
+check('on macOS a running check holds a wake lock tied to its own process', PHP_OS_FAMILY !== 'Darwin' || (bool) preg_match('/^-i -w \d+$/m', (string) @file_get_contents("$tmp/caffeinate.txt")), (string) @file_get_contents("$tmp/caffeinate.txt"));
+putenv('MUSTER_NO_WAKE_LOCK=1');
+putenv("PATH=$oldPath");
+
+// What propose suggests is what the repo itself runs, and it warns before an install that writes in the repo.
+$pr = "$tmp/remotes/acme-proposal";
+put("$pr/composer.json", json_encode(['name' => 'acme/proposal', 'scripts' => ['post-install-cmd' => ['rm -rf packages/lib', 'php bin/generate.php'], 'test' => 'phpunit', 'lint:compat' => 'phpcs --standard=PHPCompatibility .']]));
+put("$pr/composer.lock", "{}\n");
+put("$pr/package.json", json_encode(['name' => 'acme-proposal', 'scripts' => ['test:php' => 'wp-env run tests-cli phpunit', 'lint:styles' => 'stylelint "**/*.css"']]));
+put("$pr/package-lock.json", "{}\n");
+put("$pr/.github/workflows/ci.yml", "name: CI\njobs:\n  t:\n    steps:\n      - run: npm ci --ignore-scripts\n      - run: composer install --no-interaction --no-progress\n");
+git($pr, 'init', '-q', '-b', 'main');
+git($pr, 'add', '-A');
+git($pr, 'commit', '-q', '-m', 'init');
+$prws = "$tmp/ws-proposal";
+mkdir($prws);
+muster($icore, $prws, 'init', '--name', 'proposal', '--repo', $pr);
+[$code, $out] = muster($icore, $prws, 'propose', 'acme-proposal');
+check('propose uses the install commands as the repo\'s hosted checks run them, flags included', $code === 0 && str_contains($out, 'npm ci --ignore-scripts') && str_contains($out, 'composer install --no-interaction --no-progress') && str_contains($out, '.github/workflows/ci.yml'), $out);
+check('propose warns that composer install runs the repo\'s own post-install script, and that it looks like it writes in the repo', (bool) preg_match('/post-install-cmd.*rm -rf packages\/lib/s', $out) && (bool) preg_match('/changes tracked files/i', $out), $out);
+check('a lint:* script is proposed as a fast check, in Composer and in package.json', (bool) preg_match('/lint-compat\s+fast/', $out) && (bool) preg_match('/lint-styles\s+fast/', $out), $out);
+check('a plain phpunit script is left out as a duplicate when the PHP tests run inside wp-env', (bool) preg_match('/wp-env.*test:php.*\n\s+composer test\b/', $out) && !preg_match('/^\s*(php-)?test\s+fast\s+composer test/m', $out), $out);
+
+// Setup is not done on a card alone: the checks are saved and were seen passing, or the developer said why not.
+$dws = "$tmp/ws-done";
+mkdir($dws);
+muster($icore, $dws, 'init', '--name', 'done', '--repo', $repoA);
+$dm = fn (string ...$a) => muster($icore, $dws, ...$a);
+$dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
+$dc['setup_project'] = ['state' => 'pending'];
+$dc['repos'][0]['base'] = 'main';
+$dc['fleet_skipped'] = array_fill_keys(['build-acme-booking', 'qa-acme-booking', 'qa-head', 'review', 'collect', 'research'], 'not part of this test');
+file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+put("$dws/project/cards/acme-booking.md", "# acme-booking\n");
+[$code, $out] = $dm('setup', 'done');
+check('setup done is refused while a repo has no checks saved', $code === 1 && (bool) preg_match('/no checks are saved for acme-booking/', $out), $out);
+$dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
+$dc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true', 'level' => 'full']]];
+file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $dm('setup', 'done');
+check('and while its checks have no full pass at its commit', $code === 1 && (bool) preg_match('/no full pass/', $out), $out);
+[$code, $out] = $dm('setup', 'status');
+check('setup status shows the same lines while setup is pending', (bool) preg_match('/no full pass/', $out), $out);
+[$code, $out] = $dm('setup', 'accept', 'pass:acme-booking');
+check('accepting one needs the developer\'s reason', $code === 2 && (bool) preg_match('/reason/', $out), $out);
+$dm('check', 'acme-booking', '--level', 'full');
+[$code, $out] = $dm('setup', 'done');
+check('with the checks saved and passing at full level, setup done passes', $code === 0, $out);
+$dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
+$dc['setup_project'] = ['state' => 'pending'];
+$dc['roles'] = ['review' => ['role' => 'review']];
+$dc['skills_off'] = ['review-task'];
+file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $dm('setup', 'done');
+check('setup done is refused while a role follows a skill the workspace does not have', $code === 1 && (bool) preg_match('/review.*review-task/', $out), $out);
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";

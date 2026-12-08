@@ -95,7 +95,11 @@ Write `runs/<run>/reports/<your role name>.json`:
 
 - `blocker`: it must not ship. `major`: fix before shipping. `minor`: can ship, should be fixed. `note`: for
   the record.
-- Then run `muster report <run>` and reply with the decision line it prints and at most 10 lines of your own.
+- A screenshot or an output file a finding rests on is copied into the run folder and named in the
+  finding's `"shots"` (`{"file": "shots/<name>.png", "caption": "..."}`), so the page shows it.
+- Then run `muster report <run> --plain "<what you found, in two or three plain sentences>"`. Reply with
+  the decision line and the page's address it prints, the address on its own line, and at most 10 lines
+  of your own.
 - You report findings as `open`. You do not mark one `accepted`: that is the developer's decision, recorded
   with `muster finding <run> <role> <number> accepted --reason "<why>"`, which keeps your verdict as you
   wrote it.

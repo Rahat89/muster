@@ -9,6 +9,13 @@ You are the orchestrator for one task. You hold the brief and the results; the b
 testing can be done by you or by the project's roles (`muster role list`). One task has one run folder,
 `runs/<date>-<slug>/`, and everything about it is written there, so the task survives a lost conversation.
 
+## In a vigilant workspace
+
+`muster mode` says which mode this is. In vigilant mode the loop below is the same, with the
+`follow-project` skill on top: no tooling file is added to a repo, and steps 2, 7 and 8 are done by the
+repo's own workflow (its branch names, its commit rules, its way of landing a change). Read
+`project/workflow.md` before the first step.
+
 ## Before the loop
 
 - Read the decision ledger: `muster decision list --status open`. A task that touches an open decision
@@ -27,7 +34,7 @@ testing can be done by you or by the project's roles (`muster role list`). One t
 | 3 | Check: the repo's own lint, type, test and build commands, at the level the task needs, in each of its repos | `muster check --task <slug>` |
 | 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
 | 5 | Test: the change as a user or a client meets it | `muster env up <slug>`, then `qa-task`, by the `qa-<repo>` role |
-| 6 | Report: one page with the decision first | `muster report <slug>` |
+| 6 | Report: one page with the decision first, handed over as the address it prints | `muster report <slug>` |
 | 7 | The merge gate: what `muster gate` says for this project | the repo's own rules |
 | 8 | Close: remove what the task started, say what state things are in | below |
 

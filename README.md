@@ -29,8 +29,8 @@ full guide, and every command).
   Postgres. Several tasks can run side by side, each with its own checkout, site and database.
 - **Secrets and security.** A commit guard and a history scan (gitleaks), pattern rules for PHP and
   JavaScript, and an audit skill that asks for proof with every finding.
-- **Two modes.** `setup` brings a full flow to a project that has none. `vigilant` follows a project that
-  already has its own workflow and changes no tracked file in it.
+- **Two modes.** `setup` brings a full flow to a project that has none. `vigilant` adds no tooling file to
+  the repos and finishes work by their own workflow. The skills and the fleet of roles are the same in both.
 
 ## Install
 

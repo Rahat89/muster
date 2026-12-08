@@ -33,9 +33,9 @@ const COMMANDS = [
     'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
     'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red',
     'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--type fix|change|feature|refactor] [--risky]',
-    'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
+    'report' => 'build a run\'s report page from its report files and print the decision and the page\'s address: report <slug> [--plain "<what was found, in plain words>"]. Screenshots named in a report file ("shots") are shown in the page. With no run: the index of every run (runs/index.html). The page server is started when it is not running',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
-    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
+    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor. The site\'s settings are "env" in project/muster.json; every key is described in docs/ENV.md of Muster, and env doctor checks the machine and the settings before the first task',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
     'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>] [--no-clone], or --remove. Installed packages (node_modules, vendor) are cloned from the main checkout when the lock file is the same, so no install is needed and the checkout stays small',
     'propose' => 'setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose <repo> [--write]',
@@ -43,15 +43,16 @@ const COMMANDS = [
     'consumers' => 'a project with several repos: look for what a task changes (an endpoint, a field, a hook, a setting) in every repo, and rule on each repo outside the task that uses it: consumers <slug> search "<name>"; consumers <slug> verdict <repo> "<name>" <not-affected|affected|unknown> --evidence "<proof>"; consumers <slug> none --reason "<why nothing leaves the repo>"; the gate needs it for every task above trivial',
     'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
     'mode' => 'the workspace\'s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it',
-    'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source',
+    'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source. A source is a file and line in backticks (`docs/x.md:12`), a commit (`commit 1a2b3c4`), a command that was run, or the developer',
     'context' => 'what to read before working in the named repos, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
     'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions; gate --task <slug> also says whether the task\'s repos have the pass they need at HEAD, and exits 1 when not',
     'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
-    'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
+    'link' => 'the address of a page, an image, a film or a Markdown file under runs/ or project/, as one line to click: link <path>',
+    'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N] in the foreground; serve status; serve stop (the server a report started). A Markdown file is served as a page, ?raw gives the file',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
-    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup done (refused while a repo has no working branch or no card). No task starts while the setup is pending',
+    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup fleet [--json] (the roles proposed for this project, each added, turned down or missing; --skip <name> --reason "<why>" turns one down); setup done (refused while a repo has no working branch, no card, no saved checks or no full pass of them at its commit, while a proposed role is neither added nor turned down, or a role follows a skill the workspace lacks); setup accept checks:<repo>|pass:<repo> --reason "<why>" (the developer goes on without that one). No task starts while the setup is pending',
     'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
     'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
@@ -147,7 +148,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -546,6 +547,15 @@ function cmd_update(array $opts): int
     foreach (missing_project_files($ws) as $name => $rel) {
         out("missing  $rel (yours to keep; create it with: muster template $name)");
     }
+    // A project set up with an older Muster: say what setup asks for now, so nobody has to start again.
+    $behind = ($config['setup_project']['state'] ?? null) === 'done' ? setup_missing($ws, $config) : [];
+    if ($behind) {
+        out('Since this project was set up, Muster\'s setup asks for more:');
+        foreach ($behind as $line) {
+            out("  - $line");
+        }
+        out('Nothing has to be started again. Open your coding tool here and say: ' . SETUP_UPDATE_SENTENCE);
+    }
     $v = version();
     out($report ? '' : 'Nothing to change.');
     out(($check ? 'Checked against' : 'Now on') . " Muster {$v['version']}" . ($v['commit'] ? " ({$v['commit']})" : '') . ($check && $report ? '. Nothing was written.' : '.'));
@@ -650,7 +660,16 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup'], true)) {
+        // Help for one command: `muster <command> --help`, `-h`, or `muster help <command>`. It never runs the command.
+        $helpFor = $command === 'help' ? ($opts['_'][0] ?? null) : (!empty($opts['help']) || in_array('-h', $opts['_'] ?? [], true) ? $command : null);
+        if ($helpFor !== null) {
+            if (!isset(COMMANDS[$helpFor])) {
+                stop("unknown command: $helpFor. See: muster help", 2);
+            }
+            out("muster $helpFor: " . COMMANDS[$helpFor]);
+            return 0;
+        }
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -718,6 +737,8 @@ function main(array $argv): int
                 return cmd_gate($opts);
             case 'page':
                 return cmd_page($opts);
+            case 'link':
+                return cmd_link($opts);
             case 'serve':
                 return cmd_serve($opts);
             case 'task':

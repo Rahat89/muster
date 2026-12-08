@@ -222,7 +222,22 @@ function habit_warnings(string $ws, array $config): array
             continue;
         }
         if (is_file($card)) {
-            preg_match_all('/`([^`\n]+)`/', (string) file_get_contents($card), $m);
+            // What a card lists as looked for and not found is not a claim that the path exists.
+            $cardText = (string) preg_replace('/^#{2,3} Not found\b.*?(?=^#{1,3} |\z)/msi', '', (string) file_get_contents($card));
+            preg_match_all('/`([^`\n]+)`/', $cardText, $m);
+            // A card also names files of the repos it works with, and files inside a sub-package.
+            $elsewhere = function (string $token) use ($ws, $config, $dir): bool {
+                foreach ($config['repos'] ?? [] as $other) {
+                    $rest = str_starts_with($token, $other['name'] . '/') ? substr($token, strlen($other['name']) + 1) : $token;
+                    if (file_exists("$ws/{$other['path']}/$rest")) {
+                        return true;
+                    }
+                }
+                if (glob("$dir/*/$token")) {
+                    return true;
+                }
+                return run(['git', 'check-ignore', '-q', $token], $dir)[0] === 0;
+            };
             $gates = [];
             foreach (array_unique($m[1]) as $token) {
                 if (preg_match('/^(npm|pnpm|yarn|composer|make)\s/', $token)) {
@@ -232,7 +247,7 @@ function habit_warnings(string $ws, array $config): array
                 // A path counts only when its first part is in the repo: `origin/dev` and a URL path are not paths here.
                 $token = (string) preg_replace('/:\d+(?:[-,]\d+)*$/', '', $token);
                 $first = explode('/', $token)[0];
-                if (!$skip($token) && str_contains($token, '/') && file_exists("$dir/$first") && !file_exists("$dir/$token")) {
+                if (!$skip($token) && str_contains($token, '/') && file_exists("$dir/$first") && !file_exists("$dir/$token") && !$elsewhere($token)) {
                     $warnings[] = "card {$repo['name']}: it names `$token`, which is not in the repo any more. Update project/cards/{$repo['name']}.md.";
                 }
             }

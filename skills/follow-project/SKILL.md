@@ -1,12 +1,22 @@
 ---
 name: follow-project
-description: Carry a task through a project that already has its own tooling, by the project's own workflow, in a vigilant Muster workspace. Use for every task when `muster mode` says vigilant, and when the developer says "follow the project", "do this the project's way".
+description: The rules for working in a vigilant Muster workspace, where nothing is added to the project's repos for tooling and a task is finished by the repo's own workflow, rules and process. Use together with `run-task` for every task when `muster mode` says vigilant, and when the developer says "follow the project", "do this the project's way".
 ---
 
 # Follow the project
 
-The project has its own instruction files, decisions, checks and way of landing a change. You work by
-them. Muster gives you context and checks from outside the repos; it adds nothing inside them.
+Vigilant means one thing: **no tooling file is added to or changed in a project repo.** The work is the
+same as anywhere: the task is taken in the workspace, the developer is asked what the project's files
+cannot answer (`grill-task`), a brief is written (`plan-task`), it is built, reviewed and tested by the
+project's roles (`run-task`, `orchestrate`, `qa-lead`), and reported on one page. All of that lives in the
+workspace. What goes into a repo is the task's change, made and landed by that repo's own workflow, rules
+and process.
+
+**The repo's standards are followed where they are good.** Where the repo is silent, the rules in
+`project/rules.md` apply. Where a repo practice is weak or wrong (no review before a merge, tests that
+cannot fail, secrets in a config file), do not copy it and do not quietly replace it: do the stronger
+thing from the workspace where that changes nothing others see, and tell the developer what you found,
+with the file and line, so they can decide whether to raise it with the project.
 
 ## Before you start
 

@@ -25,6 +25,13 @@ This folder is a Muster workspace: the top level of one project. The project's r
 
 - A task starts with the `plan-task` skill and runs through the `run-task` skill: brief, build with tests
   first, checks, review, report, pull request. Nobody builds from a brief with an open question.
+- The core skills, the same in every workspace: `grill-task` settles a task with the developer one
+  question at a time; `orchestrate` runs a job across the roles and repos; `qa-lead` decides what a
+  change needs tested and gives one verdict, and `qa-task` does the testing; `research` prepares a
+  decision; `find-bug` finds the cause of something that is not working and stops at a report;
+  `judge-pr` judges someone else's pull request for the developer only.
+- The fleet (`muster role list`): a build and a QA role per repo, a QA head, a reviewer, a collector and a
+  researcher. What a role must know about this project is in `project/roles/<name>.md`.
 - `muster prepare <repo>` runs a repo's setup commands. `muster check <repo> [--level quick|fast|full]` runs a repo's check set: one line per gate, one overall line, output in log files, the result recorded against the commit. `muster check status <repo>` says whether a pass exists at the current commit. `muster report <slug>` builds a task's report
   page and prints the decision.
 - `muster work <slug> <repo> --branch <name>` gives a task its own checkout of a repo, so two tasks never
