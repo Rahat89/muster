@@ -80,7 +80,38 @@ settle something, and saves nothing it has not tried:
 2. Go through what the setup assumed and what it left open (`project/to-confirm.md`, and the panel).
 3. In vigilant mode, `muster workflow`: no section should say UNFILLED.
 
+4. `muster practice`: how your project does the steps a skill leaves open. Nothing should say "not settled".
+
 A project is ready when the cards are right and `muster check <repo> --level full` passes.
+
+### Practice: your project's values, not Muster's guesses
+
+A core skill holds the procedure, which is the same for every project. Seven things differ from project to
+project, and the skills name no value for them:
+
+| Key | What it settles | Muster's default |
+|---|---|---|
+| `check_handover` | The check level a builder passes before handing over | `fast` |
+| `check_gate_small` | The level a trivial or small task needs before the merge gate | `fast` (larger or risky is always `full`) |
+| `push` | Who pushes a task branch: `brief`, `role` or `developer` | `brief` |
+| `handoff` | The file that holds the current state | `project/handoff.md` |
+| `commit_tests` | Tests committed `first`, or `together` with the code | `first` |
+| `commit_format` | The format of a commit message | the repo's own |
+| `product_start` | How the product is started for a test | `muster env up <slug>` |
+
+Setup fills them from your repos' own rules, each with the file and line, and asks you for the rest:
+
+```
+muster practice                                   # every value, its source, what is not settled
+muster practice set check_gate_small full --source "CONTRIBUTING.md:14"
+muster practice set commit_tests together --repo api --source "CLAUDE.md:31"
+muster practice keep                              # you keep Muster's default for what is still open
+```
+
+A value is refused without a source that can be checked: a file and line that exist, a commit, or
+`developer`. Each role file carries its repo's values, and `muster gate --task` uses the level, so a role
+gets one answer. Do not copy a core skill into `project/skills/` to change one of these: a copy stops
+receiving Muster's updates.
 
 `muster read` does the reading alone, in the background and without questions, and leaves a list to
 confirm (`muster read status`). Use it to read a project again after it changed a lot.
@@ -301,6 +332,7 @@ What you look at instead of asking "where are we": `muster panel`.
 | When | Command |
 |---|---|
 | After updating Muster | `muster update` in each workspace (`--check` shows what would change) |
+| `muster update` says BEHIND for a skill | Your `project/skills/<name>` replaces a core skill that changed. Compare the two, take over what applies, then `muster skill compared <name>` |
 | A repo changed a lot | "update the card for <repo>", then `muster scan` |
 | Before a release, or on a schedule | `muster secrets scan`, `muster audit leads <repo>`, `muster audit deps <repo>` |
 | The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |

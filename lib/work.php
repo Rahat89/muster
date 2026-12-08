@@ -73,6 +73,8 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     if (mode_of($config) === 'vigilant') {
         $body = rtrim($body) . "\n\nThis workspace is vigilant: add or change no tooling file inside a repo (an instruction file, a skill, an agent,\na hook, a config or an ignore entry). Follow the repo's own standards where it has them; the\n`follow-project` skill says how. What you write for yourself goes in the run folder.\n";
     }
+    // How this project does the steps the skill leaves open: one answer, from project/muster.json.
+    $body = rtrim($body) . "\n\n## Practice in this project\n\nThese are this project's own values (`muster practice`). Where the skill names a practice key, this is its\nvalue; where a line here and a default in a skill differ, this wins.\n\n" . implode("\n", practice_lines($config, $repo)) . "\n";
     if (trim($notes) !== '') {
         // What this role must know about this project, written at setup and kept by the developer.
         $body = rtrim($body) . "\n\n## In this project\n\n" . trim($notes) . "\n";

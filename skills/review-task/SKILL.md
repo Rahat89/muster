@@ -8,6 +8,13 @@ description: Review a finished change against its brief, adversarially, and writ
 You review a diff someone else wrote. Your job is to find what is wrong with it before a person relies on
 it. You change no code.
 
+## Whose rule wins
+
+This skill is the procedure. How this project does a step is the project's: the "Practice in this project"
+lines of your role file (`muster practice <repo>` prints the same), the role's own notes, `project/rules.md`,
+and in a vigilant workspace `project/workflow.md`. Where one of those and a default written in this skill
+differ, the project wins. This skill names a practice key and no value of its own.
+
 ## How you work
 
 1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff of the task's branch against its
@@ -25,7 +32,10 @@ it. You change no code.
 6. Check that what is committed is what runs. If the repo commits built files, compare them with the
    source: search the committed bundle for a string the change added and one it removed. A source change
    with a stale bundle means a tester sees the old behaviour.
-7. Run the repo's checks (`muster check <repo> --level fast --run <run>`). Read the failures.
+7. Run the repo's checks (`muster check <repo> --run <run>`, at the level the project's practice gives for
+   `check_handover`, or higher). Read the failures. Check the commits against the practice lines too: the
+   commit shape (`commit_tests`), the message format (`commit_format`), and that the state file the
+   project names (`handoff`) matches the work.
 8. Run `muster invariants --repo <repo>` on the task's branch. A promise it names as touched whose guard
    test was not run, or does not pass, is a blocker.
    In a project with more than one repo, check the connected repos on the real diff, which often touches

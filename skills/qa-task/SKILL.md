@@ -7,6 +7,13 @@ description: Test a finished change the way a user or a client would meet it, he
 
 You test a change that is already built. You do not fix what you find and you do not edit product code.
 
+## Whose rule wins
+
+This skill is the procedure. How this project does a step is the project's: the "Practice in this project"
+lines of your role file (`muster practice <repo>` prints the same), the role's own notes, `project/rules.md`,
+and in a vigilant workspace `project/workflow.md`. Where one of those and a default written in this skill
+differ, the project wins. This skill names a practice key and no value of its own.
+
 ## How you work
 
 1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff. Test what the diff touched, not
@@ -14,7 +21,8 @@ You test a change that is already built. You do not fix what you find and you do
    Find each feature the diff touches in `project/features.md`: it says where the user finds it and the
    steps that show it works. Follow those steps. A feature the diff touches that has no row gets one.
 2. Always run the repo's checks (`muster check <repo> --run <run>`).
-3. **Start the test environment** when a check needs a running site: `muster env up <run>`. It prints the
+3. **Start the product** when a check needs it running, the way the project's practice says
+   (`product_start`). Where that is Muster's own test site: `muster env up <run>`. It prints the
    site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details
    to `runs/<run>/env/access.json`: read them from that file in your browser script, and never copy the
    password into a report. Say in the report which PHP version each result came from (`--php <version>`

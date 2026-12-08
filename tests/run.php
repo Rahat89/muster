@@ -2451,6 +2451,7 @@ foreach (['build-needy', 'qa-needy', 'qa-head', 'review', 'collect', 'research']
     $sm('setup', 'fleet', '--skip', $skipped, '--reason', 'not part of this test');
 }
 $sm('setup', 'accept', 'pass:needy', '--reason', 'only a fast check exists in this test');
+$sm('practice', 'keep');
 [$code, $out] = $sm('setup', 'done');
 check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
 [$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
@@ -2527,6 +2528,7 @@ check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/r
 [$code, $out] = $fm('setup', 'fleet', '--skip', 'research', '--reason', 'the developer researches himself');
 check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
 $fm('role', 'add', 'collect');
+$fm('practice', 'keep');
 [$code, $out] = $fm('setup', 'fleet');
 check('setup fleet prints one line per role with its state', $code === 0 && (bool) preg_match('/qa-head\s+added/', $out) && (bool) preg_match('/research\s+turned down/', $out), $out);
 [$code, $out] = $fm('setup', 'done');
@@ -2780,6 +2782,7 @@ check('setup status shows the same lines while setup is pending', (bool) preg_ma
 [$code, $out] = $dm('setup', 'accept', 'pass:acme-booking');
 check('accepting one needs the developer\'s reason', $code === 2 && (bool) preg_match('/reason/', $out), $out);
 $dm('check', 'acme-booking', '--level', 'full');
+$dm('practice', 'keep');
 [$code, $out] = $dm('setup', 'done');
 check('with the checks saved and passing at full level, setup done passes', $code === 0, $out);
 $dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
@@ -2824,7 +2827,7 @@ check('practice --json gives value, source and settled per key', $code === 0 && 
 // The role file carries the values, so a role has one answer and does not need the command.
 $pm('role', 'add', 'build', '--repo', 'prac-two');
 $roleFile = fn (): string => (string) @file_get_contents("$pws/.claude/agents/build-prac-two.md");
-check('a role file carries its repo\'s practice lines', str_contains($roleFile(), '## Practice in this project') && (bool) preg_match('/handing over.*`full`.*CLAUDE\.md:1/', $roleFile()) && (bool) preg_match('/together.*one commit/i', $roleFile()), $roleFile());
+check('a role file carries its repo\'s practice lines', str_contains($roleFile(), '## Practice in this project') && (bool) preg_match('/--level full` before handing over.*CLAUDE\.md:1/', $roleFile()) && (bool) preg_match('/together.*one commit/i', $roleFile()), $roleFile());
 check('and marks a value nobody settled as Muster\'s default', (bool) preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
 $pm('practice', 'set', 'push', 'role', '--source', 'developer');
 check('setting a value rewrites the role files at once', (bool) preg_match('/may push its own task branch/', $roleFile()) && !preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());

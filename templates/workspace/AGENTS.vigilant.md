@@ -34,6 +34,9 @@ workflow, rules and process.
 - A project is set up with the `setup-project` skill (say "set up this project"). `muster setup status` says
   whether it is done; no task starts before it.
 - `project/workflow.md`: the project's workflow as found. `muster workflow` shows what is still unfilled.
+- `muster practice [<repo>]`: how this project does the steps a skill leaves open (check level before a
+  handover and before the gate, who pushes, the state file, commit shape and format, how the product is
+  started), each with its source. A skill names the key; the value is the project's and wins over any default.
 - `project/cards/<repo>.md`: one card per repo. Read the card before opening files in a repo.
 - `project/rules.md`: this workspace's own rules, for what the project does not cover.
 - `runs/<date>-<slug>/`: one folder per task: context, contracts between repos, review files. Not committed.

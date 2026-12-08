@@ -42,6 +42,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
   could not run is reported as not tested, never skipped silently.
 - A finding is closed by a fix, or by the developer accepting it with a reason (`muster finding`). Nobody
   edits a report by hand to change a decision.
+- `muster practice [<repo>]` prints how this project does the steps a skill leaves open (check level before a
+  handover and before the gate, who pushes, the state file, commit shape and format, how the product is
+  started), each with its source. A skill names the key; the value is the project's and wins over any default.
 - When you follow a skill, record it with `muster skill used <name>`. When a task repeated a procedure that
   will come up again, log it with `muster pattern add <key> "<what was done>"` (the `suggest-skill` skill).
 - The session that plans a task does not build it, except a trivial one: `muster run <slug>` prints who
