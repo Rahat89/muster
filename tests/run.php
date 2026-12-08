@@ -2626,6 +2626,84 @@ foreach (['qa-task', 'review-task', 'qa-lead'] as $n) {
     check("the $n skill names the screenshots in the report file and hands over the link", str_contains($text, '"shots"') || str_contains($text, '`shots`'), '');
 }
 
+echo "issues from a real setup: help changes nothing, sources, card paths, baselines, timing, services\n";
+$icore = fresh_core('core-issues');
+$iws = "$tmp/ws-issues";
+mkdir($iws);
+$repoB = fixture_repo('acme-shop');
+muster($icore, $iws, 'init', '--name', 'issues', '--repo', $repoA, '--repo', $repoB, '--mode', 'vigilant');
+$im = fn (string ...$a) => muster($icore, $iws, ...$a);
+$icfg = fn () => json_decode((string) file_get_contents("$iws/project/muster.json"), true);
+$iset = function (callable $change) use ($iws, $icfg) {
+    $c = $icfg();
+    $change($c);
+    file_put_contents("$iws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+
+[$code, $out] = $im('role', 'add', 'build', '--help');
+check('--help on a subcommand prints its help and changes nothing', $code === 0 && str_contains($out, '--repo') && empty((array) ($icfg()['roles'] ?? [])) && !glob("$iws/.claude/agents/*.md"), $out);
+[$code, $out] = $im('help', 'role');
+check('help <command> prints that command\'s help', $code === 0 && str_contains($out, 'role add') && !str_contains($out, 'unexpected'), $out);
+$im('role', 'add', 'review');
+[$code, $out] = $im('role');
+check('role with no argument lists the roles once and exits 0', $code === 0 && substr_count($out, 'review') === 1, $out);
+[$code, $out] = $im('env', '--help');
+check('env --help says where the test site\'s settings are described', $code === 0 && (bool) preg_match('/"env"/', $out) && (bool) preg_match('/env (init|doctor)/', $out), $out);
+
+$wf = (string) file_get_contents("$iws/project/workflow.md");
+$wf = preg_replace('/^## Commit rules[ \t]*\n.*?(?=^## |\z)/ms', "## Commit rules\n\nCommits start with a type and a colon, seen in `commit 1a2b3c4` and `commit 9f8e7d6c5b4a`.\n\n", $wf);
+file_put_contents("$iws/project/workflow.md", $wf);
+[$code, $out] = $im('workflow');
+check('workflow accepts a commit as the source of a line drawn from history', (bool) preg_match('/^Commit rules\s+found/m', $out), $out);
+check('the read-project skill shows that form', str_contains((string) file_get_contents("$icore/skills/read-project/SKILL.md"), '`commit '));
+
+put("$iws/repos/acme-booking/.gitignore", "build/\n");
+put("$iws/repos/acme-booking/src/app.js", "x\n");
+put("$iws/repos/acme-booking/app/scripts/gen.mjs", "x\n");
+put("$iws/repos/acme-shop/src/client.js", "x\n");
+put("$iws/project/cards/acme-booking.md", "# acme-booking\n\n## Layout\n\n`src/app.js` is the entry. `src/gone.js` was the old one.\n\n## Build output\n\n`build/index.js`, ignored.\n\n## Works with\n\nThe shop calls it from `acme-shop/src/client.js:1` and `src/client.js`.\n\nA generator: `scripts/gen.mjs`.\n\n## Not found\n\n- `src/missing-by-design.js`\n");
+[$code, $out] = $im('scan');
+check('scan still warns about a card path that is really gone', str_contains($out, 'src/gone.js'), $out);
+check('scan does not warn about a sibling repo\'s path, an ignored folder, a sub-package path or a "Not found" entry', !str_contains($out, 'client.js') && !str_contains($out, 'build/index.js') && !str_contains($out, 'gen.mjs') && !str_contains($out, 'missing-by-design'), $out);
+
+// A baseline is counted from a run that is the same as the check's own.
+put("$iws/.env", "TOKEN_FOR_TEST=abc\n");
+put("$iws/repos/acme-booking/gate.sh", "test \"\$TOKEN_FOR_TEST\" = abc || { echo 'no token'; exit 2; }\necho run >> ran.txt\necho '1) FirstTest::a'\necho '2) SecondTest::b'\nexit 1\n");
+$iset(function (&$c) {
+    $c['checks']['acme-booking'] = [['name' => 'suite', 'run' => 'sh gate.sh', 'level' => 'fast'], ['name' => 'broken', 'run' => 'echo cannot start; exit 3', 'level' => 'fast'],
+        ['name' => 'needy', 'run' => 'echo "1) X::y"; exit 1', 'level' => 'fast', 'needs' => 'false', 'fix' => 'start the thing'], ['name' => 'quickone', 'run' => 'true', 'level' => 'fast', 'timeout' => 5]];
+});
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'suite', '--match', '^[0-9]+\) \w+::');
+check('baseline runs the gate with the workspace\'s .env, as check does, and counts its findings', $code === 0 && ($icfg()['checks']['acme-booking'][0]['baseline']['count'] ?? null) === 2, $out);
+$runs = substr_count((string) file_get_contents("$iws/repos/acme-booking/ran.txt"), 'run');
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'suite', '--from-log');
+check('baseline --from-log counts from the last log and does not run the gate again', $code === 0 && substr_count((string) file_get_contents("$iws/repos/acme-booking/ran.txt"), 'run') === $runs && ($icfg()['checks']['acme-booking'][0]['baseline']['count'] ?? null) === 2, $out);
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'broken', '--match', '^[0-9]+\) \w+::');
+check('a gate that fails with no finding is not recorded as a baseline of 0', $code === 1 && !isset($icfg()['checks']['acme-booking'][1]['baseline']) && (bool) preg_match('/no finding|did not get far/i', $out), $out);
+[$code, $out] = $im('check', 'baseline', 'acme-booking', 'needy', '--match', '^[0-9]+\) \w+::');
+check('baseline checks the gate\'s precondition first, and says how to fix it', $code === 1 && !isset($icfg()['checks']['acme-booking'][2]['baseline']) && str_contains($out, 'start the thing'), $out);
+[$code, $out] = $im('check', 'time', 'acme-booking', 'quickone');
+check('check time runs a gate and records its timeout: three times the measured time, never under a minute', $code === 0 && ($icfg()['checks']['acme-booking'][3]['timeout'] ?? null) === 60 && (bool) preg_match('/quickone.*60/', $out), $out);
+check('the setup skill times a gate with the command, not a stopwatch', str_contains((string) file_get_contents("$icore/skills/setup-project/SKILL.md"), 'muster check time'));
+
+// A service need is met only by a container that is this project's or that publishes the port the repo names.
+put("$iws/repos/acme-booking/docker-compose.yml", "services:\n  db:\n    image: mysql:8.0\n    ports:\n      - \"3307:3306\"\n  cache:\n    image: redis:7\n");
+put("$iws/repos/acme-booking/.github/workflows/ci.yml", "name: CI\njobs:\n  t:\n    services:\n      pg:\n        image: postgres:16\n    steps:\n      - run: true\n");
+$ps = "$tmp/docker-ps.txt";
+put($ps, "mysql:8.0 otherproject-mysql 0.0.0.0:3306->3306/tcp\nredis:7 ws-issues-redis 0.0.0.0:6379->6379/tcp\n");
+putenv('MUSTER_DOCKER_PS=cat ' . $ps);
+[$code, $out] = $im('setup', 'needs', 'acme-booking', '--json');
+$ineeds = json_decode($out, true)['acme-booking'] ?? [];
+$ineed = fn (string $name) => current(array_filter($ineeds, fn ($n) => $n['need'] === $name)) ?: [];
+check('another project\'s container of the same image does not meet a service need, and is named', ($ineed('mysql')['state'] ?? null) === 'other container' && ($ineed('mysql')['have'] ?? null) === 'otherproject-mysql', json_encode($ineed('mysql')));
+check('this workspace\'s own container meets it', ($ineed('redis')['state'] ?? null) === 'running', json_encode($ineed('redis')));
+put($ps, "mysql:8.0 somebody-mysql 0.0.0.0:3307->3306/tcp\n");
+[$code, $out] = $im('setup', 'needs', 'acme-booking', '--json');
+$ineeds = json_decode($out, true)['acme-booking'] ?? [];
+check('a container that publishes the port the repo\'s file names meets it', ($ineed('mysql')['state'] ?? null) === 'running', json_encode($ineed('mysql')));
+check('a service only the hosted workflow starts is marked hosted; one in a compose file is local', ($ineed('postgres')['where'] ?? null) === 'hosted' && ($ineed('mysql')['where'] ?? null) === 'local', json_encode([$ineed('postgres'), $ineed('mysql')]));
+putenv('MUSTER_DOCKER_PS');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
