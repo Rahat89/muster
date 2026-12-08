@@ -2790,6 +2790,105 @@ file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT
 [$code, $out] = $dm('setup', 'done');
 check('setup done is refused while a role follows a skill the workspace does not have', $code === 1 && (bool) preg_match('/review.*review-task/', $out), $out);
 
+// Practice: the project facts a skill would otherwise guess, settled once, each with its source.
+$pone = fixture_repo('prac-one');
+$ptwo = fixture_repo('prac-two');
+$pws = "$tmp/ws-practice";
+mkdir($pws);
+muster($icore, $pws, 'init', '--name', 'practice', '--repo', $pone, '--repo', $ptwo);
+$pm = fn (string ...$a) => muster($icore, $pws, ...$a);
+$pcfg = fn (): array => json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+[$code, $out] = $pm('practice');
+check('practice lists every value with the core default, marked as not settled', $code === 0 && (bool) preg_match('/check_handover\s+fast\b.*not settled/', $out) && (bool) preg_match('/push\s+brief\b/', $out) && (bool) preg_match('/handoff\s+project\/handoff\.md/', $out) && (bool) preg_match('/7 of 7 are not settled/', $out), $out);
+[$code, $out] = $pm('practice', 'set', 'check_handover', 'full');
+check('a practice value is refused without a source', $code === 2 && (bool) preg_match('/source/', $out), $out);
+[$code, $out] = $pm('practice', 'set', 'check_handover', 'full', '--source', 'docs/nowhere.md:3');
+check('and with a source file that does not exist', $code === 2 && (bool) preg_match('/nowhere\.md.*not found|no such file/i', $out), $out);
+[$code, $out] = $pm('practice', 'set', 'check_handover', 'full', '--source', 'repos/prac-one/CLAUDE.md:40');
+check('and with a line the source file does not have', $code === 2 && (bool) preg_match('/has 1 line/', $out), $out);
+[$code, $out] = $pm('practice', 'set', 'check_handover', 'everything', '--source', 'developer');
+check('a value outside the allowed ones is refused, and they are named', $code === 2 && (bool) preg_match('/quick, fast, full/', $out), $out);
+[$code, $out] = $pm('practice', 'set', 'tabs_or_spaces', 'tabs', '--source', 'developer');
+check('an unknown practice key is refused, and the keys are named', $code === 2 && str_contains($out, 'check_gate_small') && str_contains($out, 'product_start'), $out);
+[$code, $out] = $pm('practice', 'set', 'check_handover', 'full', '--source', 'repos/prac-one/CLAUDE.md:1');
+check('a value with a file and line that exist is saved with its source', $code === 0 && ($pcfg()['practice']['check_handover']['*']['value'] ?? null) === 'full' && ($pcfg()['practice']['check_handover']['*']['source'] ?? null) === 'repos/prac-one/CLAUDE.md:1', $out);
+[$code, $out] = $pm('practice', 'set', 'commit_tests', 'together', '--repo', 'prac-two', '--source', 'CLAUDE.md:1');
+check('a value can be set for one repo, its source read inside that repo', $code === 0 && ($pcfg()['practice']['commit_tests']['prac-two']['value'] ?? null) === 'together', $out);
+[, $outOne] = $pm('practice', 'prac-one');
+[, $outTwo] = $pm('practice', 'prac-two');
+check('practice <repo> gives that repo\'s own value, and the other repo keeps the default', (bool) preg_match('/commit_tests\s+together/', $outTwo) && (bool) preg_match('/commit_tests\s+first/', $outOne) && (bool) preg_match('/check_handover\s+full/', $outTwo), $outOne . $outTwo);
+[$code, $out] = $pm('practice', 'prac-two', '--json');
+$pj = json_decode($out, true);
+check('practice --json gives value, source and settled per key', $code === 0 && ($pj['commit_tests']['value'] ?? null) === 'together' && ($pj['commit_tests']['settled'] ?? null) === true && ($pj['push']['settled'] ?? null) === false, $out);
+
+// The role file carries the values, so a role has one answer and does not need the command.
+$pm('role', 'add', 'build', '--repo', 'prac-two');
+$roleFile = fn (): string => (string) @file_get_contents("$pws/.claude/agents/build-prac-two.md");
+check('a role file carries its repo\'s practice lines', str_contains($roleFile(), '## Practice in this project') && (bool) preg_match('/handing over.*`full`.*CLAUDE\.md:1/', $roleFile()) && (bool) preg_match('/together.*one commit/i', $roleFile()), $roleFile());
+check('and marks a value nobody settled as Muster\'s default', (bool) preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
+$pm('practice', 'set', 'push', 'role', '--source', 'developer');
+check('setting a value rewrites the role files at once', (bool) preg_match('/may push its own task branch/', $roleFile()) && !preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
+[$code, $out] = $pm('context', '--repo', 'prac-two');
+check('context prints the repo\'s practice', $code === 0 && (bool) preg_match('/Practice for prac-two/', $out) && (bool) preg_match('/commit_tests\s+together/', $out), $out);
+
+// The gate reads the level from practice, not from the skill text.
+$pc = $pcfg();
+$pc['checks'] = ['prac-one' => [['name' => 'ok', 'run' => 'true', 'level' => 'fast']]];
+file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$pm('run', 'small-one', '--repo', 'prac-one', '--size', 'small');
+[, $out] = $pm('gate', '--task', 'small-one');
+check('a small task needs the fast level by default', (bool) preg_match('/Checks needed before the gate.*: fast/', $out), $out);
+$pm('practice', 'set', 'check_gate_small', 'full', '--source', 'developer');
+[, $out] = $pm('gate', '--task', 'small-one');
+check('and the full level once the project\'s practice says so, with the reason named', (bool) preg_match('/Checks needed before the gate.*: full/', $out) && (bool) preg_match('/practice/', $out), $out);
+
+// Setup is not done while a value is unsettled; the developer can keep the defaults in one go.
+$pc = $pcfg();
+$pc['setup_project'] = ['state' => 'pending'];
+$pc['repos'][0]['base'] = 'main';
+$pc['repos'][1]['base'] = 'main';
+$pc['fleet_skipped'] = array_fill_keys(['build-prac-one', 'qa-prac-one', 'qa-prac-two', 'qa-head', 'review', 'collect', 'research'], 'not part of this test');
+$pc['setup_accepted'] = ['checks:prac-two' => 'test', 'pass:prac-one' => 'test'];
+file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+put("$pws/project/cards/prac-one.md", "# one\n");
+put("$pws/project/cards/prac-two.md", "# two\n");
+[$code, $out] = $pm('setup', 'done');
+check('setup done is refused while a practice value is not settled, and names them', $code === 1 && (bool) preg_match('/practice.*handoff/', $out) && !preg_match('/practice.*check_handover/', $out), $out);
+[$code, $out] = $pm('practice', 'keep');
+check('practice keep settles every open value on the core default, as the developer\'s word', $code === 0 && ($pcfg()['practice']['handoff']['*']['value'] ?? null) === 'project/handoff.md' && (bool) preg_match('/developer/', $pcfg()['practice']['handoff']['*']['source'] ?? ''), $out);
+check('and leaves a value that was already set alone', ($pcfg()['practice']['check_handover']['*']['value'] ?? null) === 'full');
+[$code, $out] = $pm('setup', 'done');
+check('with every practice value settled, setup done passes', $code === 0, $out);
+
+// The core skills name no project value themselves.
+$bt = (string) file_get_contents("$root/skills/build-task/SKILL.md");
+$rt = (string) file_get_contents("$root/skills/run-task/SKILL.md");
+$qt = (string) file_get_contents("$root/skills/qa-task/SKILL.md");
+check('build-task takes the check level, the push rule, the handoff file and the commit shape from practice', str_contains($bt, 'muster practice') && !str_contains($bt, '--level fast') && !str_contains($bt, 'Do not push unless the brief says to') && !str_contains($bt, 'Update `project/handoff.md`'), '');
+check('run-task and qa-task refer to practice for the gate level and for starting the product', str_contains($rt, 'check_gate_small') && str_contains($qt, 'product_start'), '');
+foreach (['build-task', 'run-task', 'qa-task', 'review-task', 'orchestrate', 'qa-lead'] as $skillName) {
+    $text = (string) file_get_contents("$root/skills/$skillName/SKILL.md");
+    check("$skillName says the project's rule wins over a default in the skill", (bool) preg_match('/project.{0,80}wins/is', $text), '');
+}
+
+// A project's own copy of a core skill wins; update says when the core's copy has changed since.
+$ocore = fresh_core('core-override');
+$ows = "$tmp/ws-override";
+mkdir($ows);
+muster($ocore, $ows, 'init', '--name', 'override', '--repo', $pone);
+put("$ows/project/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe project's copy\n");
+[$code, $out] = muster($ocore, $ows, 'update');
+check('update names a project skill that replaces a core skill', $code === 0 && (bool) preg_match('/override\s+project\/skills\/shared/', $out), $out);
+[$code, $out] = muster($ocore, $ows, 'update', '--check');
+check('and is quiet about it while the core\'s copy is unchanged', !preg_match('/BEHIND/', $out), $out);
+put("$ocore/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe core's copy, improved\n");
+[$code, $out] = muster($ocore, $ows, 'update', '--check');
+check('once the core\'s copy changes, update --check says the project copy is behind', (bool) preg_match('/BEHIND\s+project\/skills\/shared/', $out) && str_contains($out, 'muster skill compared shared'), $out);
+[$code, $out] = muster($ocore, $ows, 'skill', 'compared', 'shared');
+[, $out2] = muster($ocore, $ows, 'update', '--check');
+check('skill compared records that the developer compared them', $code === 0 && !preg_match('/BEHIND/', $out2), $out . $out2);
+
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
