@@ -162,6 +162,10 @@ function cmd_role(array $opts): int
         return 0;
     }
 
+    if ($action === 'brief' || $action === 'check') {
+        return cmd_role_notes($ws, $config, $action, $args, $opts);
+    }
+
     if ($action === 'add') {
         $kind = $args[1] ?? stop('which role? One of: ' . implode(', ', known_roles()), 2);
         if (!in_array($kind, known_roles(), true)) {
@@ -208,7 +212,7 @@ function cmd_role(array $opts): int
         unset($roles[$name]);
         out("removed  role $name");
     } else {
-        stop("unknown action: role $action. Use add, remove or list.", 2);
+        stop("unknown action: role $action. Use add, remove, list, brief or check.", 2);
     }
 
     ksort($roles);

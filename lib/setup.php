@@ -189,6 +189,7 @@ function proposed_fleet(array $config): array
 function setup_missing(string $ws, array $config): array
 {
     $missing = [];
+    $accepted = (array) ($config['setup_accepted'] ?? []);
     $open = array_column(array_filter(proposed_fleet($config), fn ($r) => $r['state'] === 'missing'), 'name');
     if ($open) {
         $missing[] = 'the fleet is not settled: ' . implode(', ', $open) . (count($open) === 1 ? ' is' : ' are') . ' neither added nor turned down (muster setup fleet)';
@@ -206,7 +207,6 @@ function setup_missing(string $ws, array $config): array
         }
         // Checks: saved, and seen passing at the repo's commit. Each can be accepted by the developer with a reason.
         $name = $repo['name'];
-        $accepted = (array) ($config['setup_accepted'] ?? []);
         if (empty($config['checks'][$name])) {
             if (!isset($accepted["checks:$name"])) {
                 $missing[] = "no checks are saved for $name (muster propose $name). To go on without: muster setup accept checks:$name --reason \"<why>\"";
@@ -217,6 +217,13 @@ function setup_missing(string $ws, array $config): array
             if ($best !== 'full') {
                 $missing[] = "$name has no full pass of its checks at its commit (" . ($best === null ? 'no pass' : "best is $best") . "): muster check $name --level full. To go on without: muster setup accept pass:$name --reason \"<why>\"";
             }
+        }
+    }
+    // A role is only as good as what it knows about this project.
+    foreach (array_keys((array) ($config['roles'] ?? [])) as $name) {
+        $notes = isset($accepted["role:$name"]) ? null : role_notes_state($ws, $config, (string) $name);
+        if ($notes !== null && $notes['state'] !== 'ok') {
+            $missing[] = "the role $name has " . ($notes['state'] === 'no notes' ? 'no notes' : 'notes that do not pass (' . $notes['state'] . ')') . ": write them from the repo with muster role brief $name, then muster role check $name. To go on without: muster setup accept role:$name --reason \"<why>\"";
         }
     }
     $open = practice_open($config);
@@ -411,9 +418,9 @@ function cmd_setup(array $opts): int
     }
 
     if ($action === 'accept') {
-        $key = (string) ($args[1] ?? stop('accept what? muster setup accept <checks:<repo>|pass:<repo>> --reason "<why>"', 2));
-        if (!preg_match('/^(checks|pass):(.+)$/', $key, $m) || repo_entry($config, $m[2]) === null) {
-            stop("$key is not something setup can accept. It is checks:<repo> (no checks saved) or pass:<repo> (no full pass yet), with a repo of this project.", 2);
+        $key = (string) ($args[1] ?? stop('accept what? muster setup accept <checks:<repo>|pass:<repo>|role:<name>> --reason "<why>"', 2));
+        if (!preg_match('/^(checks|pass|role):(.+)$/', $key, $m) || ($m[1] === 'role' ? !isset($config['roles'][$m[2]]) : repo_entry($config, $m[2]) === null)) {
+            stop("$key is not something setup can accept. It is checks:<repo> (no checks saved), pass:<repo> (no full pass yet) or role:<name> (no notes that pass yet), with a repo or a role of this project.", 2);
         }
         $reason = trim((string) ($opts['reason'] ?? ''));
         if ($reason === '' || $reason === '1') {

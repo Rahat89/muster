@@ -2522,13 +2522,16 @@ file_put_contents("$fws/project/muster.json", json_encode($fc, JSON_PRETTY_PRINT
 put("$fws/project/cards/acme-booking.md", "# acme-booking\n");
 $fm('setup', 'accept', 'checks:acme-booking', '--reason', 'checks are not part of this test');
 [$code, $out] = $fm('setup', 'done');
-check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && str_contains($out, 'research') && str_contains($out, 'collect') && !str_contains($out, 'qa-head'), $out);
+check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && (bool) preg_match('/fleet is not settled: collect, research are/', $out), $out);
 [$code, $out] = $fm('setup', 'fleet', '--skip', 'research');
 check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/reason/i', $out), $out);
 [$code, $out] = $fm('setup', 'fleet', '--skip', 'research', '--reason', 'the developer researches himself');
 check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
 $fm('role', 'add', 'collect');
 $fm('practice', 'keep');
+foreach (array_keys(json_decode((string) file_get_contents("$fws/project/muster.json"), true)['roles'] ?? []) as $roleName) {
+    $fm('setup', 'accept', "role:$roleName", '--reason', 'role notes are not part of this test');
+}
 [$code, $out] = $fm('setup', 'fleet');
 check('setup fleet prints one line per role with its state', $code === 0 && (bool) preg_match('/qa-head\s+added/', $out) && (bool) preg_match('/research\s+turned down/', $out), $out);
 [$code, $out] = $fm('setup', 'done');
@@ -2857,6 +2860,7 @@ put("$pws/project/cards/prac-one.md", "# one\n");
 put("$pws/project/cards/prac-two.md", "# two\n");
 [$code, $out] = $pm('setup', 'done');
 check('setup done is refused while a practice value is not settled, and names them', $code === 1 && (bool) preg_match('/practice.*handoff/', $out) && !preg_match('/practice.*check_handover/', $out), $out);
+$pm('setup', 'accept', 'role:build-prac-two', '--reason', 'role notes are tested further down');
 [$code, $out] = $pm('practice', 'keep');
 check('practice keep settles every open value on the core default, as the developer\'s word', $code === 0 && ($pcfg()['practice']['handoff']['*']['value'] ?? null) === 'project/handoff.md' && (bool) preg_match('/developer/', $pcfg()['practice']['handoff']['*']['source'] ?? ''), $out);
 check('and leaves a value that was already set alone', ($pcfg()['practice']['check_handover']['*']['value'] ?? null) === 'full');
@@ -2924,11 +2928,13 @@ check('question sections the notes have no heading for are named, without failin
 [$code, $out] = $pm('role', 'check', '--json');
 $rj = json_decode($out, true);
 check('role check --json gives each role\'s state and problems', ($rj['build-prac-two']['state'] ?? null) === 'ok' && ($rj['build-prac-two']['lines'] ?? 0) >= 30, $out);
-check('the notes are in the role file', str_contains($roleFile(), 'Fact number 30'), '');
+$pm('update');
+check('after muster update the notes are in the role file', str_contains($roleFile(), 'Fact number 30'), '');
 
 $pm('role', 'add', 'review');
 $pc = $pcfg();
 $pc['setup_project'] = ['state' => 'pending'];
+unset($pc['setup_accepted']['role:build-prac-two']);
 file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 [$code, $out] = $pm('setup', 'done');
 check('setup done is refused while a role has no notes that pass, and names the role and the commands', $code === 1 && (bool) preg_match('/review.*muster role brief review/', $out) && !preg_match('/build-prac-two.*role brief/', $out), $out);
