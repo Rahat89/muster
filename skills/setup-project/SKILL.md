@@ -203,6 +203,15 @@ Ask only for what the repos do not already settle, and write each with its sourc
 
 - **A test site** (`"env"` in `project/muster.json`): the built-in WordPress, Laravel or Node one, or the
   project's own `up` and `down` commands. Without one, browser checks are reported as not tested.
+  `muster env doctor` checks the machine and the settings.
+- **The bench trial**, after the test site and the practice are settled: `muster setup bench run`. It
+  starts the test site once and stops it, and looks for a headless browser. "Configured" is not "seen
+  running": only this shows it. For a repo that starts its product its own way (`product_start` in
+  `muster practice`), run that line once yourself, look at what answers, stop it, and record what you saw:
+  `muster setup bench record start:<repo> ok|failed|not-available --note "<the address that answered, how
+  long it took>"`. Never record a part you did not run. A part that failed is not fixed by working around
+  it: say so to the developer with the output. What stays failed or not available is written into the QA
+  roles' files, so it is reported as not tested instead of being found out in the middle of a task.
 - **The merge gate** (`"merge_gate"`): how a change reaches the shared branch here. Read it from the
   repos; never default a project that commits directly to pull requests. In vigilant mode it is what
   `project/workflow.md` says.
@@ -219,7 +228,7 @@ Ask only for what the repos do not already settle, and write each with its sourc
 
 ## 8. Finish
 
-1. `muster setup done`. It refuses, and says which, while a repo has no working branch, no card, no
+1. `muster setup done`. It refuses, and says which, while the bench was never tried; while a repo has no working branch, no card, no
    saved checks or no full pass of them at its commit; while a proposed role is neither added nor turned
    down; while a role's notes do not pass `muster role check`;
    while a practice value is not settled; or while a role follows a skill the workspace does not have. A repo that really goes on without

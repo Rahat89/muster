@@ -226,6 +226,14 @@ function setup_missing(string $ws, array $config): array
             $missing[] = "the role $name has " . ($notes['state'] === 'no notes' ? 'no notes' : 'notes that do not pass (' . $notes['state'] . ')') . ": write them from the repo with muster role brief $name, then muster role check $name. To go on without: muster setup accept role:$name --reason \"<why>\"";
         }
     }
+    // The bench: tried once, so nobody finds out mid-task that the site does not start.
+    $untried = array_keys(array_filter(bench_parts($config), fn ($p) => $p['state'] === 'not tried'));
+    if (array_intersect($untried, ['site', 'browser'])) {
+        $missing[] = 'the bench was never tried (the test site started once, a headless browser looked for): muster setup bench run';
+    }
+    foreach (array_diff($untried, ['site', 'browser']) as $name) {
+        $missing[] = "nobody has run the start line of $name: run it once, then muster setup bench record $name ok|failed|not-available --note \"<what you saw>\"";
+    }
     $open = practice_open($config);
     if ($open) {
         $missing[] = 'the project\'s practice is not settled for: ' . implode(', ', $open) . '. Settle each from the project\'s own rules (muster practice set <key> <value> --source "<file>:<line>"), or keep Muster\'s default on the developer\'s word (muster practice keep)';
@@ -417,6 +425,10 @@ function cmd_setup(array $opts): int
         return 0;
     }
 
+    if ($action === 'bench') {
+        return cmd_setup_bench($ws, $config, $args, $opts);
+    }
+
     if ($action === 'accept') {
         $key = (string) ($args[1] ?? stop('accept what? muster setup accept <checks:<repo>|pass:<repo>|role:<name>> --reason "<why>"', 2));
         if (!preg_match('/^(checks|pass|role):(.+)$/', $key, $m) || ($m[1] === 'role' ? !isset($config['roles'][$m[2]]) : repo_entry($config, $m[2]) === null)) {
@@ -443,12 +455,16 @@ function cmd_setup(array $opts): int
         }
         $config['setup_project'] = ['state' => 'done', 'done' => date('c')] + (array) ($config['setup_project'] ?? []);
         save_config($ws, $config);
+        $bad = array_keys(array_filter(bench_parts($config), fn ($p) => in_array($p['state'], ['failed', 'not available'], true)));
+        if ($bad) {
+            out('Not available on this machine, so what needs it is reported as not tested: ' . implode(', ', $bad) . ' (muster setup bench).');
+        }
         out('The project is set up. A task can start: say it to your coding tool in one sentence.');
         return 0;
     }
 
     if ($action !== 'status') {
-        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, accept, or done.", 2);
+        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, bench, accept, or done.", 2);
     }
     $state = $config['setup_project']['state'] ?? null;
     out('Setup: ' . ($state ?? 'not tracked for this workspace (it was made with flags)'));
@@ -459,4 +475,174 @@ function cmd_setup(array $opts): int
         out('Open Claude Code or Codex in this folder and say: ' . SETUP_SENTENCE);
     }
     return 0;
+}
+
+// ---------------------------------------------------------------- the bench trial
+
+/**
+ * The parts of the bench with their recorded state. A part is "not tried" until a trial or a person
+ * recorded it; "failed" and "not available" are answers, and QA then reports what needs that part as not
+ * tested. Parts: site (the test site of "env"), browser (a headless browser on this machine), and
+ * start:<repo> for each repo whose product is started its own way.
+ */
+function bench_parts(array $config): array
+{
+    $recorded = (array) ($config['bench'] ?? []);
+    $parts = [];
+    foreach (['site' => 'the test site starts', 'browser' => 'a headless browser is on this machine'] as $name => $what) {
+        $parts[$name] = ['what' => $what] + (array) ($recorded[$name] ?? ['state' => 'not tried', 'note' => '']);
+    }
+    foreach (array_column($config['repos'] ?? [], 'name') as $repo) {
+        $start = practice_for($config, $repo)['product_start'];
+        if ($start['value'] !== PRACTICE['product_start']['default']) {
+            // A recorded result holds only for the line it was recorded for.
+            $was = (array) ($recorded["start:$repo"] ?? []);
+            $parts["start:$repo"] = ['what' => "$repo starts with: {$start['value']}", 'line' => $start['value']]
+                + (($was['line'] ?? null) === $start['value'] ? $was : ['state' => 'not tried', 'note' => 'run the line once and record what you saw']);
+        }
+    }
+    return $parts;
+}
+
+/** Where a headless browser would be: [state, note]. */
+function find_browser(): array
+{
+    $override = getenv('MUSTER_BROWSER_DIRS');
+    $home = (string) getenv('HOME');
+    $dirs = $override !== false && $override !== '' ? explode(PATH_SEPARATOR, $override)
+        : array_filter([(string) getenv('PLAYWRIGHT_BROWSERS_PATH'), "$home/Library/Caches/ms-playwright", "$home/.cache/ms-playwright", "$home/.cache/puppeteer"]);
+    foreach ($dirs as $dir) {
+        foreach (glob("$dir/{chromium,chrome,firefox,webkit}*", GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $found) {
+            return ['ok', basename($found) . " in $dir"];
+        }
+    }
+    if ($override === false || $override === '') {
+        foreach (['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'] as $app) {
+            if (is_file($app)) {
+                return ['ok', "no browser of a test tool was found, but $app can be started headless with its own profile (in Playwright: channel \"chrome\")"];
+            }
+        }
+        foreach (['chromium', 'chromium-browser', 'google-chrome'] as $binary) {
+            if (installed_version([$binary, '--version']) !== null) {
+                return ['ok', "$binary is on the path and can be started headless"];
+            }
+        }
+    }
+    return ['not available', 'no headless browser was found. Get one with: npx playwright install chromium'];
+}
+
+/** Start the configured test site once for a throwaway run, and stop it: [state, note]. */
+function try_site(string $ws, array $config): array
+{
+    if (!isset($config['env']['stack']) && empty($config['env']['up'])) {
+        return ['not available', 'no test site is configured: "env" in project/muster.json takes a "stack" for the built-in one, or the project\'s own "up" and "down" commands'];
+    }
+    $dir = "$ws/runs/" . date('Y-m-d') . '-setup-bench';
+    if (is_dir($dir)) {
+        return ['failed', 'runs/' . basename($dir) . ' already exists from an earlier trial: look at it, remove it, and run the trial again'];
+    }
+    write_json("$dir/run.json", ['slug' => 'setup-bench', 'created' => date('c'), 'bench' => true, 'repos' => []]);
+    $muster = [PHP_BINARY, core_dir() . '/bin/muster'];
+    $timeout = (int) ($config['env']['timeout'] ?? 900);
+    [$code, $output] = run(array_merge($muster, ['env', 'up', 'setup-bench', '--dir', $ws]), $ws, $timeout + 60);
+    $lines = array_values(array_filter(array_map('trim', explode("\n", $output)), fn ($l) => $l !== ''));
+    $address = read_json("$dir/run.json")['env']['address'] ?? null;
+    if ($address === null) {
+        foreach (array_reverse($lines) as $line) {
+            if (preg_match('~https?://\S+~', $line, $m)) {
+                $address = $m[0];
+                break;
+            }
+        }
+    }
+    [$downCode] = run(array_merge($muster, ['env', 'down', 'setup-bench', '--dir', $ws]), $ws, 300);
+    // Only the folder this function made is removed, and only when the site was stopped.
+    if ($downCode === 0 && !empty(read_json("$dir/run.json")['bench'])) {
+        foreach (files_in($dir) as $abs) {
+            @unlink($abs);
+        }
+        foreach (array_reverse(glob("$dir/{,*/,*/*/}", GLOB_BRACE | GLOB_ONLYDIR) ?: []) as $sub) {
+            @rmdir($sub);
+        }
+        @rmdir($dir);
+    }
+    $kept = is_dir($dir) ? ' The trial\'s folder runs/' . basename($dir) . ' was kept: muster env down setup-bench did not succeed.' : '';
+    if ($code !== 0) {
+        return ['failed', ($lines ? end($lines) : "env up ended with exit $code") . $kept];
+    }
+    return ['ok', 'started' . ($address !== null ? " at $address" : '') . ' and stopped' . $kept];
+}
+
+function cmd_setup_bench(string $ws, array $config, array $args, array $opts): int
+{
+    $action = $args[1] ?? 'status';
+    $states = ['ok', 'failed', 'not-available'];
+    if ($action === 'record') {
+        $name = (string) ($args[2] ?? stop('which part? muster setup bench record <part> <' . implode('|', $states) . '> --note "<what you saw>". Parts: ' . implode(', ', array_keys(bench_parts($config))), 2));
+        $parts = bench_parts($config);
+        if (!isset($parts[$name])) {
+            stop("$name is not a part of this project's bench. Parts: " . implode(', ', array_keys($parts)), 2);
+        }
+        $state = (string) ($args[3] ?? '');
+        if (!in_array($state, $states, true)) {
+            stop("the result is one of: " . implode(', ', $states), 2);
+        }
+        $note = trim((string) ($opts['note'] ?? ''));
+        if ($note === '' || $note === '1') {
+            stop("a recorded part needs a note of what was seen: muster setup bench record $name $state --note \"<the command, what answered, how long it took>\"", 2);
+        }
+        $config['bench'][$name] = ['state' => str_replace('-', ' ', $state), 'note' => $note, 'at' => date('Y-m-d')] + (isset($parts[$name]['line']) ? ['line' => $parts[$name]['line']] : []);
+    } elseif ($action === 'run') {
+        out('Trying the bench: the test site is started once and stopped. This can take a few minutes the first time.');
+        [$state, $note] = try_site($ws, $config);
+        $config['bench']['site'] = ['state' => $state, 'note' => $note, 'at' => date('Y-m-d')];
+        [$state, $note] = find_browser();
+        $config['bench']['browser'] = ['state' => $state, 'note' => $note, 'at' => date('Y-m-d')];
+    } elseif ($action !== 'status') {
+        stop("unknown action: setup bench $action. Use run, record <part> <result> --note \"...\", or nothing to see the state.", 2);
+    }
+    if ($action !== 'status') {
+        save_config($ws, $config);
+        // The QA roles' files say what is not available.
+        sync_generated($ws, $config['tools'] ?? ['claude'], false, false);
+    }
+    $parts = bench_parts($config);
+    if (!empty($opts['json'])) {
+        out((string) json_encode($parts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        return 0;
+    }
+    foreach ($parts as $name => $part) {
+        out(sprintf('  %-22s %-14s %s', $name, in_array($part['state'], ['ok', 'not tried'], true) ? $part['state'] : strtoupper($part['state']), $part['state'] === 'not tried' ? $part['what'] : $part['note']));
+    }
+    $untried = array_keys(array_filter($parts, fn ($p) => $p['state'] === 'not tried'));
+    if (array_intersect($untried, ['site', 'browser'])) {
+        out('Try the site and the browser: muster setup bench run');
+    }
+    foreach (array_diff($untried, ['site', 'browser']) as $name) {
+        out("Run the line of $name once yourself, then: muster setup bench record $name ok|failed|not-available --note \"<what you saw>\"");
+    }
+    $bad = array_filter($parts, fn ($p) => in_array($p['state'], ['failed', 'not available'], true));
+    if ($bad) {
+        out('What is failed or not available is in the QA roles\' files: a check that needs it is reported as not tested, by name.');
+    }
+    return $action === 'run' && $bad ? 1 : 0;
+}
+
+/** The lines a QA role file carries about the bench: only what was tried. */
+function bench_lines(array $config, ?string $repo): array
+{
+    $lines = [];
+    foreach (bench_parts($config) as $name => $part) {
+        if ($part['state'] === 'not tried' || (str_starts_with($name, 'start:') && $repo !== null && $name !== "start:$repo")) {
+            continue;
+        }
+        $subject = ['site' => 'The test site', 'browser' => 'A headless browser'][$name] ?? ('`' . substr($name, 6) . '` (`' . ($part['line'] ?? '') . '`)');
+        $at = isset($part['at']) ? " on {$part['at']}" : '';
+        $lines[] = match ($part['state']) {
+            'ok' => "- $subject: worked$at ({$part['note']}).",
+            'failed' => "- $subject did not start$at ({$part['note']}). Until that is fixed, report every check that needs it as not tested, by name.",
+            default => "- $subject is not available$at ({$part['note']}). Report every check that needs it as not tested, by name.",
+        };
+    }
+    return $lines;
 }

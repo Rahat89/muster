@@ -21,6 +21,8 @@ differ, the project wins. This skill names a practice key and no value of its ow
    Find each feature the diff touches in `project/features.md`: it says where the user finds it and the
    steps that show it works. Follow those steps. A feature the diff touches that has no row gets one.
 2. Always run the repo's checks (`muster check <repo> --run <run>`).
+   Read "The bench on this machine" in your role file first: what setup found failed or not available is
+   reported as not tested, by name, without trying to work around it.
 3. **Start the product** when a check needs it running, the way the project's practice says
    (`product_start`). Where that is Muster's own test site: `muster env up <run>`. It prints the
    site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details

@@ -2452,6 +2452,7 @@ foreach (['build-needy', 'qa-needy', 'qa-head', 'review', 'collect', 'research']
 }
 $sm('setup', 'accept', 'pass:needy', '--reason', 'only a fast check exists in this test');
 $sm('practice', 'keep');
+$sm('setup', 'bench', 'run');
 [$code, $out] = $sm('setup', 'done');
 check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
 [$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
@@ -2529,6 +2530,7 @@ check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/r
 check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
 $fm('role', 'add', 'collect');
 $fm('practice', 'keep');
+$fm('setup', 'bench', 'run');
 foreach (array_keys(json_decode((string) file_get_contents("$fws/project/muster.json"), true)['roles'] ?? []) as $roleName) {
     $fm('setup', 'accept', "role:$roleName", '--reason', 'role notes are not part of this test');
 }
@@ -2786,6 +2788,7 @@ check('setup status shows the same lines while setup is pending', (bool) preg_ma
 check('accepting one needs the developer\'s reason', $code === 2 && (bool) preg_match('/reason/', $out), $out);
 $dm('check', 'acme-booking', '--level', 'full');
 $dm('practice', 'keep');
+$dm('setup', 'bench', 'run');
 [$code, $out] = $dm('setup', 'done');
 check('with the checks saved and passing at full level, setup done passes', $code === 0, $out);
 $dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
@@ -2861,6 +2864,7 @@ put("$pws/project/cards/prac-two.md", "# two\n");
 [$code, $out] = $pm('setup', 'done');
 check('setup done is refused while a practice value is not settled, and names them', $code === 1 && (bool) preg_match('/practice.*handoff/', $out) && !preg_match('/practice.*check_handover/', $out), $out);
 $pm('setup', 'accept', 'role:build-prac-two', '--reason', 'role notes are tested further down');
+$pm('setup', 'bench', 'run');
 [$code, $out] = $pm('practice', 'keep');
 check('practice keep settles every open value on the core default, as the developer\'s word', $code === 0 && ($pcfg()['practice']['handoff']['*']['value'] ?? null) === 'project/handoff.md' && (bool) preg_match('/developer/', $pcfg()['practice']['handoff']['*']['source'] ?? ''), $out);
 check('and leaves a value that was already set alone', ($pcfg()['practice']['check_handover']['*']['value'] ?? null) === 'full');

@@ -75,6 +75,10 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     }
     // How this project does the steps the skill leaves open: one answer, from project/muster.json.
     $body = rtrim($body) . "\n\n## Practice in this project\n\nThese are this project's own values (`muster practice`). Where the skill names a practice key, this is its\nvalue; where a line here and a default in a skill differ, this wins.\n\n" . implode("\n", practice_lines($config, $repo)) . "\n";
+    $bench = in_array($role['role'] ?? '', ['qa', 'qa-head'], true) ? bench_lines($config, $repo) : [];
+    if ($bench) {
+        $body = rtrim($body) . "\n\n## The bench on this machine\n\nTried at setup (`muster setup bench`).\n\n" . implode("\n", $bench) . "\n";
+    }
     if (trim($notes) !== '') {
         // What this role must know about this project, written at setup and kept by the developer.
         $body = rtrim($body) . "\n\n## In this project\n\n" . trim($notes) . "\n";
