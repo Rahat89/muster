@@ -34,7 +34,7 @@ repo's own workflow (its branch names, its commit rules, its way of landing a ch
 | 3 | Check: the repo's own lint, type, test and build commands, at the level the task needs, in each of its repos | `muster check --task <slug>` |
 | 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
 | 5 | Test: the change as a user or a client meets it | `muster env up <slug>`, then `qa-task`, by the `qa-<repo>` role |
-| 6 | Report: one page with the decision first | `muster report <slug>` |
+| 6 | Report: one page with the decision first, handed over as the address it prints | `muster report <slug>` |
 | 7 | The merge gate: what `muster gate` says for this project | the repo's own rules |
 | 8 | Close: remove what the task started, say what state things are in | below |
 

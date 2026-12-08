@@ -119,6 +119,8 @@ function reviewed(string $core, string $ws, string $slug): void
 
 rm_dir($tmp);
 mkdir($tmp, 0777, true);
+// No test starts a page server by accident; the one test of it turns this off for itself.
+putenv('MUSTER_NO_AUTOSERVE=1');
 $repoA = fixture_repo('acme-booking');
 
 echo "init\n";
@@ -552,7 +554,7 @@ check('serve gives a page of the workspace an address on this machine', $up && $
 [$s2] = $fetch('project/muster.json');
 [$s3] = $fetch("runs/$west-far-west/brief.md");
 [$s4] = $fetch('AGENTS.md');
-check('serve does not serve sign-in details, config, raw files or anything outside runs/ and project/', $s1 === 404 && $s2 === 404 && $s3 === 404 && $s4 === 404, "$s1 $s2 $s3 $s4");
+check('serve does not serve sign-in details, config or anything outside runs/ and project/; a Markdown file inside them is served as a page', $s1 === 404 && $s2 === 404 && $s3 === 200 && $s4 === 404, "$s1 $s2 $s3 $s4");
 [$code, $out] = muster($core, $gws, 'page', "runs/$west-far-west/brief.md");
 check('with the server running, page prints the address to click', $code === 0 && str_contains($out, 'http://127.0.0.1:18391/runs/') && !str_contains($out, 'run `muster serve`'), $out);
 $st = proc_get_status($server);
@@ -2545,6 +2547,83 @@ check('the setup skill designs the fleet for the project: the fleet command, a r
 foreach (['AGENTS.block.md', 'AGENTS.vigilant.md'] as $block) {
     $b = (string) file_get_contents("$fcore/templates/workspace/$block");
     check("$block names the core skills", !array_filter(['grill-task', 'research', 'find-bug', 'judge-pr', 'orchestrate', 'qa-task'], fn ($n) => !str_contains($b, "`$n`")));
+}
+
+echo "the report page: screenshots, plain words, an index of runs, and a link that opens\n";
+$pcore = fresh_core('core-page');
+$pws = "$tmp/ws-page";
+mkdir($pws);
+muster($pcore, $pws, 'init', '--name', 'pages', '--repo', $repoA);
+$pm = fn (string ...$a) => muster($pcore, $pws, ...$a);
+$pm('run', 'shot-task', '--repo', 'acme-booking', '--size', 'small');
+$pdir = glob("$pws/runs/*-shot-task")[0];
+$prel = 'runs/' . basename($pdir);
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+put("$pdir/shots/form.png", $png);
+put("$pdir/shots/after.png", $png);
+put("$pdir/shots/loose.png", $png);
+put("$pdir/brief.md", "# The brief\n\nBook a slot.\n");
+$review = ['role' => 'qa-head', 'verdict' => 'notes', 'summary' => 'Tested the form.', 'shots' => [['file' => 'shots/after.png', 'caption' => '1280 wide, signed in: the slot is booked', 'when' => 'after']],
+    'findings' => [['severity' => 'minor', 'title' => 'Label is cut', 'evidence' => 'seen at 375 wide, shots/loose.png', 'shots' => [['file' => 'shots/form.png', 'caption' => '375 wide, signed out']]]]];
+put("$pdir/reports/qa-head.json", json_encode($review));
+[$code, $out] = $pm('report', 'shot-task', '--plain', 'The booking form works. One label is cut on a phone.');
+$html = (string) @file_get_contents("$pdir/report.html");
+check('a finding\'s screenshots are shown in the page, with their captions', $code === 0 && (bool) preg_match('~<img[^>]+src="shots/form\.png"~', $html) && str_contains($html, '375 wide, signed out'), $out);
+check('a report\'s proof screenshots are shown, marked before or after', (bool) preg_match('~<img[^>]+src="shots/after\.png"~', $html) && str_contains($html, 'the slot is booked') && (bool) preg_match('/>after</i', $html));
+check('an image named in a finding\'s evidence is shown too', (bool) preg_match('~<img[^>]+src="shots/loose\.png"~', $html));
+check('the page says in plain words what was found, under the decision', (bool) preg_match('/In plain words/i', $html) && str_contains($html, 'One label is cut on a phone.') && strpos($html, 'One label is cut on a phone.') < strpos($html, 'Open findings'));
+$pm('report', 'shot-task');
+check('the plain words stay when the page is made again', str_contains((string) file_get_contents("$pdir/report.html"), 'One label is cut on a phone.'));
+check('report prints the page\'s full address on its own line', (bool) preg_match('~^http://127\.0\.0\.1:\d+/' . preg_quote($prel, '~') . '/report\.html$~m', $out), $out);
+$index = (string) @file_get_contents("$pws/runs/index.html");
+check('every report rebuilds the index of runs: the run, its decision, its open findings, a link to its page', str_contains($index, 'shot-task') && (bool) preg_match('/Fix first|Ship|No verdict/', $index) && (bool) preg_match('/Open findings/i', $index) && str_contains($index, basename($pdir) . '/report.html'), substr($index, -600));
+[$code, $out] = $pm('report');
+check('report with no run rebuilds the index and prints its address', $code === 0 && (bool) preg_match('~^http://127\.0\.0\.1:\d+/runs/index\.html$~m', $out), $out);
+$bad = $review;
+$bad['findings'][0]['shots'][] = ['file' => 'shots/missing.png', 'caption' => 'x'];
+put("$pdir/reports/qa-head.json", json_encode($bad));
+[$code, $out] = $pm('report', 'shot-task');
+check('a screenshot that does not exist is refused by name, so no report points at nothing', $code === 1 && str_contains($out, 'shots/missing.png'), $out);
+$bad['findings'][0]['shots'] = [['file' => '../../project/muster.json', 'caption' => 'x']];
+put("$pdir/reports/qa-head.json", json_encode($bad));
+[$code, $out] = $pm('report', 'shot-task');
+check('a screenshot outside the run folder is refused', $code === 1 && (bool) preg_match('/outside|not (in|inside)/i', $out), $out);
+put("$pdir/reports/qa-head.json", json_encode($review));
+
+// The link opens: the page server starts by itself, on a port of this workspace, and stops on command.
+$port = 18000 + random_int(0, 900);
+$pc = json_decode((string) file_get_contents("$pws/project/muster.json"), true);
+$pc['serve_port'] = $port;
+file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+putenv('MUSTER_NO_AUTOSERVE');
+[$code, $out] = $pm('report', 'shot-task');
+$fetch = function (string $path) use ($port): array {
+    $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]);
+    $body = @file_get_contents("http://127.0.0.1:$port/$path", false, $ctx);
+    return [(int) (preg_match('~ (\d{3}) ~', $http_response_header[0] ?? '', $m) ? $m[1] : 0), (string) $body];
+};
+[$status, $body] = $fetch("$prel/report.html");
+check('report starts the page server when it is not running, so the address it prints opens', $code === 0 && str_contains($out, "http://127.0.0.1:$port/$prel/report.html") && $status === 200 && str_contains($body, 'shot-task'), "$status\n$out");
+[$status, $body] = $fetch("$prel/shots/form.png");
+check('the server serves the run\'s screenshots', $status === 200 && $body === $png);
+[$status, $body] = $fetch("$prel/brief.md");
+check('a Markdown file is served as a page', $status === 200 && str_contains($body, '<h1') && str_contains($body, 'Book a slot.'), substr($body, 0, 200));
+[$status, $body] = $fetch("$prel/brief.md?raw");
+check('and as the file itself with ?raw', $status === 200 && str_starts_with($body, '# The brief'), substr($body, 0, 80));
+[$status] = $fetch('project/muster.json');
+[$status2] = $fetch("$prel/run.json");
+check('the server still serves no config and no JSON', $status === 404 && $status2 === 404, "$status $status2");
+[$code, $out] = $pm('link', "$prel/brief.md");
+check('link prints the address of any page or image of the workspace', $code === 0 && trim($out) === "http://127.0.0.1:$port/$prel/brief.md", $out);
+[$code, $out] = $pm('link', 'project/muster.json');
+check('link refuses a file the server does not serve', $code === 2, $out);
+[$code, $out] = $pm('serve', 'stop');
+usleep(300000);
+check('serve stop stops the server this workspace started', $code === 0 && $fetch("$prel/report.html")[0] === 0, $out);
+putenv('MUSTER_NO_AUTOSERVE=1');
+foreach (['qa-task', 'review-task', 'qa-lead'] as $n) {
+    $text = (string) file_get_contents("$pcore/skills/$n/SKILL.md");
+    check("the $n skill names the screenshots in the report file and hands over the link", str_contains($text, '"shots"') || str_contains($text, '`shots`'), '');
 }
 
 rm_dir($tmp);

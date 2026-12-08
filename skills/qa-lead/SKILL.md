@@ -62,8 +62,10 @@ Send a result back when:
   gives), never a shared one. Your own findings go in `reports/qa-head.json`.
 - Your verdict is one of READY, READY WITH NOTES or NOT READY, with one line on the scope and the
   environment (the site's address, the versions, the kinds of user; never a password or a key).
-- `muster report <slug>` makes the page. Run it again whenever a role's file arrives, and hand the
-  developer the link it prints. Every screenshot a finding or a pass rests on is named in a report file:
+- `muster report <slug> --plain "<what was found, in two or three plain sentences>"` makes the page and
+  prints its address. Run it again whenever a role's file arrives, and hand the developer the address on
+  its own line. Screenshots are named in the report files as `"shots"` (the `qa-task` skill gives the
+  form); `muster report` with no run gives the index of every run. Every screenshot a finding or a pass rests on is named in a report file:
   a path written in a sentence is shown to nobody.
 - Severity: blocker (data loss, a fatal error, a security hole, a wrong edit), major (the feature does
   not work), minor (works with a visible defect), note (cosmetic or wording).

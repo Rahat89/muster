@@ -501,25 +501,83 @@ function decision(array $reports): string
     return $blocking ? 'Fix first' : ($notes ? 'Ship with notes' : 'Ship');
 }
 
-function finding_row(array $f, string $role): string
+/** The screenshots of a finding or a report: [file, caption, when], each a path inside the run folder. */
+function shots_of(array $holder): array
+{
+    $shots = [];
+    foreach ((array) ($holder['shots'] ?? []) as $shot) {
+        $shots[] = is_array($shot) ? ['file' => (string) ($shot['file'] ?? ''), 'caption' => (string) ($shot['caption'] ?? ''), 'when' => (string) ($shot['when'] ?? '')]
+            : ['file' => (string) $shot, 'caption' => '', 'when' => ''];
+    }
+    return $shots;
+}
+
+/** What is wrong with the screenshots a report names: one that is missing, or outside the run folder. */
+function shot_problems(array $report, string $dir): array
+{
+    $problems = [];
+    $real = (string) realpath($dir);
+    foreach (array_merge([$report], (array) ($report['findings'] ?? [])) as $holder) {
+        foreach (is_array($holder) ? shots_of($holder) : [] as $shot) {
+            $path = realpath("$dir/{$shot['file']}");
+            if ($shot['file'] === '' || str_starts_with($shot['file'], '/') || ($path !== false && !str_starts_with($path, "$real/"))) {
+                $problems[] = "the screenshot \"{$shot['file']}\" is outside the run folder: copy it into the run folder and name it from there";
+            } elseif ($path === false || !is_file($path)) {
+                $problems[] = "the screenshot {$shot['file']} does not exist in the run folder";
+            }
+        }
+    }
+    return $problems;
+}
+
+function figures(array $shots): string
+{
+    $html = '';
+    foreach ($shots as $shot) {
+        $html .= '<figure><a href="' . e($shot['file']) . '"><img loading="lazy" src="' . e($shot['file']) . '" alt="' . e($shot['caption']) . '"></a><figcaption>'
+            . ($shot['when'] !== '' ? '<span class="when">' . e($shot['when']) . '</span> ' : '') . e($shot['caption'] !== '' ? $shot['caption'] : $shot['file']) . '</figcaption></figure>';
+    }
+    return $html === '' ? '' : '<div class="shots">' . $html . '</div>';
+}
+
+/** A finding's screenshots: the ones it lists, and any image of the run folder its evidence names. */
+function finding_shots(array $f, string $dir): array
+{
+    $shots = shots_of($f);
+    $have = array_column($shots, 'file');
+    if ($dir !== '' && preg_match_all('~[\w./-]+\.(?:png|jpe?g|webp|gif)~i', (string) (is_string($f['evidence'] ?? null) ? $f['evidence'] : ''), $m)) {
+        $real = (string) realpath($dir);
+        foreach ($m[0] as $file) {
+            $path = realpath("$dir/$file");
+            if ($path !== false && str_starts_with($path, "$real/") && !in_array($file, $have, true)) {
+                $shots[] = ['file' => $file, 'caption' => '', 'when' => ''];
+                $have[] = $file;
+            }
+        }
+    }
+    return $shots;
+}
+
+function finding_row(array $f, string $role, string $dir = ''): string
 {
     $where = isset($f['file']) ? $f['file'] . (isset($f['line']) ? ':' . $f['line'] : '') : '';
     return '<tr><td class="sev ' . e($f['severity']) . '">' . e($f['severity']) . '</td><td><strong>' . e($f['title']) . '</strong>'
-        . (isset($f['evidence']) ? '<br><span class="dim">' . e($f['evidence']) . '</span>' : '')
+        . (isset($f['evidence']) ? '<br><span class="dim">' . e(is_string($f['evidence']) ? $f['evidence'] : json_encode($f['evidence'])) . '</span>' : '')
+        . figures(finding_shots($f, $dir))
         . '</td><td><code>' . e($where) . '</code></td><td>' . e($role) . '</td><td>' . e($f['status'] ?? 'open')
         . (isset($f['verified']) ? '<br><span class="dim">' . e('verified: ' . $f['verified']['verdict'] . ' by ' . ($f['verified']['by'] ?? '') . ', ' . ($f['verified']['date'] ?? '') . ': ' . ($f['verified']['reason'] ?? '')) . '</span>' : '')
         . (isset($f['resolution']) ? '<br><span class="dim">' . e(($f['resolution']['by'] ?? '') . ', ' . ($f['resolution']['date'] ?? '') . ': ' . ($f['resolution']['reason'] ?? '')) . '</span>' : '')
         . '</td></tr>';
 }
 
-function report_html(string $slug, string $decision, array $reports, array $notes, ?array $film = null): string
+function report_html(string $slug, string $decision, array $reports, array $notes, ?array $film = null, string $dir = '', string $plain = ''): string
 {
     $open = '';
     $openCount = 0;
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
             if (($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
-                $open .= finding_row($f, $report['role']);
+                $open .= finding_row($f, $report['role'], $dir);
                 $openCount++;
             }
         }
@@ -537,8 +595,12 @@ function report_html(string $slug, string $decision, array $reports, array $note
         . '.dim{color:var(--dim)}.sev{font-weight:600;white-space:nowrap}.blocker,.major{color:var(--fix)}.minor,.note{color:var(--notes)}'
         . 'details{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}'
         . 'pre{white-space:pre-wrap;overflow-wrap:anywhere}code{font-size:13px}ul{margin:4px 0 12px}'
+        . '.shots{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}figure{margin:0;max-width:300px}figure img{max-width:100%;border:1px solid var(--line);border-radius:6px;display:block}'
+        . 'figcaption{font-size:13px;color:var(--dim);margin-top:4px}.when{text-transform:uppercase;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 4px}'
+        . '.plain{border-left:4px solid var(--line);padding:4px 12px;margin:0 0 20px;font-size:16px}.top{font-size:13px}'
         . '</style></head><body>'
-        . '<h1>' . e($slug) . '</h1><div class="decision ' . e($class) . '">' . e($decision) . '</div>';
+        . '<p class="top"><a href="../index.html">All runs</a></p><h1>' . e($slug) . '</h1><div class="decision ' . e($class) . '">' . e($decision) . '</div>'
+        . ($plain !== '' ? '<div class="plain"><strong>In plain words</strong><br>' . nl2br(e($plain)) . '</div>' : '');
 
     if ($film !== null) {
         // The journey, as a person can watch it, comes before anything to read.
@@ -546,6 +608,15 @@ function report_html(string $slug, string $decision, array $reports, array $note
             . '<p class="dim">The recorded journey' . (isset($film['result']) ? ', ' . e($film['result']) : '') . '. Waits are cut and marked where they were; the uncut take is in the run\'s video folder.</p>';
     }
     $html .= '<h2>Open findings (' . $openCount . ')</h2>' . ($openCount ? "<table>$head$open</table>" : '<p class="dim">None.</p>');
+    $proof = [];
+    foreach ($reports as $report) {
+        foreach (shots_of($report) as $shot) {
+            $proof[] = $shot;
+        }
+    }
+    if ($proof) {
+        $html .= '<h2>Proof screenshots (' . count($proof) . ')</h2>' . figures($proof);
+    }
     $notDone = '';
     foreach ($reports as $report) {
         foreach ((array) ($report['done'] ?? []) as $d) {
@@ -561,7 +632,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
             if (in_array($f['status'] ?? 'open', ['accepted', 'wontfix'], true)) {
-                $accepted .= finding_row($f, $report['role']);
+                $accepted .= finding_row($f, $report['role'], $dir);
             }
         }
     }
@@ -572,7 +643,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
             if (($f['verified']['verdict'] ?? null) === 'refuted') {
-                $refuted .= finding_row($f, $report['role']);
+                $refuted .= finding_row($f, $report['role'], $dir);
             }
         }
     }
@@ -598,7 +669,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
             )) . '</table>';
         }
         if ($report['findings']) {
-            $html .= "<table>$head" . implode('', array_map(fn ($f) => finding_row($f, $report['role']), $report['findings'])) . '</table>';
+            $html .= "<table>$head" . implode('', array_map(fn ($f) => finding_row($f, $report['role'], $dir), $report['findings'])) . '</table>';
         }
         $html .= '</details>';
     }
@@ -611,7 +682,14 @@ function report_html(string $slug, string $decision, array $reports, array $note
 function cmd_report(array $opts): int
 {
     $ws = workspace_dir($opts);
-    $slug = $opts['_'][0] ?? stop('which run? muster report <slug>', 2);
+    $slug = $opts['_'][0] ?? null;
+    if ($slug === null) {
+        // No run named: the index of every run, so one address shows them all.
+        $count = write_runs_index($ws);
+        out("$count run" . ($count === 1 ? '' : 's') . ' with a report page. Index:');
+        out(page_address($ws, 'runs/index.html'));
+        return 0;
+    }
     $dir = find_run($ws, $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
 
     $reports = [];
@@ -621,6 +699,7 @@ function cmd_report(array $opts): int
     foreach ($files as $file) {
         $report = json_decode((string) file_get_contents($file), true);
         $problems = report_problems($report);
+        $problems = $problems ?: shot_problems($report, $dir);
         foreach ($problems as $problem) {
             fwrite(STDERR, 'muster: ' . substr($file, strlen($ws) + 1) . ": $problem\n");
         }
@@ -642,8 +721,14 @@ function cmd_report(array $opts): int
     $decision = decision($reports);
     $run = read_json("$dir/run.json");
     $film = is_file("$dir/video/film.mp4") ? ['poster' => is_file("$dir/video/poster.jpg"), 'result' => $run['video']['result'] ?? null] : null;
-    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film));
+    // What was found, in words a person who did not do the work can read. Kept until it is said again.
+    $plain = $opts['plain'] ?? null;
+    if (is_string($plain) && trim($plain) !== '') {
+        $run['plain'] = trim($plain);
+    }
+    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? '')));
     $run['decision'] = $decision;
+    $run['open_findings'] = count(array_filter(array_merge(...array_map(fn ($r) => array_values($r['findings']), $reports ?: [['findings' => []]])), fn ($f) => ($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted'));
     $run['reported'] = date('c');
     write_json("$dir/run.json", $run);
 
@@ -654,7 +739,9 @@ function cmd_report(array $opts): int
             out("WARN     the {$report['role']} report is by $by, who built this task: it does not count as its review at the gate.");
         }
     }
+    write_runs_index($ws);
     out(count($reports) . ' report' . (count($reports) === 1 ? '' : 's') . ' read. Page: ' . substr($dir, strlen($ws) + 1) . '/report.html');
+    out(page_address($ws, substr($dir, strlen($ws) + 1) . '/report.html'));
     return 0;
 }
 

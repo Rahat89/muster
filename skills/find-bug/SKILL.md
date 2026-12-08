@@ -43,7 +43,7 @@ symptom shows.
    for it.
 6. **Report.** Write `runs/<run>/reports/find-bug.json` (the format the `review-task` skill gives: one
    finding per cause and per thing that could not be reproduced, the evidence paths in `evidence`), then
-   `muster report bug-<slug>` and hand over the page it names. To the developer: the cause in one
+   `muster report bug-<slug> --plain "<the cause in plain words>"` and hand over the address it prints. To the developer: the cause in one
    sentence, the evidence, the repos a fix touches, what was not verified.
 
 **A narrow hunt.** When an error names its file and line (a stack trace from production), you may collect

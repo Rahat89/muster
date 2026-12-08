@@ -35,6 +35,13 @@ const clock = (ms: number) => {
 
 const count = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`)
 
+// A dispatch says how long it should take at the end of its description, like "(10m)": the limit in ms, or null.
+const limitOf = (description: string | undefined) => {
+  const m = /\((\d+)\s*m(?:in)?\)\s*$/.exec(description ?? '')
+
+  return m === null ? null : Number(m[1]) * 60000
+}
+
 const isLive = (status: string) => status === 'running' || status === 'pending' || status === 'waiting'
 
 // The folder `muster` answered from last: a session whose shell moved into a repo still finds its workspace.
@@ -239,14 +246,19 @@ export const register: Register = on => {
             {`AGENTS (${agents.filter(one => isLive(one.status)).length} running, ${count(tokens)} tokens)`}
           </Text>
         )}
-        {agents.map(one => (
-          <Box flexDirection="column">
-            <Text color={isLive(one.status) ? 'green' : undefined} dimColor={!isLive(one.status)}>
-              {`${isLive(one.status) ? clock(now - one.startTime) : one.status} · ${count(one.tokenCount ?? 0)}${one.model ? ` · ${one.model}` : ''}`}
-            </Text>
-            <Text dimColor>{`  ${one.type} · ${one.description}`}</Text>
-          </Box>
-        ))}
+        {agents.map(one => {
+          const limit = limitOf(one.description)
+          const isOver = isLive(one.status) && limit !== null && now - one.startTime > limit
+
+          return (
+            <Box flexDirection="column">
+              <Text color={isOver ? 'red' : isLive(one.status) ? 'green' : undefined} dimColor={!isLive(one.status)} bold={isOver}>
+                {`${isLive(one.status) ? clock(now - one.startTime) : one.status}${isLive(one.status) && limit !== null ? ` / ${clock(limit)}` : ''}${isOver ? ' OVER' : ''} · ${count(one.tokenCount ?? 0)}${one.model ? ` · ${one.model}` : ''}`}
+              </Text>
+              <Text dimColor>{`  ${one.type} · ${one.description}`}</Text>
+            </Box>
+          )
+        })}
 
         <Text> </Text>
         <Text bold color="cyan">
