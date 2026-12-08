@@ -108,6 +108,19 @@ muster practice set commit_tests together --repo api --source "CLAUDE.md:31"
 muster practice keep                              # you keep Muster's default for what is still open
 ```
 
+### Roles that know your project
+
+Muster's role templates hold the procedure. What makes a role strong is what it knows about your repos, and
+setup writes that from the repos themselves, into `project/roles/<name>.md` (yours to keep and correct):
+
+```
+muster role brief build-api     # the reading brief: what to read, the questions for that kind of role
+muster role check               # per role: notes exist, long enough, a source on every line, cited lines still exist
+```
+
+`role check` also lists what the notes call "not documented": those are the questions for you. Run it
+again after a repo changed a lot; a cited line that moved is reported.
+
 A value is refused without a source that can be checked: a file and line that exist, a commit, or
 `developer`. Each role file carries its repo's values, and `muster gate --task` uses the level, so a role
 gets one answer. Do not copy a core skill into `project/skills/` to change one of these: a copy stops

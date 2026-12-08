@@ -91,6 +91,11 @@ muster init</code></pre>
 muster practice set check_gate_small full --source &quot;CONTRIBUTING.md:14&quot;
 muster practice set commit_tests together --repo api --source &quot;CLAUDE.md:31&quot;
 muster practice keep                              # you keep Muster&#039;s default for what is still open</code></pre>
+<h3>Roles that know your project</h3>
+<p>Muster&#039;s role templates hold the procedure. What makes a role strong is what it knows about your repos, and setup writes that from the repos themselves, into <code>project/roles/&lt;name&gt;.md</code> (yours to keep and correct):</p>
+<pre><code>muster role brief build-api     # the reading brief: what to read, the questions for that kind of role
+muster role check               # per role: notes exist, long enough, a source on every line, cited lines still exist</code></pre>
+<p><code>role check</code> also lists what the notes call &quot;not documented&quot;: those are the questions for you. Run it again after a repo changed a lot; a cited line that moved is reported.</p>
 <p>A value is refused without a source that can be checked: a file and line that exist, a commit, or <code>developer</code>. Each role file carries its repo&#039;s values, and <code>muster gate --task</code> uses the level, so a role gets one answer. Do not copy a core skill into <code>project/skills/</code> to change one of these: a copy stops receiving Muster&#039;s updates.</p>
 <p><code>muster read</code> does the reading alone, in the background and without questions, and leaves a list to confirm (<code>muster read status</code>). Use it to read a project again after it changed a lot.</p>
 <h2 id="5-a-task-start-to-finish">5. A task, start to finish</h2>

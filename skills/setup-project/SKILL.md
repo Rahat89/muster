@@ -153,20 +153,28 @@ added or turned down by the developer with a reason, so nothing is left out by s
    muster role add research --model <model id>
    muster setup fleet --skip <name> --reason "<the developer's reason>"
    ```
-4. **Write what each role must know about this project**: `project/roles/<role name>.md`, ten to thirty
-   lines, every line with its source (a card, a file and line). It becomes part of that role's agent file
-   in every tool (`muster update` after writing). A thin role file is a weak role. Put in:
-   - **build-<repo>**: the commands to install, build and test; the folder layout that matters; the
-     repo's own rules a builder breaks most easily; what must never be edited by hand (generated files,
-     vendored code); the checks and how long they take.
-   - **qa-<repo>**: how the product is started for a test and at which address; the kinds of user and how
-     a test user is made (names of variables, never values); the screens or calls that matter most; what
-     cannot be tested on this machine today, by name.
-   - **qa-head**: which repo's QA covers what; the check that crosses repos; what counts as a release.
-   - **review**: the risky areas of this project by path; the promises in `project/invariants.md`; what
-     the hosted checks cover that local checks do not.
-   - **research** and **collect**: where decisions and specs live in the repos; the tracker and the docs
-     site when the project has them.
+4. **Write what each role must know about this project**, from the repos themselves. A role file that is
+   a header and a few notes is a weak role: the roles of a workspace made by hand for one project run 40
+   to 130 lines each, and that is why they are strong. Muster's templates give the procedure; this step
+   gives each role the project.
+   - `muster role brief <name>` prints the reading brief for one role: what to read, the questions for
+     its kind of role (commands with times, layout, the rules a builder breaks most easily, what is never
+     edited by hand, the bench, the kinds of user, what to observe per risky area, what cannot run here),
+     the practice values already settled, and how to write the notes.
+   - Give the reading to agents, one per repo for its `build-` and `qa-` roles and one for the roles that
+     cross repos (`qa-head`, `review`, `research`, `collect`), at most three at a time, on a model fit to
+     judge what it reads. Each gets the output of `muster role brief` for its roles as its brief, reads
+     the repo (the card is a start, not the source), writes `project/roles/<name>.md`, and changes no
+     file in a repo. Where the tool has no agents, do the reading yourself, one role at a time.
+   - Every line carries its source. What was looked for and not found is written as "not documented",
+     never filled with a likely value.
+   - `muster role check` then says, per role, whether the notes exist, are long enough to work from,
+     give a source on every line, and cite lines that still exist. Fix what it reports.
+   - It also lists every "not documented" line. Those, and what only a person knows (test accounts for
+     outside services, the tracker, a spending cap for a costly check, which red tests are accepted), go
+     to the developer as questions, once, together. Write each answer into the role's notes with
+     "(developer, <date>)".
+   - `muster update` puts the notes into each role's agent file in every tool.
 5. **Propose the project's own skills** (`project/skills/<name>/SKILL.md`). Look for procedures this
    project repeats that no core skill covers, and show the developer a short list, each with where you
    saw it: a release (version bump, changelog, tag, build), a database migration, adding a setting or an
@@ -213,9 +221,10 @@ Ask only for what the repos do not already settle, and write each with its sourc
 
 1. `muster setup done`. It refuses, and says which, while a repo has no working branch, no card, no
    saved checks or no full pass of them at its commit; while a proposed role is neither added nor turned
-   down; while a practice value is not settled; or while a role follows a skill the workspace does not have. A repo that really goes on without
+   down; while a role's notes do not pass `muster role check`;
+   while a practice value is not settled; or while a role follows a skill the workspace does not have. A repo that really goes on without
    checks, or without a full pass yet, needs the developer's reason: `muster setup accept checks:<repo>
-   --reason "..."` or `pass:<repo>`. Never accept one for them.
+   --reason "..."` or `pass:<repo>`, or `role:<name>` for a role whose notes are written later. Never accept one for them.
 2. `muster status` and `muster setup status`.
 3. Tell the developer, in a short list: what is set up; what is not, and why; what waits on them
    (the open points, a runtime to install, a finding in a repo). Then they can give a task, in one

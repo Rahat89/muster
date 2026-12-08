@@ -2522,13 +2522,16 @@ file_put_contents("$fws/project/muster.json", json_encode($fc, JSON_PRETTY_PRINT
 put("$fws/project/cards/acme-booking.md", "# acme-booking\n");
 $fm('setup', 'accept', 'checks:acme-booking', '--reason', 'checks are not part of this test');
 [$code, $out] = $fm('setup', 'done');
-check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && str_contains($out, 'research') && str_contains($out, 'collect') && !str_contains($out, 'qa-head'), $out);
+check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && (bool) preg_match('/fleet is not settled: collect, research are/', $out), $out);
 [$code, $out] = $fm('setup', 'fleet', '--skip', 'research');
 check('turning a role down needs a reason', $code === 2 && (bool) preg_match('/reason/i', $out), $out);
 [$code, $out] = $fm('setup', 'fleet', '--skip', 'research', '--reason', 'the developer researches himself');
 check('a role turned down with a reason is recorded', $code === 0 && (json_decode((string) file_get_contents("$fws/project/muster.json"), true)['fleet_skipped']['research'] ?? null) === 'the developer researches himself', $out);
 $fm('role', 'add', 'collect');
 $fm('practice', 'keep');
+foreach (array_keys(json_decode((string) file_get_contents("$fws/project/muster.json"), true)['roles'] ?? []) as $roleName) {
+    $fm('setup', 'accept', "role:$roleName", '--reason', 'role notes are not part of this test');
+}
 [$code, $out] = $fm('setup', 'fleet');
 check('setup fleet prints one line per role with its state', $code === 0 && (bool) preg_match('/qa-head\s+added/', $out) && (bool) preg_match('/research\s+turned down/', $out), $out);
 [$code, $out] = $fm('setup', 'done');
@@ -2857,6 +2860,7 @@ put("$pws/project/cards/prac-one.md", "# one\n");
 put("$pws/project/cards/prac-two.md", "# two\n");
 [$code, $out] = $pm('setup', 'done');
 check('setup done is refused while a practice value is not settled, and names them', $code === 1 && (bool) preg_match('/practice.*handoff/', $out) && !preg_match('/practice.*check_handover/', $out), $out);
+$pm('setup', 'accept', 'role:build-prac-two', '--reason', 'role notes are tested further down');
 [$code, $out] = $pm('practice', 'keep');
 check('practice keep settles every open value on the core default, as the developer\'s word', $code === 0 && ($pcfg()['practice']['handoff']['*']['value'] ?? null) === 'project/handoff.md' && (bool) preg_match('/developer/', $pcfg()['practice']['handoff']['*']['source'] ?? ''), $out);
 check('and leaves a value that was already set alone', ($pcfg()['practice']['check_handover']['*']['value'] ?? null) === 'full');
@@ -2890,6 +2894,54 @@ check('once the core\'s copy changes, update --check says the project copy is be
 [$code, $out] = muster($ocore, $ows, 'skill', 'compared', 'shared');
 [, $out2] = muster($ocore, $ows, 'update', '--check');
 check('skill compared records that the developer compared them', $code === 0 && !preg_match('/BEHIND/', $out2), $out . $out2);
+
+
+// Role notes: written from the repos with sources, and checked, so a role is strong enough to work from.
+foreach (['build', 'qa', 'review', 'qa-head', 'research', 'collect'] as $kind) {
+    check("there is a question list for the $kind role", is_file("$root/templates/role-questions/$kind.md") && substr_count((string) @file_get_contents("$root/templates/role-questions/$kind.md"), "\n## ") >= 2, '');
+}
+[$code, $out] = $pm('role', 'brief', 'build-prac-two');
+check('role brief prints the reading brief for one role: its repo, its card, its questions and where to write', $code === 0 && str_contains($out, 'repos/prac-two') && str_contains($out, 'project/cards/prac-two.md') && str_contains($out, 'project/roles/build-prac-two.md') && (bool) preg_match('/never edited by hand/i', $out) && (bool) preg_match('/not documented/i', $out), $out);
+check('and the practice values already settled, so the notes do not repeat or contradict them', (bool) preg_match('/Already settled/i', $out) && str_contains($out, 'commit_tests'), $out);
+[$code, $out] = $pm('role', 'brief', 'nobody');
+check('role brief for a role the project does not have exits 2', $code === 2, $out);
+[$code, $out] = $pm('role', 'check', 'build-prac-two');
+check('role check fails for a role with no notes', $code === 1 && (bool) preg_match('/build-prac-two\s+NO NOTES/', $out), $out);
+put("$pws/project/roles/build-prac-two.md", "# build-prac-two\n\n## Commands\n\n- Install with `composer install` (`composer.json:1`).\n- Test with `composer test` (`composer.json:1`).\n");
+[$code, $out] = $pm('role', 'check', 'build-prac-two');
+check('a few lines of notes are reported as thin, with the count and the floor', $code === 1 && (bool) preg_match('/THIN.*\b4 lines.*30/', $out), $out);
+$many = "# build-prac-two\n\n## Commands\n\n";
+for ($i = 1; $i <= 30; $i++) {
+    $many .= "- Fact number $i about this repo (`composer.json:1`).\n";
+}
+put("$pws/project/roles/build-prac-two.md", $many . "- The team prefers small functions.\n");
+[$code, $out] = $pm('role', 'check', 'build-prac-two');
+check('a line with no source is reported and quoted', $code === 1 && (bool) preg_match('/NO SOURCE/', $out) && str_contains($out, 'The team prefers small functions'), $out);
+put("$pws/project/roles/build-prac-two.md", $many . "- The hook runs the linter (`composer.json:99`).\n- Releases follow the runbook (`docs/release.md:3`).\n");
+[$code, $out] = $pm('role', 'check', 'build-prac-two');
+check('a cited line the file does not have, and a cited file that is gone, are reported as moved', $code === 1 && (bool) preg_match('/MOVED.*composer\.json:99/', $out) && (bool) preg_match('/MOVED.*docs\/release\.md:3/', $out), $out);
+put("$pws/project/roles/build-prac-two.md", $many . "- Address of the test site is `http://localhost:8080` (`CLAUDE.md:1`).\n- How a release is tagged: not documented.\n- The base branch is main (developer, 2026-01-05).\n");
+[$code, $out] = $pm('role', 'check', 'build-prac-two');
+check('notes with a source on every line pass, and an address with a port is not taken for a file', $code === 0 && (bool) preg_match('/build-prac-two\s+ok/', $out), $out);
+check('what the notes call not documented is listed as a question for the developer', (bool) preg_match('/Ask the developer.*How a release is tagged/s', $out), $out);
+check('question sections the notes have no heading for are named, without failing the check', (bool) preg_match('/no section for:.*Never edited by hand/i', $out), $out);
+[$code, $out] = $pm('role', 'check', '--json');
+$rj = json_decode($out, true);
+check('role check --json gives each role\'s state and problems', ($rj['build-prac-two']['state'] ?? null) === 'ok' && ($rj['build-prac-two']['lines'] ?? 0) >= 30, $out);
+$pm('update');
+check('after muster update the notes are in the role file', str_contains($roleFile(), 'Fact number 30'), '');
+
+$pm('role', 'add', 'review');
+$pc = $pcfg();
+$pc['setup_project'] = ['state' => 'pending'];
+unset($pc['setup_accepted']['role:build-prac-two']);
+file_put_contents("$pws/project/muster.json", json_encode($pc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $pm('setup', 'done');
+check('setup done is refused while a role has no notes that pass, and names the role and the commands', $code === 1 && (bool) preg_match('/review.*muster role brief review/', $out) && !preg_match('/build-prac-two.*role brief/', $out), $out);
+[$code, $out] = $pm('setup', 'accept', 'role:review', '--reason', 'the review role is written next week');
+[$code2, $out2] = $pm('setup', 'done');
+check('the developer can go on without one role\'s notes, with a reason', $code === 0 && $code2 === 0, $out . $out2);
+check('the setup skill has the reading step: a brief per role, a check, and the questions back to the developer', str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster role brief') && str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster role check'), '');
 
 
 rm_dir($tmp);
