@@ -359,6 +359,12 @@ function run_logged(string $command, string $cwd, string $log, int $timeout = 0,
     if (!is_resource($p)) {
         return 127;
     }
+    // A long suite must not be cut in two by the machine going to sleep: on macOS the system is kept awake
+    // for exactly as long as the command runs. MUSTER_NO_WAKE_LOCK=1 switches this off.
+    if (PHP_OS_FAMILY === 'Darwin' && !getenv('MUSTER_NO_WAKE_LOCK')) {
+        $pid = (int) proc_get_status($p)['pid'];
+        @exec('command -v caffeinate >/dev/null 2>&1 && (caffeinate -i -w ' . $pid . ' >/dev/null 2>&1 &)');
+    }
     $start = microtime(true);
     while (true) {
         $status = proc_get_status($p);

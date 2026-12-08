@@ -121,9 +121,9 @@ function workflow_state(string $ws, ?array &$bareLines = null): array
         } elseif (preg_match('/^not found\b/i', $lines[0])) {
             $state[$section] = 'not found';
         } else {
-            // Each statement says where it came from: a file and its lines in backticks, a command that was
-            // run, the developer, or that it was looked for and not found.
-            $bare = array_values(array_filter($lines, fn ($l) => !preg_match('/`[^`\s]+:\d+(?:[-,]\d+)*`/', $l) && !preg_match('/`(?:git|ls|grep|find|wc|gh) [^`]+`/', $l)
+            // Each statement says where it came from: a file and its lines in backticks, a commit, a command
+            // that was run, the developer, or that it was looked for and not found.
+            $bare = array_values(array_filter($lines, fn ($l) => !preg_match('/`[^`\s]+:\d+(?:[-,]\d+)*`/', $l) && !preg_match('/`(?:git|ls|grep|find|wc|gh) [^`]+`/', $l) && !preg_match('/`commit [0-9a-f]{7,40}`/', $l)
                 && !preg_match('/\((the )?developer\b/i', $l) && !preg_match('/\bnot found\b/i', $l) && !preg_match('/^(\||#)/', $l)));
             $state[$section] = $bare ? 'no source' : 'found';
             if ($bare && $bareLines !== null) {

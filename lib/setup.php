@@ -93,15 +93,41 @@ function project_needs(string $dir): array
     }
 
     // Services: what the repo's own CI and compose files start is what its tests expect to find.
-    [, $images] = run(['docker', 'ps', '--format', '{{.Image}} {{.Names}}'], null, 10);
-    $files = array_merge(glob("$dir/.github/workflows/*.y*ml") ?: [], glob("$dir/{docker-compose,compose}*.y*ml", GLOB_BRACE) ?: []);
+    // A container meets a need only when it is this workspace's own (named <workspace>-...) or publishes the
+    // port the repo's file names. Another project's database on another port is not this project's.
+    $listing = getenv('MUSTER_DOCKER_PS');
+    [, $images] = $listing ? run(['sh', '-c', $listing], null, 10) : run(['docker', 'ps', '--format', '{{.Image}} {{.Names}} {{.Ports}}'], null, 10);
+    $containers = [];
+    foreach (explode("\n", (string) $images) as $row) {
+        if (preg_match('~^(?:\S*/)?([\w-]+)[:@]?\S*\s+(\S+)\s*(.*)$~', trim($row), $c)) {
+            preg_match_all('/:(\d+)->/', $c[3], $published);
+            $containers[] = ['image' => $c[1], 'name' => $c[2], 'ports' => $published[1]];
+        }
+    }
+    $workspace = basename(dirname($dir, 2));
+    // Compose files first: a service the repo starts locally is local even when the hosted workflow starts it too.
+    $files = array_merge(glob("$dir/{docker-compose,compose}*.y*ml", GLOB_BRACE) ?: [], glob("$dir/.github/workflows/*.y*ml") ?: []);
     foreach ($files as $file) {
-        foreach (explode("\n", (string) file_get_contents($file)) as $i => $line) {
-            if (!preg_match('~^\s*(?:-\s*)?image:\s*["\']?(?:[\w.-]+/)*([\w-]+)(?::([\w.-]+))?~', $line, $m) || !in_array($m[1], SERVICE_IMAGES, true)) {
+        $lines = explode("\n", (string) file_get_contents($file));
+        foreach ($lines as $i => $line) {
+            if (!preg_match('~^\s*(?:-\s*)?image:\s*["\']?(?:[\w.-]+/)*([\w-]+)(?::([\w.-]+))?~', $line, $m) || !in_array($m[1], SERVICE_IMAGES, true) || isset($needs["service {$m[1]}"])) {
                 continue;
             }
-            $running = preg_match('/^(?:\S*\/)?' . preg_quote($m[1], '/') . '[:@\s]\S*\s*(\S*)$/m', $images, $r) ? trim($r[1]) : null;
-            $add('service', $m[1], $m[2] ?? 'any', substr($file, strlen($dir) + 1) . ':' . ($i + 1), $running, $running !== null && $running !== '' ? 'running' : 'not running');
+            // The host port the file publishes for this service, when it names one in the lines that follow.
+            $port = null;
+            for ($j = $i + 1; $j < min(count($lines), $i + 15) && !preg_match('~^\s*(?:-\s*)?image:~', $lines[$j]); $j++) {
+                if (preg_match('~^\s*-\s*["\']?(?:[\d.]+:)?(\d+):\d+~', $lines[$j], $pm)) {
+                    $port = $pm[1];
+                    break;
+                }
+            }
+            $same = array_values(array_filter($containers, fn ($c) => $c['image'] === $m[1]));
+            $match = current(array_filter($same, fn ($c) => str_starts_with($c['name'], "$workspace-") || ($port !== null && in_array($port, $c['ports'], true)))) ?: null;
+            $add('service', $m[1], $m[2] ?? 'any', substr($file, strlen($dir) + 1) . ':' . ($i + 1), $match['name'] ?? ($same[0]['name'] ?? null), $match ? 'running' : ($same ? 'other container' : 'not running'));
+            $needs["service {$m[1]}"]['where'] = str_contains($file, '/.github/workflows/') ? 'hosted' : 'local';
+            if ($port !== null) {
+                $needs["service {$m[1]}"]['port'] = (int) $port;
+            }
         }
     }
 
@@ -177,6 +203,32 @@ function setup_missing(string $ws, array $config): array
         }
         if (!is_file("$ws/project/cards/{$repo['name']}.md")) {
             $missing[] = "no card was written for {$repo['name']} (project/cards/{$repo['name']}.md): the read-project skill writes it";
+        }
+        // Checks: saved, and seen passing at the repo's commit. Each can be accepted by the developer with a reason.
+        $name = $repo['name'];
+        $accepted = (array) ($config['setup_accepted'] ?? []);
+        if (empty($config['checks'][$name])) {
+            if (!isset($accepted["checks:$name"])) {
+                $missing[] = "no checks are saved for $name (muster propose $name). To go on without: muster setup accept checks:$name --reason \"<why>\"";
+            }
+        } elseif (!isset($accepted["pass:$name"])) {
+            $why = '';
+            $best = pass_at_head($ws, $config, $name, "$ws/{$repo['path']}", $why);
+            if ($best !== 'full') {
+                $missing[] = "$name has no full pass of its checks at its commit (" . ($best === null ? 'no pass' : "best is $best") . "): muster check $name --level full. To go on without: muster setup accept pass:$name --reason \"<why>\"";
+            }
+        }
+    }
+    // A role whose file names a skill this workspace does not hand is a role that cannot work.
+    $skills = array_keys(skill_sources($ws));
+    foreach ((array) ($config['roles'] ?? []) as $name => $role) {
+        $front = (string) @file_get_contents(core_dir() . '/templates/agents/' . ($role['role'] ?? '') . '.md');
+        if (preg_match('/^skills:[ \t]*(.+)$/m', $front, $m)) {
+            foreach (array_filter(array_map('trim', explode(',', $m[1]))) as $skill) {
+                if (!in_array($skill, $skills, true)) {
+                    $missing[] = "the role $name follows the skill $skill, which this workspace does not have (switched off in \"skills_off\", or a draft): muster skill list";
+                }
+            }
         }
     }
     return $missing;
@@ -313,6 +365,12 @@ function cmd_setup(array $opts): int
             foreach ($needs as $n) {
                 out(sprintf('  %-8s %-10s %-22s %-14s %s', $n['kind'], $n['need'], $n['wants'], $n['state'] . ($n['have'] && $n['kind'] !== 'file' ? " ({$n['have']})" : ''), $n['source']));
             }
+            foreach (array_filter($needs, fn ($n) => ($n['where'] ?? null) === 'hosted') as $n) {
+                out("  {$n['need']} is started only by the hosted workflow ({$n['source']}): start it here only if a local script uses it.");
+            }
+            foreach (array_filter($needs, fn ($n) => $n['state'] === 'other container') as $n) {
+                out("  {$n['need']}: the container {$n['have']} runs this image but is not this project's (another name, another port). It does not meet the need.");
+            }
             out($needs ? '' : "  nothing was found in its own files\n");
         }
         out('Read from the repos\' own files. A need Muster did not find can still exist: read the repo\'s readme and CI.');
@@ -348,6 +406,21 @@ function cmd_setup(array $opts): int
         return 0;
     }
 
+    if ($action === 'accept') {
+        $key = (string) ($args[1] ?? stop('accept what? muster setup accept <checks:<repo>|pass:<repo>> --reason "<why>"', 2));
+        if (!preg_match('/^(checks|pass):(.+)$/', $key, $m) || repo_entry($config, $m[2]) === null) {
+            stop("$key is not something setup can accept. It is checks:<repo> (no checks saved) or pass:<repo> (no full pass yet), with a repo of this project.", 2);
+        }
+        $reason = trim((string) ($opts['reason'] ?? ''));
+        if ($reason === '' || $reason === '1') {
+            stop("accepting needs the developer's reason: muster setup accept $key --reason \"<why>\"", 2);
+        }
+        $config['setup_accepted'][$key] = $reason;
+        save_config($ws, $config);
+        out("accepted $key: $reason");
+        return 0;
+    }
+
     if ($action === 'done') {
         $missing = setup_missing($ws, $config);
         if ($missing) {
@@ -364,7 +437,7 @@ function cmd_setup(array $opts): int
     }
 
     if ($action !== 'status') {
-        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, or done.", 2);
+        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, accept, or done.", 2);
     }
     $state = $config['setup_project']['state'] ?? null;
     out('Setup: ' . ($state ?? 'not tracked for this workspace (it was made with flags)'));

@@ -61,15 +61,20 @@ Write `project/cards/<repo>.md` from the template in this skill's folder (`card-
 - **Keep it short**: aim for 60 lines. A card is a map, and the repo's own files stay the detail.
 - **No secrets**: never copy a key, token, password or private address. Name the setting, not its value.
 
-## The workflow profile (vigilant mode)
+## The workflow profile
 
-When `muster mode` says vigilant, also fill `project/workflow.md`: the project's own workflow, as found.
+Always collect the project's own workflow, as found, whichever the mode: the facts are the same, and a
+later change of mode must not need a second reading. In a vigilant workspace fill `project/workflow.md`.
+In a setup workspace that file is not there: write the same facts, with their sources, under a
+`## Workflow as found` heading in `project/cards/_project.md` (`muster mode vigilant` creates the profile
+to move them into).
 
 - Read each repo's instruction files, contributing guide, decision and handoff files, plan and
   requirements docs, package and Composer scripts, the hosted checks' workflow files and their triggers,
   the pull request template, the release runbook, and recent history for the commit format.
 - Write each statement under its section with the file and line it came from, in backticks:
-  `CONTRIBUTING.md:31`. A statement drawn from history names the commits.
+  `CONTRIBUTING.md:31`. A statement drawn from history names the commits in this form:
+  `` `commit 1a2b3c4` `` (`muster workflow` accepts it as a source).
 - What you cannot find is "Not found." Do not fill a section with what projects usually do.
 - Never change a line that ends with "(developer)". Where the repo now says something else, add your line
   beside it and tell the developer.

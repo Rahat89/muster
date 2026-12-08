@@ -121,6 +121,8 @@ rm_dir($tmp);
 mkdir($tmp, 0777, true);
 // No test starts a page server by accident; the one test of it turns this off for itself.
 putenv('MUSTER_NO_AUTOSERVE=1');
+// Nor keeps the machine awake.
+putenv('MUSTER_NO_WAKE_LOCK=1');
 $repoA = fixture_repo('acme-booking');
 
 echo "init\n";
@@ -2448,6 +2450,7 @@ put("$sws/project/cards/needy.md", "# needy\n");
 foreach (['build-needy', 'qa-needy', 'qa-head', 'review', 'collect', 'research'] as $skipped) {
     $sm('setup', 'fleet', '--skip', $skipped, '--reason', 'not part of this test');
 }
+$sm('setup', 'accept', 'pass:needy', '--reason', 'only a fast check exists in this test');
 [$code, $out] = $sm('setup', 'done');
 check('with a working branch and a card for every repo, setup done marks the project as set up', $code === 0 && (json_decode((string) file_get_contents("$sws/project/muster.json"), true)['setup_project']['state'] ?? null) === 'done', $out);
 [$code, $out] = $sm('run', 'now-fine', '--repo', 'needy');
@@ -2516,6 +2519,7 @@ $fc['setup_project'] = ['state' => 'pending'];
 $fc['repos'][0]['base'] = 'main';
 file_put_contents("$fws/project/muster.json", json_encode($fc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 put("$fws/project/cards/acme-booking.md", "# acme-booking\n");
+$fm('setup', 'accept', 'checks:acme-booking', '--reason', 'checks are not part of this test');
 [$code, $out] = $fm('setup', 'done');
 check('setup done is refused while a proposed role is neither added nor turned down, and names it', $code === 1 && str_contains($out, 'research') && str_contains($out, 'collect') && !str_contains($out, 'qa-head'), $out);
 [$code, $out] = $fm('setup', 'fleet', '--skip', 'research');
@@ -2700,9 +2704,91 @@ check('this workspace\'s own container meets it', ($ineed('redis')['state'] ?? n
 put($ps, "mysql:8.0 somebody-mysql 0.0.0.0:3307->3306/tcp\n");
 [$code, $out] = $im('setup', 'needs', 'acme-booking', '--json');
 $ineeds = json_decode($out, true)['acme-booking'] ?? [];
+$ineed = fn (string $name) => current(array_filter($ineeds, fn ($n) => $n['need'] === $name)) ?: [];
 check('a container that publishes the port the repo\'s file names meets it', ($ineed('mysql')['state'] ?? null) === 'running', json_encode($ineed('mysql')));
 check('a service only the hosted workflow starts is marked hosted; one in a compose file is local', ($ineed('postgres')['where'] ?? null) === 'hosted' && ($ineed('mysql')['where'] ?? null) === 'local', json_encode([$ineed('postgres'), $ineed('mysql')]));
 putenv('MUSTER_DOCKER_PS');
+
+// Checks that share a lock never overlap, across repos.
+$seq = "$tmp/sequence.txt";
+$iset(function (&$c) use ($seq) {
+    $gate = ['name' => 'shared', 'run' => 'echo start >> ' . escapeshellarg($seq) . '; sleep 1; echo end >> ' . escapeshellarg($seq), 'level' => 'fast', 'lock' => 'test-db'];
+    $c['checks'] = ['acme-booking' => [$gate], 'acme-shop' => [$gate]];
+});
+$procs = [];
+foreach (['acme-booking', 'acme-shop'] as $r) {
+    $procs[] = proc_open(['php', "$icore/bin/muster", 'check', $r, '--level', 'fast'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$tmp/lock-$r.out", 'w'], 2 => ['redirect', 1]], $pp, $iws);
+}
+foreach ($procs as $proc) {
+    proc_close($proc);
+}
+check('two checks that name the same lock run one after the other, never at once', preg_split('/\s+/', trim((string) @file_get_contents($seq))) === ['start', 'end', 'start', 'end'], (string) @file_get_contents($seq) . file_get_contents("$tmp/lock-acme-booking.out") . file_get_contents("$tmp/lock-acme-shop.out"));
+
+// A check keeps the machine awake while it runs (macOS), and only then.
+$fakeBin = "$tmp/fakebin";
+put("$fakeBin/caffeinate", "#!/bin/sh\necho \"\$@\" >> " . escapeshellarg("$tmp/caffeinate.txt") . "\n");
+chmod("$fakeBin/caffeinate", 0755);
+$oldPath = getenv('PATH');
+putenv("PATH=$fakeBin:$oldPath");
+putenv('MUSTER_NO_WAKE_LOCK');
+$iset(function (&$c) { $c['checks'] = ['acme-booking' => [['name' => 'awake', 'run' => 'sleep 0.3', 'level' => 'fast']]]; });
+$im('check', 'acme-booking', '--level', 'fast');
+usleep(300000);
+check('on macOS a running check holds a wake lock tied to its own process', PHP_OS_FAMILY !== 'Darwin' || (bool) preg_match('/^-i -w \d+$/m', (string) @file_get_contents("$tmp/caffeinate.txt")), (string) @file_get_contents("$tmp/caffeinate.txt"));
+putenv('MUSTER_NO_WAKE_LOCK=1');
+putenv("PATH=$oldPath");
+
+// What propose suggests is what the repo itself runs, and it warns before an install that writes in the repo.
+$pr = "$tmp/remotes/acme-proposal";
+put("$pr/composer.json", json_encode(['name' => 'acme/proposal', 'scripts' => ['post-install-cmd' => ['rm -rf packages/lib', 'php bin/generate.php'], 'test' => 'phpunit', 'lint:compat' => 'phpcs --standard=PHPCompatibility .']]));
+put("$pr/composer.lock", "{}\n");
+put("$pr/package.json", json_encode(['name' => 'acme-proposal', 'scripts' => ['test:php' => 'wp-env run tests-cli phpunit', 'lint:styles' => 'stylelint "**/*.css"']]));
+put("$pr/package-lock.json", "{}\n");
+put("$pr/.github/workflows/ci.yml", "name: CI\njobs:\n  t:\n    steps:\n      - run: npm ci --ignore-scripts\n      - run: composer install --no-interaction --no-progress\n");
+git($pr, 'init', '-q', '-b', 'main');
+git($pr, 'add', '-A');
+git($pr, 'commit', '-q', '-m', 'init');
+$prws = "$tmp/ws-proposal";
+mkdir($prws);
+muster($icore, $prws, 'init', '--name', 'proposal', '--repo', $pr);
+[$code, $out] = muster($icore, $prws, 'propose', 'acme-proposal');
+check('propose uses the install commands as the repo\'s hosted checks run them, flags included', $code === 0 && str_contains($out, 'npm ci --ignore-scripts') && str_contains($out, 'composer install --no-interaction --no-progress') && str_contains($out, '.github/workflows/ci.yml'), $out);
+check('propose warns that composer install runs the repo\'s own post-install script, and that it looks like it writes in the repo', (bool) preg_match('/post-install-cmd.*rm -rf packages\/lib/s', $out) && (bool) preg_match('/changes tracked files/i', $out), $out);
+check('a lint:* script is proposed as a fast check, in Composer and in package.json', (bool) preg_match('/lint-compat\s+fast/', $out) && (bool) preg_match('/lint-styles\s+fast/', $out), $out);
+check('a plain phpunit script is left out as a duplicate when the PHP tests run inside wp-env', (bool) preg_match('/wp-env.*test:php.*\n\s+composer test\b/', $out) && !preg_match('/^\s*(php-)?test\s+fast\s+composer test/m', $out), $out);
+
+// Setup is not done on a card alone: the checks are saved and were seen passing, or the developer said why not.
+$dws = "$tmp/ws-done";
+mkdir($dws);
+muster($icore, $dws, 'init', '--name', 'done', '--repo', $repoA);
+$dm = fn (string ...$a) => muster($icore, $dws, ...$a);
+$dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
+$dc['setup_project'] = ['state' => 'pending'];
+$dc['repos'][0]['base'] = 'main';
+$dc['fleet_skipped'] = array_fill_keys(['build-acme-booking', 'qa-acme-booking', 'qa-head', 'review', 'collect', 'research'], 'not part of this test');
+file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+put("$dws/project/cards/acme-booking.md", "# acme-booking\n");
+[$code, $out] = $dm('setup', 'done');
+check('setup done is refused while a repo has no checks saved', $code === 1 && (bool) preg_match('/no checks are saved for acme-booking/', $out), $out);
+$dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
+$dc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true', 'level' => 'full']]];
+file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $dm('setup', 'done');
+check('and while its checks have no full pass at its commit', $code === 1 && (bool) preg_match('/no full pass/', $out), $out);
+[$code, $out] = $dm('setup', 'status');
+check('setup status shows the same lines while setup is pending', (bool) preg_match('/no full pass/', $out), $out);
+[$code, $out] = $dm('setup', 'accept', 'pass:acme-booking');
+check('accepting one needs the developer\'s reason', $code === 2 && (bool) preg_match('/reason/', $out), $out);
+$dm('check', 'acme-booking', '--level', 'full');
+[$code, $out] = $dm('setup', 'done');
+check('with the checks saved and passing at full level, setup done passes', $code === 0, $out);
+$dc = json_decode((string) file_get_contents("$dws/project/muster.json"), true);
+$dc['setup_project'] = ['state' => 'pending'];
+$dc['roles'] = ['review' => ['role' => 'review']];
+$dc['skills_off'] = ['review-task'];
+file_put_contents("$dws/project/muster.json", json_encode($dc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $dm('setup', 'done');
+check('setup done is refused while a role follows a skill the workspace does not have', $code === 1 && (bool) preg_match('/review.*review-task/', $out), $out);
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";

@@ -44,11 +44,23 @@ muster setup branch <repo> <branch>
 It checks the branch out and records it as the repo's base, which "ahead", "behind" and "merged" are
 counted against.
 
-## 2. Read the project
+## 2. The mode, then read the project
 
-Run the `read-project` skill for every repo. If your tool has agents, read the repos side by side, one
+**The mode first**, because the reading depends on it. `muster mode` prints what the repos have of their
+own and recommends one from their file names:
+
+- `setup`: the project has little or no workflow of its own. Muster brings one.
+- `vigilant`: the project has its own workflow, or the repos are not the developer's to shape. No tooling
+  file is added to a repo and nothing tracked changes there for Muster's sake. The work is the same in
+  both modes; in vigilant it is finished by the repo's own workflow.
+
+Recommend one with what `muster mode` printed, ask, then `muster mode setup` or `muster mode vigilant`.
+Do this before reading, so the skills and `AGENTS.md` are not rewritten halfway through.
+
+Then run the `read-project` skill for every repo. If your tool has agents, read the repos side by side, one
 agent each; otherwise one after another. It writes a card per repo and the overview into
-`project/cards/`, the feature map, and in vigilant mode the project's own workflow.
+`project/cards/`, the feature map, and the project's own workflow (`project/workflow.md`), whichever
+the mode: the facts are the same, and they are needed if the mode changes later.
 
 When the repos contradict each other or do not say something a later step rests on, ask the developer
 then, one question at a time, and write the answer into the card with "(developer, <date>)" as its
@@ -57,17 +69,11 @@ source. What they cannot answer now goes into the card's "Not found" list and `p
 Show the developer the overview and ask them to correct the cards. They know the project: a card they
 corrected is worth more than one you wrote.
 
-## 3. The mode
+## 3. Confirm the mode
 
-Decide it now that you have read the repos, not before. `muster mode` prints what the repos have of their
-own.
-
-- `setup`: the project has little or no workflow of its own. Muster brings one.
-- `vigilant`: the project has its own workflow, or the repos are not the developer's to shape. Muster
-  follows it and changes nothing tracked in a repo.
-
-Recommend one with the evidence from the cards, ask, then `muster mode setup` or `muster mode vigilant`.
-Changing the mode rewrites which skills the tools get; that is expected.
+Now that the repos are read, say in two lines whether the cards support the mode chosen in step 2, with
+the evidence (the workflow the repos document, who owns them). Change it only if the developer says so:
+`muster mode <mode>`. Nothing has to be read again after a change: the workflow profile is already written.
 
 ## 4. What the project needs to run
 
@@ -108,8 +114,11 @@ repo's own scripts, never from you.
 3. Show the developer the list you would save, with each check's level and why. Levels: `fast` (lint,
    types, unit tests: before a small task lands) and `full` (builds, slow suites: before a larger one).
 4. `muster propose <repo> --write`, then correct `project/muster.json` to match what you decided: remove
-   what was dropped, and add to each check its `"timeout"` in seconds (about three times the time you
-   measured, never a guess) and its `"needs"` and `"fix"` where it has a need.
+   what was dropped, and add to each check its `"needs"` and `"fix"` where it has a need. Then
+   Checks that share something and must not run at the same time (one test database, one port) get the
+   same `"lock": "<name>"`: the second waits for the first, across repos and tasks. Then
+   `muster check time <repo>` runs each check once, alone, and writes its `"timeout"`: three times the
+   measured run, never under a minute, never a guess.
 5. `muster check verify`, then `muster check <repo> --level full`. The setup of a repo's checks is done
    when the full run passes, or when every line that is not a pass is one the developer has seen and
    accepted, with the reason written in the card.
@@ -190,8 +199,11 @@ Ask only for what the repos do not already settle, and write each with its sourc
 
 ## 8. Finish
 
-1. `muster setup done`. It refuses while a repo has no working branch or no card, or while a proposed
-   role is neither added nor turned down, and says which.
+1. `muster setup done`. It refuses, and says which, while a repo has no working branch, no card, no
+   saved checks or no full pass of them at its commit; while a proposed role is neither added nor turned
+   down; or while a role follows a skill the workspace does not have. A repo that really goes on without
+   checks, or without a full pass yet, needs the developer's reason: `muster setup accept checks:<repo>
+   --reason "..."` or `pass:<repo>`. Never accept one for them.
 2. `muster status` and `muster setup status`.
 3. Tell the developer, in a short list: what is set up; what is not, and why; what waits on them
    (the open points, a runtime to install, a finding in a repo). Then they can give a task, in one
