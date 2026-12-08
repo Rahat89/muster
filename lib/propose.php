@@ -39,8 +39,37 @@ function proposal(string $dir): array
     $both = $composer !== null && $package !== null;
     $browser = fn (string $name, string $command): bool => (bool) preg_match('/e2e|playwright|cypress|puppeteer|browser/i', "$name $command");
 
+    // The install commands the repo's own hosted checks use, flags included: what is proven to work there.
+    $ci = '';
+    foreach (glob("$dir/.github/workflows/*.y*ml") ?: [] as $file) {
+        $ci .= "\n# " . substr($file, strlen($dir) + 1) . "\n" . file_get_contents($file);
+    }
+    $ciForm = function (string $install) use ($ci): ?array {
+        // The same command with extra flags, as a workflow runs it: "npm ci" there as "npm ci --ignore-scripts".
+        if (!preg_match('~^\s*(?:-\s*)?(?:run:\s*)?(' . preg_quote($install, '~') . '(?:[ \t]+--[\w=-]+)+)[ \t]*$~m', $ci, $m, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+        preg_match_all('~^# (\S+)$~m', substr($ci, 0, $m[1][1]), $files);
+        return [trim($m[1][0]), end($files[1]) ?: 'the hosted workflow'];
+    };
+    // PHP tests that only run inside a container the repo starts (wp-env): the plain Composer script cannot run here.
+    $insideEnv = null;
+    foreach ($package['scripts'] ?? [] as $name => $command) {
+        if (preg_match('/wp-env\b.*\bphpunit|\bphpunit\b.*wp-env/', (string) $command)) {
+            $insideEnv = (string) $name;
+            break;
+        }
+    }
+
     if ($composer !== null) {
-        $p['setup'][] = ['composer install', is_file("$dir/composer.lock") ? 'composer.lock' : 'composer.json (no composer.lock is committed)'];
+        $form = $ciForm('composer install');
+        $p['setup'][] = [$form[0] ?? 'composer install', ($form ? "{$form[1]} runs it this way; " : '') . (is_file("$dir/composer.lock") ? 'composer.lock' : 'composer.json (no composer.lock is committed)')];
+        foreach (['post-install-cmd', 'post-autoload-dump', 'post-update-cmd'] as $hook) {
+            if (!empty($composer['scripts'][$hook])) {
+                $what = implode(' && ', (array) $composer['scripts'][$hook]);
+                $p['notes'][] = "`composer install` also runs this repo's own `$hook` script ($what). Read it before installing: if it writes or deletes files inside the repo, the install changes tracked files" . (preg_match('/\brm\b|\bcp\b|\bmv\b|>|build|generate|dump/i', $what) ? ', and this one looks like it does' : '') . '.';
+            }
+        }
         foreach ($composer['scripts'] ?? [] as $name => $command) {
             $text = is_array($command) ? implode(' && ', $command) : (string) $command;
             if (str_starts_with((string) $name, 'pre-') || str_starts_with((string) $name, 'post-')) {
@@ -48,10 +77,12 @@ function proposal(string $dir): array
             }
             if ($browser((string) $name, $text)) {
                 $p['left'][] = ["composer $name", 'a browser suite is run by the test step, never as a gate'];
-            } elseif (isset(GATE_SCRIPTS[$name])) {
+            } elseif ($insideEnv !== null && preg_match('/^test(:unit)?$/', (string) $name) && preg_match('/^(vendor\/bin\/)?phpunit\b/', $text)) {
+                $p['left'][] = ["composer $name", "a duplicate that cannot run here: the PHP tests run inside wp-env in this repo (package.json scripts.$insideEnv)"];
+            } elseif (isset(GATE_SCRIPTS[$name]) || preg_match('/^lint:[\w:-]+$/', (string) $name)) {
                 $gate = $both && isset($package['scripts'][$name]) ? "php-$name" : (string) $name;
                 $gate = (string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $gate);
-                $p['gates'][] = [$gate, GATE_SCRIPTS[$name], "composer $name", "composer.json scripts.$name", true];
+                $p['gates'][] = [$gate, GATE_SCRIPTS[$name] ?? 'fast', "composer $name", "composer.json scripts.$name", true];
             } else {
                 $p['left'][] = ["composer $name", 'its name does not say it is a check'];
             }
@@ -73,14 +104,21 @@ function proposal(string $dir): array
             $p['notes'][] = "{$in}package.json has no lock file beside it, so no install command is proposed: an install without a lock file is not repeatable.";
         } else {
             [$install, $lock] = INSTALLS[$manager];
-            $p['setup'][] = [$sub === '' ? $install : ['npm' => "npm ci --prefix $sub", 'pnpm' => "pnpm --dir $sub install --frozen-lockfile", 'yarn' => "yarn --cwd $sub install --frozen-lockfile", 'bun' => "bun install --frozen-lockfile --cwd $sub"][$manager], $in . $lock];
+            $form = $ciForm($sub === '' ? $install : "$install --prefix $sub") ?? ($sub === '' ? null : $ciForm($install));
+            if ($form !== null && $sub === '') {
+                $install = $form[0];
+                $lock = "{$form[1]} runs it this way; $lock";
+            }
+            $flags = $form !== null && $sub !== '' ? trim(substr($form[0], strlen(INSTALLS[$manager][0]))) : '';
+            $flags = trim((string) preg_replace('/--prefix[ =]\S+/', '', $flags));
+            $p['setup'][] = [$sub === '' ? $install : ['npm' => "npm ci --prefix $sub", 'pnpm' => "pnpm --dir $sub install --frozen-lockfile", 'yarn' => "yarn --cwd $sub install --frozen-lockfile", 'bun' => "bun install --frozen-lockfile --cwd $sub"][$manager] . ($flags !== '' ? " $flags" : ''), ($flags !== '' ? "{$form[1]} runs it with $flags; " : '') . $in . $lock];
         }
         $runner = $manager ?? 'npm';
         $at = $sub === '' ? '' : ['npm' => " --prefix $sub", 'pnpm' => " --dir $sub", 'yarn' => " --cwd $sub", 'bun' => " --cwd $sub"][$runner];
         foreach ($pkg['scripts'] ?? [] as $name => $command) {
             $name = (string) $name;
             $run = $name === 'test' ? "$runner$at test" : ($runner === 'npm' ? "npm$at run $name" : "$runner$at $name");
-            $level = GATE_SCRIPTS[$name] ?? null;
+            $level = GATE_SCRIPTS[$name] ?? (preg_match('/^lint:[\w:-]+$/', $name) ? 'fast' : null);
             if ($level === null && !preg_match('/(^|:)(watch|coverage|ui|update|fix|list|graph|debug|destroy|up|down|setup|start|status|run)$/', $name)) {
                 // A named suite needs something the plain tests do not; a named check is one rule.
                 $level = preg_match('/^test:[\w-]+$/', $name) ? 'full' : (preg_match('/^check:[\w:-]+$/', $name) ? 'fast' : null);

@@ -9,6 +9,20 @@ You are the orchestrator for one task. You hold the brief and the results; the b
 testing can be done by you or by the project's roles (`muster role list`). One task has one run folder,
 `runs/<date>-<slug>/`, and everything about it is written there, so the task survives a lost conversation.
 
+## In a vigilant workspace
+
+`muster mode` says which mode this is. In vigilant mode the loop below is the same, with the
+`follow-project` skill on top: no tooling file is added to a repo, and steps 2, 7 and 8 are done by the
+repo's own workflow (its branch names, its commit rules, its way of landing a change). Read
+`project/workflow.md` before the first step.
+
+## Whose rule wins
+
+This skill is the procedure. How this project does a step is the project's: the "Practice in this project"
+lines of your role file (`muster practice <repo>` prints the same), the role's own notes, `project/rules.md`,
+and in a vigilant workspace `project/workflow.md`. Where one of those and a default written in this skill
+differ, the project wins. This skill names a practice key and no value of its own.
+
 ## Before the loop
 
 - Read the decision ledger: `muster decision list --status open`. A task that touches an open decision
@@ -16,7 +30,8 @@ testing can be done by you or by the project's roles (`muster role list`). One t
   built on, and you flag any work that would be costly to reverse.
 - Read `muster gate`. It says what stands between a change and the shared branch in this project. Never
   assume a pull request: some projects commit directly behind local checks.
-- Read `project/handoff.md` for the current state, and `project/done.md` for what every task must meet.
+- Read the current state from the file the project's practice names (`handoff`; `muster practice`), and
+  `project/done.md` for what every task must meet.
 
 ## The loop
 
@@ -26,8 +41,8 @@ testing can be done by you or by the project's roles (`muster role list`). One t
 | 2 | Build: set the repo up, tests first, then the code, on the task's branch | `muster prepare <repo>`, then `build-task`, by the `build-<repo>` role when the project has one |
 | 3 | Check: the repo's own lint, type, test and build commands, at the level the task needs, in each of its repos | `muster check --task <slug>` |
 | 4 | Review: the diff against the brief, by someone who did not write it | `review-task`, by the `review` role |
-| 5 | Test: the change as a user or a client meets it | `muster env up <slug>`, then `qa-task`, by the `qa-<repo>` role |
-| 6 | Report: one page with the decision first | `muster report <slug>` |
+| 5 | Test: the change as a user or a client meets it | start the product the way practice says (`product_start`), then `qa-task`, by the `qa-<repo>` role |
+| 6 | Report: one page with the decision first, handed over as the address it prints | `muster report <slug>` |
 | 7 | The merge gate: what `muster gate` says for this project | the repo's own rules |
 | 8 | Close: remove what the task started, say what state things are in | below |
 
@@ -98,9 +113,9 @@ checkout's packages to another checkout's: an install in one would change both.
 
 ## The merge gate
 
-Before the gate, every repo of the task needs a pass of its check set at its current commit: `fast` for a
-trivial or small task, `full` for anything else and for anything risky. `muster gate --task <slug>` looks
-that up and exits 1 when a repo has none. A pass on another commit, a pass with uncommitted changes in
+Before the gate, every repo of the task needs a pass of its check set at its current commit: `full` for a
+standard or large task and for anything risky, and for a trivial or small one the level the project's
+practice gives (`check_gate_small`). `muster gate --task <slug>` names the level, looks the pass up and exits 1 when a repo has none. A pass on another commit, a pass with uncommitted changes in
 the tree, and a pass from before the repo's gates changed do not count. Run `muster check --task <slug>`
 and read the lines:
 

@@ -234,7 +234,7 @@ function panel_data(string $ws, array $config, array $opts): array
         $current['merged'] = task_merged($ws, $config, $run);
         $connected = connected_state($config, $run);
         $current['connected'] = $connected === null ? null : ['ok' => $connected[0], 'text' => $connected[1]];
-        $need = needed_level($run);
+        $need = needed_level($run, $config);
         foreach ($current['repos'] as $repo) {
             $cwd = repo_entry($config, (string) $repo) === null ? null : task_checkout($ws, $config, (string) $repo, $run);
             if ($cwd === null || !is_dir($cwd)) {
@@ -287,6 +287,7 @@ function panel_data(string $ws, array $config, array $opts): array
 
     return [
         'project' => $config['name'] ?? null, 'mode' => mode_of($config), 'generated' => date('c'),
+        'setup_project' => $config['setup_project']['state'] ?? null,
         'reading' => ['state' => $reading['state'], 'started' => $reading['started'] ?? null, 'reason' => $reading['reason'] ?? null, 'required' => !empty($config['read']['required'])],
         'current' => $current, 'waiting' => $waiting, 'checks' => $checks, 'sites' => $sites, 'tasks' => $tasks,
         'repos' => array_map(fn ($repo) => panel_repo($ws, $repo), array_values($config['repos'] ?? [])),
@@ -312,6 +313,10 @@ function panel_text(array $p, bool $color): string
     $lines = [$c('1', 'MUSTER') . '  ' . ($p['project'] ?? '') . $dim('  ' . $p['mode'] . ' mode, ' . date('H:i:s')), ''];
 
     $reading = $p['reading'];
+    if ($p['setup_project'] === 'pending') {
+        $lines[] = $c('1;31', 'PROJECT NOT SET UP') . $dim('  no task can start before it. Say to your coding tool: ' . SETUP_SENTENCE);
+        $lines[] = '';
+    }
     if ($reading['state'] === 'running') {
         $lines[] = $c('1;33', 'READING THE PROJECT') . $dim('  since ' . date('H:i', (int) strtotime((string) $reading['started'])) . '. No task can start until it is done: muster read status');
         $lines[] = '';

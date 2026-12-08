@@ -24,18 +24,18 @@ const TOOL_ALIASES = ['antigravity' => 'gemini', 'agy' => 'gemini'];
 const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) only in a folder it trusts: answer its trust question on first open, or run `codex exec --trust` here once. Without that it ignores them and says nothing. Its hooks (.codex/hooks.json, which keep the panel\'s step current) run only after you approve them once inside Codex: type /hooks there.';
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
-    'init' => 'create a workspace in this folder. With no flags it asks everything, one question at a time (the repos, each one\'s working branch, the mode, the tools, the checks, the roles) and ends by offering to read the project in the background; --wizard does the same anywhere. With flags it asks nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --no-clone, --dir',
+    'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
-    'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--model <tool>=<id>] [--effort <level>] (written as an agent file for each tool of the workspace), role remove <name>, role list',
+    'role' => 'add, remove or list the project\'s roles: role add <role> [--repo <repo>] [--alias <name>] [--model <id>] [--model <tool>=<id>] [--effort <level>] (written as an agent file for each tool of the workspace), role remove <name>, role list; role brief <name> prints the reading brief for that role\'s notes (project/roles/<name>.md): what to read, the questions for its kind of role, how to write it; role check [<name>] [--json] says whether the notes exist, are long enough to work from, give a source on every line, and cite lines that still exist',
     'prepare' => 'run a repo\'s setup commands (installs) so its checks and commit hooks can work: prepare [<repo>] [--dir-repo <folder>]',
-    'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red',
+    'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red; check time <repo> [<gate>] runs each gate once and writes its "timeout" (three times the measured run, never under a minute); check baseline <repo> <gate> --match "<pattern>" [--from-log] records how many findings a gate that is already red has (--from-log counts from the last log and does not run it again); a gate with "lock": "<name>" never runs at the same time as another gate with that lock',
     'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--type fix|change|feature|refactor] [--risky]',
-    'report' => 'build a run\'s report page from its report files and print the decision: report <slug>',
+    'report' => 'build a run\'s report page from its report files and print the decision and the page\'s address: report <slug> [--plain "<what was found, in plain words>"]. Screenshots named in a report file ("shots") are shown in the page. With no run: the index of every run (runs/index.html). The page server is started when it is not running',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
-    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor',
+    'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor. The site\'s settings are "env" in project/muster.json; every key is described in docs/ENV.md of Muster, and env doctor checks the machine and the settings before the first task',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
     'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>] [--no-clone], or --remove. Installed packages (node_modules, vendor) are cloned from the main checkout when the lock file is the same, so no install is needed and the checkout stays small',
     'propose' => 'setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose <repo> [--write]',
@@ -43,21 +43,24 @@ const COMMANDS = [
     'consumers' => 'a project with several repos: look for what a task changes (an endpoint, a field, a hook, a setting) in every repo, and rule on each repo outside the task that uses it: consumers <slug> search "<name>"; consumers <slug> verdict <repo> "<name>" <not-affected|affected|unknown> --evidence "<proof>"; consumers <slug> none --reason "<why nothing leaves the repo>"; the gate needs it for every task above trivial',
     'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
     'mode' => 'the workspace\'s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it',
-    'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source',
-    'context' => 'what to read before working in the named repos, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
+    'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source. A source is a file and line in backticks (`docs/x.md:12`), a commit (`commit 1a2b3c4`), a command that was run, or the developer',
+    'practice' => 'how this project does the steps a skill would otherwise guess (check level before a handover and before the gate, who pushes, the state file, commit shape and format, how the product is started), each with its source: practice [<repo>] [--json]; practice set <key> <value> --source "<file>:<line>"|"commit <hash>"|developer [--repo <repo>]; practice keep [<key>] (the developer keeps Muster\'s default); practice unset <key> [--repo <repo>]. The skills name the key and no value; role files carry the values',
+    'context' => 'what to read before working in the named repos, their practice, their gates and the merge gate: context --repo <repo> [--repo <repo>]',
     'gate' => 'what stands between a change and the shared branch in this project (its "merge_gate"), and the open decisions; gate --task <slug> also says whether the task\'s repos have the pass they need at HEAD, and exits 1 when not',
     'template' => 'write a project file that is missing, from its template: template decisions|done|handoff|rules',
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
-    'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N]',
+    'link' => 'the address of a page, an image, a film or a Markdown file under runs/ or project/, as one line to click: link <path>',
+    'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N] in the foreground; serve status; serve stop (the server a report started). A Markdown file is served as a page, ?raw gives the file',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
+    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup fleet [--json] (the roles proposed for this project, each added, turned down or missing; --skip <name> --reason "<why>" turns one down); setup bench (the state of the bench: the test site, a headless browser, each repo\'s own start line); setup bench run (starts the test site once and stops it, looks for a headless browser, records both); setup bench record <part> ok|failed|not-available --note "<what was seen>"; setup done (refused while the bench was never tried, while a repo has no working branch, no card, no saved checks or no full pass of them at its commit, while a proposed role is neither added nor turned down, or a role follows a skill the workspace lacks); setup accept checks:<repo>|pass:<repo>|role:<name> --reason "<why>" (the developer goes on without that one). No task starts while the setup is pending',
     'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
     'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks and marks the ones whose branch is merged; task close <slug> stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task ("cleanup": "auto" in project/muster.json does that whenever a task starts or the list is shown)',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect|correction], pattern check <key> --guard "<test or gate>" --failing "<line>" (a correction given twice needs a check), pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
-    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used',
+    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used; skill compared <name> records that a project skill which replaces a core skill was compared with the core\'s copy as it is now (update says BEHIND until then)',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture; audit record <slug> "<title>": a private finding file in the run folder; audit records <slug>: which records have a part unfilled',
     'self-update' => 'update the installed Muster core',
@@ -77,6 +80,8 @@ require_once __DIR__ . '/tasksite.php';
 require_once __DIR__ . '/panel.php';
 require_once __DIR__ . '/video.php';
 require_once __DIR__ . '/read.php';
+require_once __DIR__ . '/setup.php';
+require_once __DIR__ . '/practice.php';
 
 class Stop extends \Exception
 {
@@ -145,7 +150,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -404,7 +409,7 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
 
     if (!$check) {
         ksort($generated);
-        write_json("$ws/muster.lock", ['muster' => version(), 'tools' => array_values($tools), 'generated' => $generated]);
+        write_json("$ws/muster.lock", ['muster' => version(), 'tools' => array_values($tools), 'generated' => $generated] + array_intersect_key($lock, ['overrides' => 1]));
     }
     return $report;
 }
@@ -469,9 +474,9 @@ function cmd_init(array $opts): int
     if (is_file("$ws/project/muster.json")) {
         stop("$ws is already a Muster workspace (project/muster.json exists). Use `muster update`.");
     }
-    // With no flags at a terminal, or with --wizard, everything is asked.
+    // With no flags at a terminal (or with --wizard): the repo links, then the coding tool, where the setup happens.
     if (!empty($opts['wizard']) || (interactive() && !array_diff(array_keys($opts), ['dir']))) {
-        return wizard_init($ws, $opts);
+        return ask_init($ws, $opts);
     }
 
     $repos = $opts['repo'] ?? [];
@@ -527,8 +532,8 @@ function cmd_init(array $opts): int
         out('Not given, left empty in project/muster.json: ' . implode(', ', $missing) . ' link');
     }
     out($mode === 'vigilant'
-        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: open your coding tool here and run the read-project skill; it fills project/workflow.md.'
-        : 'Next: open your coding tool in this folder and run the setup skill.');
+        ? 'Vigilant mode: nothing was added to the project\'s repos. Next: open your coding tool in this folder and say: ' . SETUP_SENTENCE
+        : 'Next: open your coding tool in this folder and say: ' . SETUP_SENTENCE);
     return 0;
 }
 
@@ -544,10 +549,67 @@ function cmd_update(array $opts): int
     foreach (missing_project_files($ws) as $name => $rel) {
         out("missing  $rel (yours to keep; create it with: muster template $name)");
     }
+    foreach (skill_overrides($ws, !$check) as $line) {
+        out($line);
+    }
+    // A project set up with an older Muster: say what setup asks for now, so nobody has to start again.
+    $behind = ($config['setup_project']['state'] ?? null) === 'done' ? setup_missing($ws, $config) : [];
+    if ($behind) {
+        out('Since this project was set up, Muster\'s setup asks for more:');
+        foreach ($behind as $line) {
+            out("  - $line");
+        }
+        out('Nothing has to be started again. Open your coding tool here and say: ' . SETUP_UPDATE_SENTENCE);
+    }
     $v = version();
     out($report ? '' : 'Nothing to change.');
     out(($check ? 'Checked against' : 'Now on') . " Muster {$v['version']}" . ($v['commit'] ? " ({$v['commit']})" : '') . ($check && $report ? '. Nothing was written.' : '.'));
     return 0;
+}
+
+/** One mark for a core skill's content, to tell whether it changed. */
+function core_skill_mark(string $name): ?string
+{
+    $dir = core_dir() . "/skills/$name";
+    if (!is_file("$dir/SKILL.md")) {
+        return null;
+    }
+    $all = '';
+    foreach (files_in($dir) as $rel => $abs) {
+        $all .= $rel . "\0" . file_get_contents($abs) . "\0";
+    }
+    return hash('sha256', $all);
+}
+
+/**
+ * A project skill with a core skill's name replaces it, and so stops receiving the core's changes. The
+ * core's mark is kept from when the two were last compared; when it differs, the copy is behind.
+ */
+function skill_overrides(string $ws, bool $write): array
+{
+    $lock = read_json("$ws/muster.lock");
+    $seen = (array) ($lock['overrides'] ?? []);
+    $lines = [];
+    $now = [];
+    foreach (all_skills($ws) as $name => $skill) {
+        $mark = $skill['source'] === 'project' ? core_skill_mark($name) : null;
+        if ($mark === null) {
+            continue;
+        }
+        if (!isset($seen[$name])) {
+            $lines[] = "override project/skills/$name replaces the core skill of that name. It no longer receives the core's changes; update says here when the core's copy changes.";
+            $now[$name] = $mark;
+        } elseif ($seen[$name] !== $mark) {
+            $lines[] = "BEHIND   project/skills/$name replaces a core skill that has changed since the two were last compared. Compare: diff -u " . core_dir() . "/skills/$name/SKILL.md project/skills/$name/SKILL.md. Take over what applies, then: muster skill compared $name";
+            $now[$name] = $seen[$name];
+        } else {
+            $now[$name] = $mark;
+        }
+    }
+    if ($write && $now !== $seen && is_file("$ws/muster.lock")) {
+        write_json("$ws/muster.lock", ['overrides' => $now] + $lock);
+    }
+    return $lines;
 }
 
 /** The coding tools of an existing workspace: any of them can be added or taken away at any time. */
@@ -648,10 +710,19 @@ function main(array $argv): int
     try {
         use_timezone(null);
         $opts = parse_args(array_slice($argv, 2));
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read'], true)) {
+        // Help for one command: `muster <command> --help`, `-h`, or `muster help <command>`. It never runs the command.
+        $helpFor = $command === 'help' ? ($opts['_'][0] ?? null) : (!empty($opts['help']) || in_array('-h', $opts['_'] ?? [], true) ? $command : null);
+        if ($helpFor !== null) {
+            if (!isset(COMMANDS[$helpFor])) {
+                stop("unknown command: $helpFor. See: muster help", 2);
+            }
+            out("muster $helpFor: " . COMMANDS[$helpFor]);
+            return 0;
+        }
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
-        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read'], true) ? null : watch_start($opts);
+        $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
         switch ($command) {
             case 'mode':
                 return cmd_mode($opts);
@@ -661,6 +732,8 @@ function main(array $argv): int
                 return cmd_step($opts);
             case 'panel':
                 return cmd_panel($opts);
+            case 'setup':
+                return cmd_setup($opts);
             case 'read':
                 return cmd_read($opts);
             case 'video':
@@ -679,6 +752,8 @@ function main(array $argv): int
                 return cmd_consumers($opts);
             case 'invariants':
                 return cmd_invariants($opts);
+            case 'practice':
+                return cmd_practice($opts);
             case 'workflow':
                 return cmd_workflow($opts);
             case 'context':
@@ -714,6 +789,8 @@ function main(array $argv): int
                 return cmd_gate($opts);
             case 'page':
                 return cmd_page($opts);
+            case 'link':
+                return cmd_link($opts);
             case 'serve':
                 return cmd_serve($opts);
             case 'task':

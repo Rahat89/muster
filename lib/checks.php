@@ -20,6 +20,26 @@ namespace Muster;
 const CHECK_LEVELS = ['quick' => 0, 'fast' => 1, 'full' => 2];
 const DEFAULT_GATE_LIMIT = 1800;
 
+/**
+ * The variables of the workspace's own .env file, handed to every check. What a check needs from this
+ * machine (a database address, a local key) lives there: the file is never committed, and Muster never
+ * prints a value from it.
+ */
+function workspace_env(string $ws): array
+{
+    $env = [];
+    foreach (explode("\n", (string) @file_get_contents("$ws/.env")) as $line) {
+        if (preg_match('/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/', $line, $m)) {
+            $value = $m[2];
+            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
+                $value = substr($value, 1, -1);
+            }
+            $env[$m[1]] = $value;
+        }
+    }
+    return $env;
+}
+
 function gate_level(array $gate): string
 {
     $level = $gate['level'] ?? (!empty($gate['slow']) ? 'full' : 'fast');
@@ -201,9 +221,24 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             continue;
         }
 
+        // Gates that share something (one test database, one port) name the same lock and never overlap,
+        // across repos, tasks and sessions: the second waits for the first.
+        $held = null;
+        if (!empty($gate['lock']) && preg_match('/^[A-Za-z0-9._-]+$/', (string) $gate['lock'])) {
+            @mkdir("$ws/runs/checks", 0777, true);
+            $held = fopen("$ws/runs/checks/.lock-{$gate['lock']}", 'c');
+            if ($held !== false && !flock($held, LOCK_EX | LOCK_NB)) {
+                out("      waiting: another check holds the lock \"{$gate['lock']}\"");
+                flock($held, LOCK_EX);
+            }
+        }
         $start = microtime(true);
-        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, !empty($opts['__env']) ? array_merge(getenv(), $opts['__env']) : null);
+        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
         $seconds = microtime(true) - $start;
+        if (is_resource($held)) {
+            flock($held, LOCK_UN);
+            fclose($held);
+        }
         $note = '';
         if ($code === 124) {
             $outcome = 'timeout';
@@ -292,9 +327,21 @@ function verify_gates(string $ws, array $config, ?string $only = null): array
 }
 
 /** The level a task must have passed at before its merge gate. */
-function needed_level(array $run): string
+function needed_level(array $run, array $config = [], ?string &$why = null): string
 {
-    return in_array($run['size'] ?? 'standard', ['trivial', 'small'], true) && empty($run['risky']) ? 'fast' : 'full';
+    $why = null;
+    if (!in_array($run['size'] ?? 'standard', ['trivial', 'small'], true) || !empty($run['risky'])) {
+        return 'full';
+    }
+    // What a small task needs is the project's practice; where the task's repos differ, the stricter one.
+    foreach ((array) ($run['repos'] ?? [null]) as $repo) {
+        $p = practice_for($config, $repo === null ? null : (string) $repo)['check_gate_small'];
+        if ($p['value'] === 'full') {
+            $why = 'the project\'s practice asks for the full set at any size: ' . $p['source'];
+            return 'full';
+        }
+    }
+    return 'fast';
 }
 
 function cmd_check(array $opts): int
@@ -327,6 +374,43 @@ function cmd_check(array $opts): int
         return $ok ? 0 : 1;
     }
 
+    if (($args[0] ?? null) === 'time') {
+        // Measure a gate and write its time limit: three times the measured run, never under a minute.
+        $repo = $known($args[1] ?? null);
+        $cwd = "$ws/" . repo_entry($config, $repo)['path'];
+        $done = 0;
+        foreach ($config['checks'][$repo] ?? [] as $i => $gate) {
+            if (isset($args[2]) && ($gate['name'] ?? null) !== $args[2]) {
+                continue;
+            }
+            $done++;
+            if (!empty($gate['needs']) && run(['sh', '-c', (string) $gate['needs']], $cwd, 120)[0] !== 0) {
+                out(sprintf('  %-24s not timed: its precondition is not met (%s)', $gate['name'], $gate['needs']));
+                continue;
+            }
+            $log = "$ws/runs/checks/$repo/{$gate['name']}.log";
+            if (!is_dir(dirname($log))) {
+                mkdir(dirname($log), 0777, true);
+            }
+            $start = microtime(true);
+            $code = run_logged((string) $gate['run'], $cwd, $log, DEFAULT_GATE_LIMIT, false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
+            $seconds = microtime(true) - $start;
+            if ($code === 124) {
+                out(sprintf('  %-24s not timed: it did not finish in %d seconds', $gate['name'], DEFAULT_GATE_LIMIT));
+                continue;
+            }
+            $timeout = max(60, (int) ceil($seconds * 3));
+            $config['checks'][$repo][$i]['timeout'] = $timeout;
+            out(sprintf('  %-24s ran %.1fs (exit %d): timeout %d seconds', $gate['name'], $seconds, $code, $timeout));
+        }
+        if ($done === 0) {
+            stop(isset($args[2]) ? "$repo has no gate called {$args[2]}" : "$repo has no checks saved", 2);
+        }
+        save_config($ws, $config);
+        out('Written to project/muster.json. Time a gate alone: one measured while another suite runs is too long.');
+        return 0;
+    }
+
     if (($args[0] ?? null) === 'baseline') {
         $repo = $known($args[1] ?? null);
         $gateName = $args[2] ?? stop('which gate? muster check baseline <repo> <gate> [--match "<pattern that counts one finding per line>"]', 2);
@@ -340,8 +424,24 @@ function cmd_check(array $opts): int
             if (!is_dir(dirname($log))) {
                 mkdir(dirname($log), 0777, true);
             }
-            run_logged((string) $gate['run'], $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
+            if (!empty($opts['from-log'])) {
+                // Count from the run that is already there: a long suite is not run a second time for a number.
+                if (!is_file($log)) {
+                    stop("there is no log of $repo/$gateName yet ($log). Run it first: muster check $repo");
+                }
+                $code = null;
+            } else {
+                // Run it exactly as `muster check` does: the same precondition, the same environment.
+                if (!empty($gate['needs']) && run(['sh', '-c', (string) $gate['needs']], $cwd, 120)[0] !== 0) {
+                    stop("baseline $repo/$gateName: its precondition is not met ({$gate['needs']}), so nothing was run or recorded. Fix it with: " . ($gate['fix'] ?? "muster prepare $repo"));
+                }
+                $code = run_logged((string) $gate['run'], $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
+            }
             $count = (int) preg_match_all('~' . str_replace('~', '\~', $match) . '~m', (string) file_get_contents($log));
+            if ($count === 0 && $code !== null && $code !== 0) {
+                // A gate that broke before it tested anything has no findings to count: 0 would hide every real one.
+                stop("baseline $repo/$gateName: the gate failed (exit $code) with no finding that matches, so it did not get far enough to count. Nothing was recorded. Read the log: " . substr($log, strlen($ws) + 1));
+            }
             $config['checks'][$repo][$i]['baseline'] = ['count' => $count, 'match' => $match, 'date' => date('Y-m-d'), 'commit' => head_state($cwd)['short']];
             save_config($ws, $config);
             out("baseline $repo/$gateName: $count finding" . ($count === 1 ? '' : 's') . ' recorded in project/muster.json. The gate now fails only when it finds more. Lowering the number is an ordinary change to that file.');
@@ -363,7 +463,7 @@ function cmd_check(array $opts): int
             stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo> [--repo <repo>]", 2);
         }
         if (!isset($opts['level']) && empty($opts['quick'])) {
-            $level = needed_level($task);
+            $level = needed_level($task, $config);
         }
     } elseif (isset($opts['run'])) {
         $runDir = find_run($ws, (string) $opts['run']) ?? stop("no run called {$opts['run']}. Create it with: muster run {$opts['run']}", 2);
@@ -376,7 +476,7 @@ function cmd_check(array $opts): int
     $repos = $task !== null ? array_map($known, $task['repos']) : ($only !== null ? [$only] : array_keys($checks));
     $repos = array_values(array_filter($repos, fn ($r) => !empty($checks[$r])));
     if (!$repos) {
-        out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup skill proposes them from the repo cards.');
+        out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup-project skill proposes them from the repo cards.');
         return 0;
     }
     if (isset($opts['dir-repo']) && count($repos) !== 1) {

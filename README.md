@@ -29,8 +29,8 @@ full guide, and every command).
   Postgres. Several tasks can run side by side, each with its own checkout, site and database.
 - **Secrets and security.** A commit guard and a history scan (gitleaks), pattern rules for PHP and
   JavaScript, and an audit skill that asks for proof with every finding.
-- **Two modes.** `setup` brings a full flow to a project that has none. `vigilant` follows a project that
-  already has its own workflow and changes no tracked file in it.
+- **Two modes.** `setup` brings a full flow to a project that has none. `vigilant` adds no tooling file to
+  the repos and finishes work by their own workflow. The skills and the fleet of roles are the same in both.
 
 ## Install
 
@@ -47,15 +47,17 @@ muster version
 
 ```
 mkdir ~/Sites/my-project-workspace && cd ~/Sites/my-project-workspace
-muster init --name my-project --repo <git link> --repo <git link>
+muster init
 ```
 
-Then open your coding tool in that folder and say **"set up this project"**. It reads the repos, writes the
-cards, proposes the checks and the test site, and you approve each part. Add `--mode vigilant` for a
-project that already has its own workflow.
+`muster init` asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex.
+The setup happens there, with you: the tool finds each repo's working branch, reads the repos, works out
+what the project needs to run, tries each check before saving it, and asks you one question at a time
+where the repos do not settle something. A script cannot make those calls; a tool that reads the code
+can. No task starts before the setup is done.
 
-After that, a task is one sentence to your coding tool. The full walk-through, from a new project to a
-landed change: **[docs/GUIDE.md](docs/GUIDE.md)**.
+After that, a task is one sentence to your coding tool, and the tool runs Muster's commands for you. The
+full walk-through, from a new project to a landed change: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
 ## Any coding tool
 

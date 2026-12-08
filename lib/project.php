@@ -172,9 +172,9 @@ function cmd_gate(array $opts): int
     if (empty($run['repos'])) {
         stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo>", 2);
     }
-    $need = needed_level($run);
+    $need = needed_level($run, $config, $levelWhy);
     out('');
-    out('Checks needed before the gate for ' . basename($dir) . ": $need" . (!empty($run['risky']) ? ' (a risky area always needs the full set)' : ' (size ' . ($run['size'] ?? 'standard, by default') . ')'));
+    out('Checks needed before the gate for ' . basename($dir) . ": $need" . (!empty($run['risky']) ? ' (a risky area always needs the full set)' : ($levelWhy !== null ? " ($levelWhy)" : '') . ' (size ' . ($run['size'] ?? 'standard, by default') . ')'));
     $closed = true;
     foreach ($run['repos'] as $repo) {
         $entry = repo_entry($config, (string) $repo);
@@ -322,8 +322,7 @@ function cmd_page(array $opts): int
     write_file($target, md_to_html((string) file_get_contents($file), substr($file, strlen($ws) + 1)));
     $rel = substr($target, strlen($ws) + 1);
     out("page     $rel");
-    $port = serve_port(read_json("$ws/project/muster.json"));
-    out(port_is_free($port) ? "To read it in a browser, run `muster serve` in another terminal; its address will be http://127.0.0.1:$port/$rel" : "http://127.0.0.1:$port/$rel");
+    out(page_address($ws, $rel));
     return 0;
 }
 
@@ -332,11 +331,130 @@ function serve_port(array $config): int
     return (int) ($config['serve_port'] ?? 8791);
 }
 
+/** Which workspace answers on a port: the page server says so itself. Null when nothing of Muster's is there. */
+function served_root(int $port): ?string
+{
+    $ctx = stream_context_create(['http' => ['timeout' => 1, 'ignore_errors' => true]]);
+    $body = @file_get_contents("http://127.0.0.1:$port/__muster", false, $ctx);
+    return is_string($body) && str_starts_with($body, 'muster ') ? trim(substr($body, 7)) : null;
+}
+
+/**
+ * The port this workspace's pages are served on, with the server started when it is not running. Several
+ * workspaces can serve at once: each takes the first port from its own that is free or already its own.
+ * Null when it could not be started (or MUSTER_NO_AUTOSERVE is set).
+ */
+function ensure_served(string $ws): ?int
+{
+    $first = serve_port(read_json("$ws/project/muster.json"));
+    $mine = sha1($ws);
+    $free = null;
+    for ($port = $first; $port < $first + 10; $port++) {
+        if (served_root($port) === $mine) {
+            return $port;
+        }
+        if ($free === null && port_is_free($port)) {
+            $free = $port;
+        }
+    }
+    if ($free === null || getenv('MUSTER_NO_AUTOSERVE')) {
+        return null;
+    }
+    @mkdir("$ws/runs/panel", 0777, true);
+    $command = 'MUSTER_SERVE_ROOT=' . escapeshellarg($ws) . ' nohup ' . escapeshellarg(PHP_BINARY) . ' -S ' . escapeshellarg("127.0.0.1:$free") . ' ' . escapeshellarg(__DIR__ . '/serve-router.php')
+        . ' > ' . escapeshellarg("$ws/runs/panel/serve.log") . ' 2>&1 & echo $!';
+    $pid = (int) trim((string) shell_exec($command));
+    for ($i = 0; $i < 30 && served_root($free) !== $mine; $i++) {
+        usleep(100000);
+    }
+    if (served_root($free) !== $mine) {
+        return null;
+    }
+    write_json("$ws/runs/panel/serve.json", ['pid' => $pid, 'port' => $free, 'started' => date('c')]);
+    return $free;
+}
+
+/** The address of a page or an image of this workspace, as one line a person can click. */
+function page_address(string $ws, string $rel): string
+{
+    $port = ensure_served($ws);
+    return $port !== null ? "http://127.0.0.1:$port/$rel"
+        : 'http://127.0.0.1:' . serve_port(read_json("$ws/project/muster.json")) . "/$rel" . (getenv('MUSTER_NO_AUTOSERVE') ? '' : "\n(the page server could not be started: run `muster serve` in another terminal)");
+}
+
+/** runs/index.html: every run that has a report page, newest first, with its decision and open findings. */
+function write_runs_index(string $ws): int
+{
+    $rows = '';
+    $count = 0;
+    $dirs = glob("$ws/runs/*", GLOB_ONLYDIR) ?: [];
+    rsort($dirs);
+    foreach ($dirs as $dir) {
+        if (!is_file("$dir/report.html")) {
+            continue;
+        }
+        $run = read_json("$dir/run.json");
+        $name = basename($dir);
+        $decision = (string) ($run['decision'] ?? 'No verdict yet');
+        $rows .= '<tr><td class="dim">' . e(substr($name, 0, 10)) . '</td><td><a href="' . e($name) . '/report.html">' . e(substr($name, 11) ?: $name) . '</a>'
+            . (!empty($run['plain']) ? '<br><span class="dim">' . e($run['plain']) . '</span>' : '') . '</td><td>' . e(implode(', ', (array) ($run['repos'] ?? []))) . '</td>'
+            . '<td class="' . e(strtolower(str_replace(' ', '-', $decision))) . '"><strong>' . e($decision) . '</strong></td><td>' . e((string) ($run['open_findings'] ?? '')) . '</td>'
+            . '<td>' . (is_file("$dir/video/film.mp4") ? 'film' : '') . '</td></tr>';
+        $count++;
+    }
+    $html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Runs</title><style>'
+        . ':root{--bg:#fff;--fg:#1a1a1a;--dim:#666;--line:#ddd;--ship:#1a7f37;--notes:#9a6700;--fix:#cf222e;--none:#57606a}'
+        . '@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--line:#30363d;--ship:#3fb950;--notes:#d29922;--fix:#f85149;--none:#8b949e}}'
+        . 'body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 16px}a{color:inherit}'
+        . 'table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}.dim{color:var(--dim)}'
+        . '.ship{color:var(--ship)}.ship-with-notes{color:var(--notes)}.fix-first{color:var(--fix)}.no-verdict-yet{color:var(--none)}'
+        . '</style></head><body><h1>Runs</h1>'
+        . ($rows === '' ? '<p class="dim">No run has a report page yet.</p>' : '<table><tr><th>Date</th><th>Task</th><th>Repos</th><th>Decision</th><th>Open findings</th><th></th></tr>' . $rows . '</table>')
+        . '<p class="dim">Made by muster report on ' . e(date('Y-m-d H:i T')) . '.</p></body></html>' . "\n";
+    write_file("$ws/runs/index.html", $html);
+    return $count;
+}
+
+/** The address of a page, an image or a Markdown file of the workspace. */
+function cmd_link(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $file = workspace_file($ws, (string) ($opts['_'][0] ?? stop('which file? muster link <path>', 2)));
+    $rel = substr($file, strlen($ws) + 1);
+    $served = ['html', 'md', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'css', 'mp4', 'webm'];
+    if (!preg_match('#^(runs|project)/#', $rel) || preg_match('#(^|/)(env/|\.)#', $rel) || !in_array(strtolower(pathinfo($rel, PATHINFO_EXTENSION)), $served, true)) {
+        stop("$rel is not served: only pages, Markdown, images and films under runs/ and project/ are, and never sign-in details.", 2);
+    }
+    out(page_address($ws, $rel));
+    return 0;
+}
+
 /** Serve the workspace's pages to this machine only. Runs until stopped. */
 function cmd_serve(array $opts): int
 {
     $ws = workspace_dir($opts);
+    $action = $opts['_'][0] ?? null;
+    if ($action === 'stop') {
+        $state = read_json("$ws/runs/panel/serve.json");
+        if (empty($state['pid']) || served_root((int) $state['port']) !== sha1($ws)) {
+            out('No page server of this workspace is running.');
+            return 0;
+        }
+        posix_kill((int) $state['pid'], SIGTERM);
+        @unlink("$ws/runs/panel/serve.json");
+        out("Stopped the page server on port {$state['port']}.");
+        return 0;
+    }
+    if ($action === 'status') {
+        $state = read_json("$ws/runs/panel/serve.json");
+        out(!empty($state['port']) && served_root((int) $state['port']) === sha1($ws) ? "Serving at http://127.0.0.1:{$state['port']}/ since {$state['started']}." : 'No page server of this workspace is running. A report starts it; so does: muster serve');
+        return 0;
+    }
     $port = (int) ($opts['port'] ?? serve_port(read_json("$ws/project/muster.json")));
+    if (served_root($port) === sha1($ws)) {
+        out("Already serving this workspace at http://127.0.0.1:$port/ . Stop it with: muster serve stop");
+        return 0;
+    }
     if (!port_is_free($port)) {
         stop("port $port is in use. If that is an earlier `muster serve`, it is already running; otherwise set \"serve_port\" in project/muster.json.");
     }

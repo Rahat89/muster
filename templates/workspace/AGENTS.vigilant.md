@@ -1,16 +1,23 @@
 # Muster workspace, vigilant mode
 
 This folder is a Muster workspace around a project that already has its own tooling. The project's repos
-are under `repos/`. Muster reads the project, follows it, and adds nothing to it.
+are under `repos/`. Vigilant means one thing: no tooling file is added to or changed in a repo, and
+nothing tracked changes there for Muster's sake. The work itself is done here, in the workspace, the same
+as in any Muster workspace: a task is taken, the developer is asked what is open, it is planned, built,
+reviewed, tested and reported by this workspace's roles and skills. It is finished by the repo's own
+workflow, rules and process.
 
 ## The rules of vigilant mode
 
 1. **Nothing tracked changes in a project repo because of Muster.** No instruction files, skills, agents,
    hooks, config, ignore entries or hosted-check changes. Every `muster` command checks this and exits 3
    when it changed a tracked file. The work a task asks for is the only change you make in a repo.
-2. **The project's rules win.** Its instruction files, decision record and docs are followed as written.
-   The rules at the foot of this block apply only where the project is silent, and never against it. When
-   you follow a project rule that differs from a Muster default, say which one in the task's report.
+2. **The repo's standards are followed where they are good.** Its instruction files, decision record
+   and docs are followed as written. Where the project is silent, the rules at the foot of this block
+   apply. Where a repo practice is weak or wrong, do not copy it and do not quietly replace it: do the
+   stronger thing from the workspace where that changes nothing others see, and tell the developer, with
+   the file and line. When you follow a project rule that differs from a Muster default, say which one in
+   the task's report.
 3. **The project's workflow is the workflow.** `project/workflow.md` holds it as found, each line with its
    source: branch model, commit rules, merge gate, release steps, check commands. Do not introduce a
    branch, a pull request or a review round the project does not use.
@@ -24,14 +31,28 @@ are under `repos/`. Muster reads the project, follows it, and adds nothing to it
 
 ## Where things are
 
+- A project is set up with the `setup-project` skill (say "set up this project"). `muster setup status` says
+  whether it is done; no task starts before it.
 - `project/workflow.md`: the project's workflow as found. `muster workflow` shows what is still unfilled.
+- `muster practice [<repo>]`: how this project does the steps a skill leaves open (check level before a
+  handover and before the gate, who pushes, the state file, commit shape and format, how the product is
+  started), each with its source. A skill names the key; the value is the project's and wins over any default.
 - `project/cards/<repo>.md`: one card per repo. Read the card before opening files in a repo.
 - `project/rules.md`: this workspace's own rules, for what the project does not cover.
 - `runs/<date>-<slug>/`: one folder per task: context, contracts between repos, review files. Not committed.
 
 ## How work is done
 
-- A task runs through the `follow-project` skill. Start with `muster context --repo <repo>`: it names the
+- A task starts with the `plan-task` skill and runs through the `run-task` skill, with the
+  `follow-project` skill on top for the project's own workflow.
+- The core skills, the same in every workspace: `grill-task` settles a task with the developer one
+  question at a time; `orchestrate` runs a job across the roles and repos; `qa-lead` decides what a
+  change needs tested and gives one verdict, and `qa-task` does the testing; `research` prepares a
+  decision; `find-bug` finds the cause of something that is not working and stops at a report;
+  `judge-pr` judges someone else's pull request for the developer only.
+- The fleet (`muster role list`): a build and a QA role per repo, a QA head, a reviewer, a collector and a
+  researcher. What a role must know about this project is in `project/roles/<name>.md`.
+- Start a task with `muster context --repo <repo>`: it names the
   files to read, the gates and the merge gate for that task, and nothing else.
 - The project's own decision record and handoff file are read, and updated in the project's own format
   when its rules say a session must. Muster keeps none of its own beside them.

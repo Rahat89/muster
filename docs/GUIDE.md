@@ -31,57 +31,139 @@ muster version
 | Mode | Use it when | What Muster does |
 |---|---|---|
 | `setup` (the default) | The project has little or no tooling of its own | Brings its own flow: brief, task branch, review, test, pull request |
-| `vigilant` | The project already has a good workflow, or the repos are not yours to shape | Reads the project's workflow and follows it. Changes no tracked file in any repo |
+| `vigilant` | The project already has a good workflow, or the repos are not yours to shape | Adds no tooling file to any repo and changes nothing tracked there. The work is the same as in setup mode, done from the workspace, and finished by the repo's own workflow, rules and process |
 
 `muster mode` in a workspace says what the repos already have and which mode it recommends. `muster mode
 setup` or `muster mode vigilant` changes it later.
 
 ## 4. Start a new project
 
-In a new, empty folder:
+In a new, empty folder, run one command. `muster init` uses the folder you are in; it does not create one,
+and the folder can have any name.
 
 ```
 mkdir ~/Sites/<project>-workspace && cd ~/Sites/<project>-workspace
-muster init --name <project> --repo <git link> --repo <git link>
+muster init
 ```
 
-Add `--mode vigilant` for a project with its own workflow, and `--website`, `--blog`, `--docs` with the
-public links when there are any. The workspace is written for Claude Code, Codex, Gemini and Cursor unless
-you name some with `--tool`.
+This step is small on purpose: it asks for the git link of each repo, clones them, writes the skills for
+all four coding tools, and offers to open Claude Code or Codex. It decides nothing about the project.
+With flags it asks nothing and opens nothing, for scripts: `muster init --name <project> --repo <git
+link> --branch <repo>=<branch> --mode vigilant`.
 
-Then:
+### Set the project up, in your coding tool
 
-1. **Switch each repo to its working branch.** `muster init` checks out the repo's default branch. If work
-   happens on another one (`dev`), check it out once by hand in `repos/<repo>`.
-2. **Open your coding tool in the workspace folder and say "set up this project".** The `setup` skill runs
-   the steps below with you. You approve each part.
+The setup needs judgement, so a coding tool does it with you. If `muster init` did not open one, open
+Claude Code, Codex, Gemini or Cursor in the workspace folder and say **"set up this project"**. The
+`setup-project` skill works through these steps, asks one question at a time where the repos do not
+settle something, and saves nothing it has not tried:
 
-| Step | What happens | Where it lands |
+| Step | What it does | Its tool |
 |---|---|---|
-| Read | Every repo is read, and one fact card is written per repo. Each fact has its file and line | `project/cards/` |
-| Workflow (vigilant) | The project's own branch model, commit rules, merge gate and release steps, as found | `project/workflow.md`, checked with `muster workflow` |
-| Checks | `muster propose <repo>` reads lock files, scripts and Makefiles and prints setup lines and gates. You correct them, then `muster propose <repo> --write` | `project/muster.json` |
-| Time the gates | Each gate is run once and its limit set from the measured time | `"timeout"` per gate |
-| Test site | The project's site recipe: WordPress, Laravel or Node | `"env"` in `project/muster.json` |
-| Merge gate | How a change reaches the shared branch in this project | `"merge_gate"` |
-| Rules and promises | What done means, and what the product must never break | `project/done.md`, `project/invariants.md` |
-| Secret guard | `muster secrets status`, then `muster secrets guard`. In vigilant mode it installs only with `--yes` | each repo's local git hooks |
+| Working branch | Lists each repo's branches, reads what the repo says, asks, checks the branch out and records it as the base | `muster setup branches <repo>`, `muster setup branch <repo> <branch>` |
+| Reads the project | A card per repo, the overview, the feature map; in vigilant mode the project's own workflow | the `read-project` skill |
+| Mode | setup or vigilant, recommended with evidence after the reading | `muster mode` |
+| What the project needs | Runtimes, package managers, services its CI starts, tools its scripts call, an env file; installs packages, can start a service in Docker, asks before changing the machine | `muster setup needs`, `muster prepare` |
+| Checks | The repo's own lint, type, test and build scripts, each run once before it is saved, with a time limit from the measured run and what it needs | `muster propose <repo>`, `muster check` |
+| The fleet | Proposes the roles for this project (a build and a QA role per repo, a QA head, a reviewer, a collector, a researcher), asks which and on which model, writes what each must know about this project (`project/roles/<name>.md`), and proposes the project's own skills | `muster setup fleet`, `muster role add` |
+| The rest | Test site, merge gate, definition of done, first decisions, commit guard | |
+| Finish | Marks the project as set up; refuses while a repo has no working branch or no card, or a proposed role is neither added nor turned down | `muster setup done` |
 
-Finish with:
+- No task starts before the setup is finished. `muster setup status` shows what is missing.
+- What a check needs from your machine (a database address, a local key) goes into the workspace's own
+  `.env`, which is not committed. Muster hands its variables to every check and never prints a value.
+- A problem inside a repo that the setup uncovers is reported to you, with its output. It is not fixed.
+
+### What is left for you
+
+1. Read the cards in `project/cards/` and correct them. Every later task rests on them.
+2. Go through what the setup assumed and what it left open (`project/to-confirm.md`, and the panel).
+3. In vigilant mode, `muster workflow`: no section should say UNFILLED.
+
+4. `muster practice`: how your project does the steps a skill leaves open. Nothing should say "not settled".
+
+A project is ready when the cards are right and `muster check <repo> --level full` passes.
+
+### Practice: your project's values, not Muster's guesses
+
+A core skill holds the procedure, which is the same for every project. Seven things differ from project to
+project, and the skills name no value for them:
+
+| Key | What it settles | Muster's default |
+|---|---|---|
+| `check_handover` | The check level a builder passes before handing over | `fast` |
+| `check_gate_small` | The level a trivial or small task needs before the merge gate | `fast` (larger or risky is always `full`) |
+| `push` | Who pushes a task branch: `brief`, `role` or `developer` | `brief` |
+| `handoff` | The file that holds the current state | `project/handoff.md` |
+| `commit_tests` | Tests committed `first`, or `together` with the code | `first` |
+| `commit_format` | The format of a commit message | the repo's own |
+| `product_start` | How the product is started for a test | `muster env up <slug>` |
+
+Setup fills them from your repos' own rules, each with the file and line, and asks you for the rest:
 
 ```
-muster prepare <repo>              # installs, so checks can run
-muster check <repo> --level full   # the first full pass
-muster check verify                # names any gate whose script is gone
-muster status
+muster practice                                   # every value, its source, what is not settled
+muster practice set check_gate_small full --source "CONTRIBUTING.md:14"
+muster practice set commit_tests together --repo api --source "CLAUDE.md:31"
+muster practice keep                              # you keep Muster's default for what is still open
 ```
 
-A project is ready when the full check passes and you have read and corrected the cards.
+### Roles that know your project
+
+Muster's role templates hold the procedure. What makes a role strong is what it knows about your repos, and
+setup writes that from the repos themselves, into `project/roles/<name>.md` (yours to keep and correct):
+
+```
+muster role brief build-api     # the reading brief: what to read, the questions for that kind of role
+muster role check               # per role: notes exist, long enough, a source on every line, cited lines still exist
+```
+
+`role check` also lists what the notes call "not documented": those are the questions for you. Run it
+again after a repo changed a lot; a cited line that moved is reported.
+
+### The bench, tried once
+
+Before setup is done the test site is started once and stopped, and a headless browser is looked for:
+
+```
+muster setup bench run          # site: ok, FAILED or NOT AVAILABLE; browser: the same
+muster setup bench              # the state, without starting anything
+```
+
+A repo that starts its product its own way gets a part of its own (`start:<repo>`), recorded by whoever
+ran the line. What failed or is not available is written into the QA roles' files, so a check that needs
+it is reported as not tested, by name, and nobody finds out in the middle of a task.
+
+A value is refused without a source that can be checked: a file and line that exist, a commit, or
+`developer`. Each role file carries its repo's values, and `muster gate --task` uses the level, so a role
+gets one answer. Do not copy a core skill into `project/skills/` to change one of these: a copy stops
+receiving Muster's updates.
+
+`muster read` does the reading alone, in the background and without questions, and leaves a list to
+confirm (`muster read status`). Use it to read a project again after it changed a lot.
 
 ## 5. A task, start to finish
 
-Tell your coding tool the task. It runs the `run-task` skill (or `follow-project` in vigilant mode). The
-commands underneath:
+Tell your coding tool the task. It runs the `run-task` skill; in vigilant mode the `follow-project` skill
+adds the repo's own workflow on top.
+
+Both modes have the same core skills and the same fleet of roles:
+
+| You say | Skill | Who does it |
+|---|---|---|
+| "do this task" | `grill-task` (questions, one at a time), `plan-task`, `run-task` | the session you talk to, then `build-<repo>` |
+| a task in several repos, or several tasks | `orchestrate` | the session you talk to, handing parts to the roles |
+| "test this", "is this ready" | `qa-lead`, `qa-task` | `qa-head`, then `qa-<repo>` |
+| "research X", "should we X or Y" | `research` | `research`, with `collect` gathering facts |
+| "X is not working" | `find-bug` | stops at a report page; no fix unless you ask |
+| "judge this PR" | `judge-pr` | `review`; the verdict comes to you only |
+
+You do not type the commands below: the tool runs them, because its skills tell it when. They are commands
+and not advice so that every tool gets the same result, a record stays on disk, and a gate can refuse.
+What you type yourself is short: `muster init` once,
+`muster panel` to watch, `muster task list` and `muster task close` now and then, and "merge" in words.
+
+The commands the tool runs:
 
 | Step | What | Command or skill |
 |---|---|---|
@@ -276,6 +358,7 @@ What you look at instead of asking "where are we": `muster panel`.
 | When | Command |
 |---|---|
 | After updating Muster | `muster update` in each workspace (`--check` shows what would change) |
+| `muster update` says BEHIND for a skill | Your `project/skills/<name>` replaces a core skill that changed. Compare the two, take over what applies, then `muster skill compared <name>` |
 | A repo changed a lot | "update the card for <repo>", then `muster scan` |
 | Before a release, or on a schedule | `muster secrets scan`, `muster audit leads <repo>`, `muster audit deps <repo>` |
 | The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |

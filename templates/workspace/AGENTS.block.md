@@ -5,6 +5,8 @@ This folder is a Muster workspace: the top level of one project. The project's r
 
 ## Where things are
 
+- A project is set up with the `setup-project` skill (say "set up this project"). `muster setup status` says
+  whether it is done; no task starts before it.
 - `project/muster.json`: the project's name, repos, links, coding tools and roles.
 - `project/cards/<repo>.md`: one card per repo: what it is, its stack, its commands, where things live,
   what it exchanges with the other repos. Read the card before opening files in a repo.
@@ -23,6 +25,13 @@ This folder is a Muster workspace: the top level of one project. The project's r
 
 - A task starts with the `plan-task` skill and runs through the `run-task` skill: brief, build with tests
   first, checks, review, report, pull request. Nobody builds from a brief with an open question.
+- The core skills, the same in every workspace: `grill-task` settles a task with the developer one
+  question at a time; `orchestrate` runs a job across the roles and repos; `qa-lead` decides what a
+  change needs tested and gives one verdict, and `qa-task` does the testing; `research` prepares a
+  decision; `find-bug` finds the cause of something that is not working and stops at a report;
+  `judge-pr` judges someone else's pull request for the developer only.
+- The fleet (`muster role list`): a build and a QA role per repo, a QA head, a reviewer, a collector and a
+  researcher. What a role must know about this project is in `project/roles/<name>.md`.
 - `muster prepare <repo>` runs a repo's setup commands. `muster check <repo> [--level quick|fast|full]` runs a repo's check set: one line per gate, one overall line, output in log files, the result recorded against the commit. `muster check status <repo>` says whether a pass exists at the current commit. `muster report <slug>` builds a task's report
   page and prints the decision.
 - `muster work <slug> <repo> --branch <name>` gives a task its own checkout of a repo, so two tasks never
@@ -33,6 +42,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
   could not run is reported as not tested, never skipped silently.
 - A finding is closed by a fix, or by the developer accepting it with a reason (`muster finding`). Nobody
   edits a report by hand to change a decision.
+- `muster practice [<repo>]` prints how this project does the steps a skill leaves open (check level before a
+  handover and before the gate, who pushes, the state file, commit shape and format, how the product is
+  started), each with its source. A skill names the key; the value is the project's and wins over any default.
 - When you follow a skill, record it with `muster skill used <name>`. When a task repeated a procedure that
   will come up again, log it with `muster pattern add <key> "<what was done>"` (the `suggest-skill` skill).
 - The session that plans a task does not build it, except a trivial one: `muster run <slug>` prints who

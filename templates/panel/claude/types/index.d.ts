@@ -54,10 +54,10 @@ export type Panel = {
 }
 
 /** The last answer of `muster panel --json`, or why there is none. */
-export type Seen = { panel: Panel | null; problem: string | null }
+export type Seen = { panel: Panel | null; problem: string | null; at: number | null }
 
 declare module 'claude-code' {
   interface PluginState {
-    'muster-panel': { seen: Shaped<Seen> }
+    'muster-panel': { seen: Shaped<Seen>; isDismissed: boolean }
   }
 }
