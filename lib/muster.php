@@ -36,6 +36,9 @@ const COMMANDS = [
     'report' => 'build a run\'s report page from its report files and print the decision and the page\'s address: report <slug> [--plain "<what was found, in plain words>"]. Screenshots named in a report file ("shots") are shown in the page. With no run: the index of every run (runs/index.html). The page server is started when it is not running',
     'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>]; or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor. The site\'s settings are "env" in project/muster.json; every key is described in docs/ENV.md of Muster, and env doctor checks the machine and the settings before the first task',
+    'kit' => 'the browser kit of this workspace: kit says whether Node, the kit and a headless browser are there; kit install puts the one package it needs (playwright-core) in runs/kit, and downloads no browser',
+    'shot' => 'screenshots of a run\'s test site, headless: shot <slug> [--role <role>] [--width <pixels>]... [--wait <seconds before the sign-in is sent>] [--signed-out] <name>=<path>... A path is under wp-admin unless it starts with a slash. It signs in with the user muster env login made (the password is read from the access file and never printed), saves runs/<run>/shots/<name>-<width>.png, prints one line per screenshot (HTTP status, title, console errors) and writes the report entries to shots/shots.json. Exit 1 on a status of 400 or more. Only an address on this machine is accepted',
+    'walk' => 'every screen under one admin menu and every tab on each, headless, with a screenshot of each state and its console errors, script errors, failed requests and error notices: walk <slug> --menu <page under wp-admin> [--role <role>] [--max <states>]. It submits nothing. A clean walk shows that the screens load, and nothing more',
     'decision' => 'the decision ledger in project/decisions.md: decision add "<ruling or question>" --status locked|provisional|open|rejected [--by <who>] [--amends D3] [--blocks "<what>"], decision list [--status open]',
     'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>] [--no-clone], or --remove. Installed packages (node_modules, vendor) are cloned from the main checkout when the lock file is the same, so no install is needed and the checkout stays small. A repo that reaches another repo of the project by a relative path (../<folder>) gets that repo linked beside the checkout, so the path holds; a fixed port of the repo\'s own test site is named',
     'propose' => 'setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose <repo> [--write]',
@@ -82,6 +85,7 @@ require_once __DIR__ . '/video.php';
 require_once __DIR__ . '/read.php';
 require_once __DIR__ . '/setup.php';
 require_once __DIR__ . '/practice.php';
+require_once __DIR__ . '/kit.php';
 
 class Stop extends \Exception
 {
@@ -149,8 +153,8 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first'];
+    $multi = ['repo', 'tool', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -719,7 +723,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -752,6 +756,12 @@ function main(array $argv): int
                 return cmd_consumers($opts);
             case 'invariants':
                 return cmd_invariants($opts);
+            case 'kit':
+                return cmd_kit($opts);
+            case 'shot':
+                return cmd_shot($opts);
+            case 'walk':
+                return cmd_shot($opts, true);
             case 'practice':
                 return cmd_practice($opts);
             case 'workflow':
