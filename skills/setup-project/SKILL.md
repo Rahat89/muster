@@ -217,6 +217,12 @@ Ask only for what the repos do not already settle, and write each with its sourc
   long it took>"`. Never record a part you did not run. A part that failed is not fixed by working around
   it: say so to the developer with the output. What stays failed or not available is written into the QA
   roles' files, so it is reported as not tested instead of being found out in the middle of a task.
+- **Prepared sites**, when testing needs more than a clean site (users per role, a sign-in factor
+  enrolled, onboarding finished, a network): define each once under `"env": {"prepared": {"<name>":
+  {"setup": ["<WP-CLI line>", ...], "roles": ["editor", ...], "script": "<the project's own command>",
+  "multisite": "subdirectory"}}}`, then `muster env prepare <name>`. QA starts from it in seconds
+  (`muster env up <slug> --from <name>`). Ask the developer which states their testers set up by hand
+  today; those are the prepared sites.
 - **The browser kit**, when the project has screens to test: `muster kit install` once (it puts one Node
   package in `runs/kit`, nothing in a repo, and downloads no browser), then `muster kit` to see that
   Node, the kit and a headless browser are there. QA then takes screenshots with `muster shot` and walks

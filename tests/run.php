@@ -3162,6 +3162,100 @@ $qt = (string) file_get_contents("$root/skills/qa-task/SKILL.md");
 check('qa-task names the kit, says never to switch a protection off for a test, and what a clean walk does not prove', str_contains($qt, 'muster shot') && (bool) preg_match('/never switch a protection off/i', $qt) && (bool) preg_match('/clean walk.*nothing more/is', $qt), '');
 
 
+// Prepared test sites as snapshots: what can be checked without starting a site.
+$nws = "$tmp/ws-snap";
+mkdir($nws);
+muster($icore, $nws, 'init', '--name', 'snap', '--repo', $pone);
+$nm = fn (string ...$a) => muster($icore, $nws, ...$a);
+$ncfg = function (callable $change) use ($nws): void {
+    $c = json_decode((string) file_get_contents("$nws/project/muster.json"), true);
+    $change($c);
+    file_put_contents("$nws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$ncfg(function (array &$c): void {
+    $c['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4',
+        'prepared' => ['seeded' => ['setup' => ['post create --post_title=Seeded --post_status=publish'], 'roles' => ['editor']]]];
+});
+$nm('run', 'snap-task', '--repo', 'prac-one');
+[$code, $out] = $nm('env', 'snapshots');
+check('env snapshots says there are none yet, and names the prepared sites of the project file', $code === 0 && (bool) preg_match('/No snapshots/i', $out) && (bool) preg_match('/seeded.*muster env prepare seeded/s', $out), $out);
+[$code, $out] = $nm('env', 'restore', 'snap-task', 'nowhere');
+check('restoring a snapshot that does not exist is refused before anything is touched', $code === 2 && (bool) preg_match('/no snapshot called nowhere/', $out), $out);
+[$code, $out] = $nm('env', 'snapshot', 'snap-task', 'Bad Name');
+check('a snapshot name is lower-case words and dashes', $code === 2 && (bool) preg_match('/lower-case/', $out), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--from', 'nowhere', '--dry-run');
+check('env up --from a snapshot that does not exist is refused', $code === 2 && (bool) preg_match('/no snapshot called nowhere/', $out), $out);
+[$code, $out] = $nm('env', 'prepare', 'nowhere');
+check('env prepare for a site the project file does not define is refused, and the defined ones are named', $code === 2 && str_contains($out, 'seeded'), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--multisite', 'sideways', '--dry-run');
+check('--multisite takes off, subdirectory or subdomain', $code === 2 && (bool) preg_match('/subdirectory/', $out), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--multisite', 'subdomain', '--dry-run');
+check('one run can have a network while the project\'s default is a single site', $code === 0 && (bool) preg_match('/snap-task\.localhost/', $out), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--dry-run');
+check('and the run keeps that kind for its later commands', $code === 0 && (bool) preg_match('/snap-task\.localhost/', $out), $out);
+$ncfg(function (array &$c): void {
+    $c['env']['prepared']['broken'] = ['setup' => 'not a list'];
+});
+[$code, $out] = $nm('env', 'snapshots');
+check('a prepared site whose setup is not a list of lines is refused with its name', $code === 2 && (bool) preg_match('/broken/', $out), $out);
+check('qa-task says to restore a prepared site first, and that a reproduction reports the test steps, not the setup', (bool) preg_match('/muster env up <run> --from/', (string) file_get_contents("$root/skills/qa-task/SKILL.md")) && (bool) preg_match('/not the setup/', (string) file_get_contents("$root/skills/qa-task/SKILL.md")), '');
+
+// With Docker: a snapshot brings a site back, and a new site can start from one.
+if ($dockerOk !== 0) {
+    echo "  skip  snapshots of a running site (Docker is not running or MUSTER_TESTS_NO_DOCKER is set)\n";
+} else {
+    $ncfg(function (array &$c): void {
+        unset($c['env']['prepared']['broken']);
+    });
+    $nm('run', 'snap-one', '--repo', 'prac-one');
+    [$code, $out] = $nm('env', 'up', 'snap-one');
+    check('a site is up for the snapshot tests', $code === 0, $out);
+    $nm('env', 'wp', 'snap-one', '--', 'post', 'create', '--post_title=Marker one', '--post_status=publish');
+    $nm('env', 'login', 'snap-one', '--role', 'editor');
+    $nrun = glob("$nws/runs/*-snap-one")[0];
+    $acc = json_decode((string) file_get_contents("$nrun/env/access.json"), true);
+    $acc['users']['editor']['totp_secret'] = 'TESTSECRET';
+    file_put_contents("$nrun/env/access.json", json_encode($acc));
+    [$code, $out] = $nm('env', 'snapshot', 'snap-one', 'ready');
+    $meta = json_decode((string) @file_get_contents("$nws/runs/env/snapshots/ready/meta.json"), true);
+    check('env snapshot saves the database, the access file and the commit of each repo', $code === 0 && is_file("$nws/runs/env/snapshots/ready/db.sql") && is_file("$nws/runs/env/snapshots/ready/access.json") && strlen((string) ($meta['commits']['prac-one'] ?? '')) === 40, $out);
+    [, $ids] = $nm('env', 'wp', 'snap-one', '--', 'post', 'list', '--post_type=post', '--format=ids');
+    foreach (array_filter(explode(' ', trim($ids))) as $postId) {
+        $nm('env', 'wp', 'snap-one', '--', 'post', 'delete', '--force', $postId);
+    }
+    [, $before] = $nm('env', 'wp', 'snap-one', '--', 'post', 'list', '--post_type=post', '--field=post_title');
+    $t0 = microtime(true);
+    [$code, $out] = $nm('env', 'restore', 'snap-one', 'ready');
+    $took = microtime(true) - $t0;
+    [, $after] = $nm('env', 'wp', 'snap-one', '--', 'post', 'list', '--post_type=post', '--field=post_title');
+    check('env restore brings the site back to the snapshot', $code === 0 && !str_contains($before, 'Marker one') && str_contains($after, 'Marker one'), $out . $after);
+    echo '        (restore took ' . round($took, 1) . " s)\n";
+    $nm('run', 'snap-two', '--repo', 'prac-one');
+    [$code, $out] = $nm('env', 'up', 'snap-two', '--from', 'ready');
+    $nrun2 = glob("$nws/runs/*-snap-two")[0];
+    $acc2 = json_decode((string) @file_get_contents("$nrun2/env/access.json"), true);
+    [, $siteurl] = $nm('env', 'wp', 'snap-two', '--', 'option', 'get', 'siteurl');
+    [, $posts2] = $nm('env', 'wp', 'snap-two', '--', 'post', 'list', '--post_type=post', '--field=post_title');
+    check('env up --from starts a new site from the snapshot, at its own address', $code === 0 && str_contains($posts2, 'Marker one') && trim($siteurl) === ($acc2['address'] ?? 'x') && ($acc2['address'] ?? '') !== ($acc['address'] ?? ''), $out . $siteurl);
+    [$pwCode] = $nm('env', 'wp', 'snap-two', '--', 'user', 'check-password', 'muster_editor', (string) ($acc2['users']['editor']['password'] ?? 'x'));
+    check('the access file comes with it: the test user signs in with the saved password, and what a setup added is kept', $pwCode === 0 && ($acc2['users']['editor']['totp_secret'] ?? null) === 'TESTSECRET', json_encode(array_keys($acc2['users']['editor'] ?? [])));
+    put("$nws/repos/prac-one/moved.txt", "x\n");
+    git("$nws/repos/prac-one", 'add', 'moved.txt');
+    git("$nws/repos/prac-one", 'commit', '-q', '-m', 'move');
+    [$code, $out] = $nm('env', 'restore', 'snap-two', 'ready');
+    check('restore warns when a repo moved since the snapshot was made', $code === 0 && (bool) preg_match('/prac-one.*moved/i', $out), $out);
+    $nm('env', 'down', 'snap-one');
+    $nm('env', 'down', 'snap-two');
+    [$code, $out] = $nm('env', 'prepare', 'seeded');
+    check('env prepare builds a prepared site once, snapshots it and leaves nothing running', $code === 0 && is_file("$nws/runs/env/snapshots/seeded/db.sql") && !glob("$nws/runs/*-prepare-seeded") && !str_contains(run(['docker', 'ps', '--format', '{{.Names}}'])[1], 'prepare-seeded'), $out);
+    $pacc = json_decode((string) @file_get_contents("$nws/runs/env/snapshots/seeded/access.json"), true);
+    check('with the test users the project file names', isset($pacc['users']['editor']['password']), json_encode(array_keys($pacc['users'] ?? [])));
+    [$code, $out] = $nm('env', 'snapshots');
+    check('env snapshots lists them with their date and the repos that moved since', $code === 0 && (bool) preg_match('/ready\b.*prac-one moved/', $out) && (bool) preg_match('/seeded\b/', $out), $out);
+    $nm('env', 'down', '--all');
+}
+
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
