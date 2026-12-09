@@ -425,6 +425,20 @@ function cmd_setup(array $opts): int
         return 0;
     }
 
+    if ($action === 'aim') {
+        $aim = trim(implode(' ', array_slice($args, 1)));
+        if ($aim === '') {
+            out('First aim: ' . (trim((string) ($config['aim'] ?? '')) ?: 'not set. In the developer\'s own words: muster setup aim "<what matters most in this project>"'));
+            return 0;
+        }
+        $config['aim'] = $aim;
+        save_config($ws, $config);
+        sync_generated($ws, $config['tools'] ?? ['claude'], false, false);
+        out("aim      $aim");
+        out('         Every role\'s file carries it, and muster context prints it first.');
+        return 0;
+    }
+
     if ($action === 'bench') {
         return cmd_setup_bench($ws, $config, $args, $opts);
     }
@@ -464,7 +478,7 @@ function cmd_setup(array $opts): int
     }
 
     if ($action !== 'status') {
-        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, bench, accept, or done.", 2);
+        stop("unknown action: setup $action. Use status, branches <repo>, branch <repo> <branch>, needs [<repo>], fleet, aim, bench, accept, or done.", 2);
     }
     $state = $config['setup_project']['state'] ?? null;
     out('Setup: ' . ($state ?? 'not tracked for this workspace (it was made with flags)'));

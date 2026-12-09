@@ -3294,13 +3294,14 @@ check('a table with a search and a source that exists on every row passes, and t
 $xm('run', 'grade', '--repo', 'up-lib', '--size', 'standard');
 $xm('work', 'grade', 'up-lib', '--branch', 'feat/grade');
 $xwork = glob("$xws/runs/*-grade")[0] . '/work/up-lib';
-put("$xwork/lib.php", "<?php\nclass Lib {\n    public function send(\$a, \$grade = 'low') {\n        do_action('lib_saved', \$a, \$grade);\n        update_option('lib_grade', \$grade);\n        register_rest_route('lib/v1', '/items', []);\n        return get_option('lib_mode');\n    }\n}\n");
+put("$xwork/lib.php", "<?php\nclass Lib {\n    public function send(\$a, \$grade = 'low') {\n        do_action('lib_saved', \$a, \$grade);\n        update_option('lib_grade', \$grade);\n        register_rest_route('lib/v1', '/items', []);\n        return get_option('lib_mode');\n    }\n    public function fresh() {\n    }\n}\n");
 git($xwork, 'commit', '-q', '-am', 'feat: send a grade');
 [$code, $out] = $xm('consumers', 'grade', 'propose');
 check('consumers propose reads the task\'s diff and names the hook it changes', $code === 0 && (bool) preg_match('/hook\s+lib_saved\b/', $out), $out);
 check('and the stored value, the route and the public signature', (bool) preg_match('/storage\s+lib_grade\b/', $out) && (bool) preg_match('/route\s+lib\/v1/', $out) && (bool) preg_match('/signature\s+send\b/', $out), $out);
 check('each with the search command that looks for its users', str_contains($out, 'muster consumers grade search "lib_saved"'), $out);
 check('a name the diff does not touch is not proposed', !preg_match('/storage\s+lib_mode\b/', $out), $out);
+check('nor a function that is only added: it has no user yet', !preg_match('/signature\s+fresh\b/', $out), $out);
 [$code, $out] = $xm('consumers', 'grade', 'propose', '--repo', 'up-lib', '--range', 'main..feat/grade');
 check('consumers propose takes a range of commits that is already merged', $code === 0 && (bool) preg_match('/hook\s+lib_saved\b/', $out), $out);
 
@@ -3314,7 +3315,7 @@ $xset(function (array &$c): void {
     }
 });
 [$code, $out] = $xm('check', '--task', 'grade');
-check('check --task also runs the check set of a repo that depends on a changed one, and says why', $code === 0 && (bool) preg_match('/down-app.*depends on up-lib/', $out) && (bool) preg_match('/PASS\s+app/', $out), $out);
+check('check --task also runs the check set of a repo that depends on a changed one, and says why', $code === 0 && (bool) preg_match('/down-app.*depends on up-lib/', $out) && (bool) preg_match('/PASS\s+down-app\/app/', $out), $out);
 $xset(function (array &$c): void {
     $c['checks']['down-app'] = [['name' => 'app', 'run' => 'false', 'level' => 'full']];
 });
@@ -3353,7 +3354,7 @@ $gdir = glob("$xws/runs/*-grade")[0];
 put("$gdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'The grade is ignored by the reader', 'file' => 'repos/down-app/app.php', 'line' => 2, 'evidence' => 'read']]]));
 put("$gdir/reports/qa-head.json", json_encode(['role' => 'qa-head', 'verdict' => 'pass', 'summary' => 's', 'checked' => ['repos/down-app/app.php:3 handles the grade'], 'findings' => [['severity' => 'minor', 'title' => 'The reader handles the grade', 'file' => 'repos/down-app/app.php', 'line' => 3, 'evidence' => 'ran', 'status' => 'wontfix']]]));
 [$code, $out] = $xm('report', 'grade');
-check('report marks two reports that describe the same file and line differently, for a verifier', (bool) preg_match('/CHECK.*app\.php.*review.*qa-head/s', $out), $out);
+check('report marks two reports that describe the same file and line differently, for a verifier', (bool) preg_match('/CHECK.*app\.php.*(review.*qa-head|qa-head.*review)/s', $out), $out);
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
