@@ -153,6 +153,11 @@ added or turned down by the developer with a reason, so nothing is left out by s
    muster role add research --model <model id>
    muster setup fleet --skip <name> --reason "<the developer's reason>"
    ```
+   When the developer gives rules about models and effort, put them on the roles, not in prose:
+   `--effort medium --effort-for large=high` (effort by the size of the task), `--model-for
+   large=<model id>`, and for a role they want asked about each time, for example a final review on the
+   strongest model for large tasks only: `muster role add review --name final-review --model <model id>
+   --for-size large --ask-first`.
 4. **Write what each role must know about this project**, from the repos themselves. A role file that is
    a header and a few notes is a weak role: the roles of a workspace made by hand for one project run 40
    to 130 lines each, and that is why they are strong. Muster's templates give the procedure; this step

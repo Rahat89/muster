@@ -229,7 +229,7 @@ function panel_data(string $ws, array $config, array $opts): array
             'checklist' => $list, 'done' => count(array_filter($list, fn ($item) => ($item['state'] ?? '') === 'done')), 'total' => count($list), 'decision' => $run['decision'] ?? null,
             'built_by' => array_values((array) ($run['built_by'] ?? [])),
         ];
-        [$reviewed, $line] = review_state($currentDir, $run);
+        [$reviewed, $line] = review_state($currentDir, $run, $config);
         $current['review'] = ['ok' => $reviewed, 'text' => $line];
         $current['merged'] = task_merged($ws, $config, $run);
         $connected = connected_state($config, $run);
