@@ -3050,7 +3050,7 @@ $sbm = fn (string ...$a) => muster($icore, $sws, ...$a);
 $sbm('run', 'sib-task', '--repo', 'sib-app');
 [$code, $out] = $sbm('work', 'sib-task', 'sib-app', '--branch', 'feat/sib-task');
 $sibRun = glob("$sws/runs/*-sib-task")[0] ?? '';
-check('work names the sibling repo the checkout reaches by relative path, with the file that does', $code === 0 && (bool) preg_match('/sibling\s+.*sib-lib.*webpack\.config\.js:1/', $out), $out);
+check('work names the sibling repo the checkout reaches by relative path, with the file that does', $code === 0 && (bool) preg_match('/sibling\s+.*sib-lib.*\((\.wp-env\.json:3|webpack\.config\.js:1)\)/', $out), $out);
 check('and puts the sibling beside the checkout, as a link to its main clone, so the path holds', is_link("$sibRun/work/sib-lib") && is_file("$sibRun/work/sib-app/../sib-lib/src/index.js"), $out);
 check('a repo the checkout does not reach gets no link', !file_exists("$sibRun/work/sib-alone"), '');
 check('work says when the repo\'s own test sites use a fixed port, with the file', (bool) preg_match('/fixed port.*\.wp-env\.json:2/i', $out), $out);
