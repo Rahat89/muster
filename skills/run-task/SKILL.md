@@ -109,7 +109,10 @@ A task that runs while another is open in the same repo gets its own checkout: `
 its gate and its site (`muster env up <slug>`) then use it. Read what `muster work` prints: where the lock
 file is the same as the main checkout's, the installed packages (`node_modules`, `vendor`) are cloned and
 no install is needed; where it says `install`, run the `muster prepare` line it gives. Never link a
-checkout's packages to another checkout's: an install in one would change both.
+checkout's packages to another checkout's: an install in one would change both. A `sibling` line means the
+repo reaches another repo by a relative path: that repo is linked beside the checkout as its main clone
+stands, so give it its own checkout (`muster work <slug> <that repo>`) when the task changes it too. A
+`ports` line means the repo's own test site cannot run from two checkouts at once.
 
 ## The merge gate
 
