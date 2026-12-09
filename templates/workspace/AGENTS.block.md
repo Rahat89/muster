@@ -30,6 +30,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
   change needs tested and gives one verdict, and `qa-task` does the testing; `research` prepares a
   decision; `find-bug` finds the cause of something that is not working and stops at a report;
   `judge-pr` judges someone else's pull request for the developer only.
+- `side-effects`: what a change in one repo breaks in the others, on a task, a pull request or a range of merged
+  commits; `project/seams.md` is its table (`muster seams`), `muster consumers <slug> propose` its first cuts,
+  `muster hunt` its run folder for a release or a day of merges.
 - The fleet (`muster role list`): a build and a QA role per repo, a QA head, a reviewer, a collector and a
   researcher. What a role must know about this project is in `project/roles/<name>.md`.
 - `muster prepare <repo>` runs a repo's setup commands. `muster check <repo> [--level quick|fast|full]` runs a repo's check set: one line per gate, one overall line, output in log files, the result recorded against the commit. `muster check status <repo>` says whether a pass exists at the current commit. `muster report <slug>` builds a task's report

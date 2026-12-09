@@ -379,6 +379,15 @@ function cmd_consumers(array $opts): int
         $record['searches'][$term] = $found;
         $record['none'] = null;
         out('A search by name finds direct use only. Read each card\'s "Works with" for what reaches this through a helper.');
+    } elseif ($action === 'propose') {
+        [$lines, $names] = consumers_propose($ws, $config, $slug, $run, $opts);
+        foreach ($lines as $line) {
+            out($line);
+        }
+        $record['proposed'] = array_values(array_unique(array_merge((array) ($record['proposed'] ?? []), $names)));
+        $run['consumers'] = array_filter($record, fn ($v) => $v !== null && $v !== []);
+        write_json("$dir/run.json", $run);
+        return 0;
     } elseif ($action === 'verdict') {
         [$repo, $term, $verdict] = [$args[2] ?? null, $args[3] ?? null, $args[4] ?? null];
         if ($repo === null || $term === null || !in_array($verdict, CONSUMER_VERDICTS, true)) {
@@ -400,7 +409,7 @@ function cmd_consumers(array $opts): int
         $record['none'] = (string) $opts['reason'];
         out('recorded nothing leaves the repo: ' . $record['none']);
     } elseif ($action !== 'list') {
-        stop("unknown action: consumers $action. Use search, verdict, none, or nothing to list.", 2);
+        stop("unknown action: consumers $action. Use propose, search, verdict, none, or nothing to list.", 2);
     }
 
     if ($action !== 'list') {

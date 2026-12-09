@@ -73,6 +73,24 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     if (mode_of($config) === 'vigilant') {
         $body = rtrim($body) . "\n\nThis workspace is vigilant: add or change no tooling file inside a repo (an instruction file, a skill, an agent,\na hook, a config or an ignore entry). Follow the repo's own standards where it has them; the\n`follow-project` skill says how. What you write for yourself goes in the run folder.\n";
     }
+    if (trim((string) ($config['aim'] ?? '')) !== '') {
+        $body = rtrim($body) . "\n\nThe first aim of this project, in the developer's words: " . trim((string) $config['aim']) . "\nWeigh every choice against it, and stop and say so when a task would work against it.\n";
+    }
+    $bySize = [];
+    foreach (['model_by_size' => 'model', 'effort_by_size' => 'effort'] as $key => $word) {
+        foreach ((array) ($role[$key] ?? []) as $size => $value) {
+            $bySize[] = "$word $value for a $size task";
+        }
+    }
+    if ($bySize) {
+        $body = rtrim($body) . "\n\nBy task size: " . implode(', ', $bySize) . ". The session that dispatches you passes these; `muster run <slug>` prints them for the task.\n";
+    }
+    if (!empty($role['sizes'])) {
+        $body = rtrim($body) . "\n\nYou are used only for tasks of size: " . implode(', ', (array) $role['sizes']) . ".\n";
+    }
+    if (!empty($role['ask_first'])) {
+        $body = rtrim($body) . "\n\nYou run only after the developer said yes for that task. `muster run <slug>` says whether that word is recorded;\nif it is not, stop and say so. Nobody records it for the developer.\n";
+    }
     // How this project does the steps the skill leaves open: one answer, from project/muster.json.
     $body = rtrim($body) . "\n\n## Practice in this project\n\nThese are this project's own values (`muster practice`). Where the skill names a practice key, this is its\nvalue; where a line here and a default in a skill differ, this wins.\n\n" . implode("\n", practice_lines($config, $repo)) . "\n";
     $bench = in_array($role['role'] ?? '', ['qa', 'qa-head'], true) ? bench_lines($config, $repo) : [];
@@ -161,7 +179,11 @@ function cmd_role(array $opts): int
             out('No roles yet. Add one with: muster role add <' . implode('|', known_roles()) . '> [--repo <repo>] [--alias <name>]');
         }
         foreach ($roles as $name => $role) {
-            out(str_pad($name, 28) . str_pad($role['repo'] ?? 'all repos', 24) . ($role['alias'] ?? ''));
+            $extra = array_filter([$role['alias'] ?? '', !empty($role['sizes']) ? implode(', ', (array) $role['sizes']) . ' only' : '',
+                implode(' ', array_map(fn ($s, $v) => "$s=$v", array_keys((array) ($role['effort_by_size'] ?? [])), (array) ($role['effort_by_size'] ?? []))),
+                implode(' ', array_map(fn ($s, $v) => "$s=$v", array_keys((array) ($role['model_by_size'] ?? [])), (array) ($role['model_by_size'] ?? []))),
+                !empty($role['ask_first']) ? 'asks first' : '']);
+            out(str_pad($name, 28) . str_pad($role['repo'] ?? 'all repos', 24) . implode(', ', $extra));
         }
         return 0;
     }
@@ -205,7 +227,32 @@ function cmd_role(array $opts): int
                 }
             }
         }
+        foreach (['model-for' => 'model_by_size', 'effort-for' => 'effort_by_size'] as $flag => $key) {
+            foreach ((array) ($opts[$flag] ?? []) as $pair) {
+                [$size, $value] = explode('=', (string) $pair, 2) + [1 => ''];
+                if (!in_array($size, TASK_SIZES, true) || $value === '') {
+                    stop("--$flag takes <size>=<value>, with a size of: " . implode(', ', TASK_SIZES) . ". \"$pair\" is not that.", 2);
+                }
+                $entry[$key][$size] = $value;
+            }
+        }
+        foreach ((array) ($opts['for-size'] ?? []) as $size) {
+            if (!in_array($size, TASK_SIZES, true)) {
+                stop("--for-size takes a size of: " . implode(', ', TASK_SIZES) . ". \"$size\" is not one.", 2);
+            }
+            $entry['sizes'][] = $size;
+        }
+        if (!empty($opts['ask-first'])) {
+            $entry['ask_first'] = true;
+        }
         $name = isset($entry['repo']) ? "$kind-{$entry['repo']}" : $kind;
+        if (isset($opts['name'])) {
+            // A second role of the same kind, for example a final reviewer on a stronger model.
+            $name = (string) $opts['name'];
+            if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $name)) {
+                stop("\"$name\" is not a role name. Use lower-case words and dashes, for example final-review.", 2);
+            }
+        }
         $roles[$name] = $entry;
         out("role     $name" . (isset($entry['alias']) ? " (alias {$entry['alias']})" : ''));
     } elseif ($action === 'remove') {
@@ -246,6 +293,38 @@ function find_run(string $ws, string $slug): ?string
 }
 
 /** Who builds a task of this size in this project: the session that plans it, or a build role. */
+const TASK_SIZES = ['trivial', 'small', 'standard', 'large'];
+
+/** The lines `muster run` prints about the project's roles for one task: model and effort for its size, and who must be asked. */
+function role_lines(array $config, array $run): array
+{
+    $size = (string) ($run['size'] ?? 'standard');
+    $slug = (string) ($run['slug'] ?? '');
+    $lines = [];
+    foreach ((array) ($config['roles'] ?? []) as $name => $role) {
+        if (!empty($role['sizes']) && !in_array($size, (array) $role['sizes'], true)) {
+            $lines[] = sprintf('  %-26s not used for a %s task (it is for: %s)', $name, $size, implode(', ', (array) $role['sizes']));
+            continue;
+        }
+        $model = $role['model_by_size'][$size] ?? $role['model'] ?? 'the session\'s model';
+        $effort = $role['effort_by_size'][$size] ?? $role['effort'] ?? null;
+        $line = sprintf('  %-26s %s', $name, $model) . ($effort !== null ? "  effort $effort" : '');
+        if (!empty($role['ask_first'])) {
+            $line .= isset($run['allowed'][$name])
+                ? "  allowed for this task on {$run['allowed'][$name]['at']}"
+                : "  NEEDS THE DEVELOPER'S WORD for this task. Ask them; on their yes: muster run $slug --allow $name";
+        }
+        $lines[] = $line;
+    }
+    return $lines;
+}
+
+/** Whether a report of this role counts for this task: an ask-first role needs the developer's word recorded. */
+function role_allowed(array $config, array $run, string $name): bool
+{
+    return empty($config['roles'][$name]['ask_first']) || isset($run['allowed'][$name]);
+}
+
 function who_builds(array $config, ?string $size): string
 {
     $main = (string) ($config['main_builds'] ?? 'trivial');
@@ -262,14 +341,24 @@ function who_builds(array $config, ?string $size): string
 }
 
 /** The names that built a task, and the reports that count as a review of it. Returns [ok, line for the gate]. */
-function review_state(string $dir, array $run): array
+function review_state(string $dir, array $run, array $config = []): array
 {
     $reports = [];
+    $unasked = [];
     foreach (glob("$dir/reports/*.json") ?: [] as $file) {
         $report = json_decode((string) file_get_contents($file), true);
-        if (!report_problems($report)) {
-            $reports[] = $report;
+        if (report_problems($report)) {
+            continue;
         }
+        if (!role_allowed($config, $run, (string) ($report['role'] ?? ''))) {
+            $unasked[] = (string) $report['role'];
+            continue;
+        }
+        $reports[] = $report;
+    }
+    if ($unasked && !$reports) {
+        $slug = $run['slug'] ?? basename($dir);
+        return [false, 'the report by ' . implode(', ', $unasked) . " is not counted: that role runs only on the developer's word for the task, and none is recorded. On their yes: muster run $slug --allow " . $unasked[0]];
     }
     $decision = decision($reports);
     if ($decision === 'Fix first') {
@@ -312,7 +401,7 @@ function cmd_run(array $opts): int
         $facts['repos'] = array_values(array_unique((array) $opts['repo']));
     }
     if (isset($opts['size'])) {
-        if (!in_array($opts['size'], ['trivial', 'small', 'standard', 'large'], true)) {
+        if (!in_array($opts['size'], TASK_SIZES, true)) {
             stop('a task\'s size is trivial, small, standard or large', 2);
         }
         $facts['size'] = $opts['size'];
@@ -333,14 +422,37 @@ function cmd_run(array $opts): int
         }
     }
     $existing = find_run($ws, $slug);
+    $allow = array_map('strval', (array) ($opts['allow'] ?? []));
+    foreach ($allow as $name) {
+        if (!isset($config['roles'][$name])) {
+            stop("no role called $name. See: muster role list", 2);
+        }
+    }
+    if ($allow && $existing === null) {
+        stop("no run called $slug yet, so nothing can be allowed for it. Create it first: muster run $slug --repo <repo> --size <size>", 2);
+    }
+    $roleLines = function (array $run) use ($config): void {
+        $lines = role_lines($config, $run);
+        if ($lines) {
+            out('Roles for this task (size ' . ($run['size'] ?? 'standard, by default') . '). Dispatch each with the model and effort named here:');
+            foreach ($lines as $line) {
+                out($line);
+            }
+        }
+    };
     if ($existing !== null) {
         $merged = $facts + read_json("$existing/run.json");
+        foreach ($allow as $name) {
+            // The developer's word, recorded by the session they said it to.
+            $merged['allowed'][$name] = ['at' => date('Y-m-d H:i')];
+        }
         $build = who_builds($config, $merged['size'] ?? null);
-        if ($facts) {
+        if ($facts || $allow) {
             write_json("$existing/run.json", $merged);
         }
         out('exists   ' . substr($existing, strlen($ws) + 1));
         out("Build:   $build");
+        $roleLines($merged);
         return 0;
     }
     read_gate($ws, $config);
@@ -353,6 +465,7 @@ function cmd_run(array $opts): int
     write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'decision' => null] + $facts);
     out('created  ' . substr($dir, strlen($ws) + 1));
     out("Build:   $build");
+    $roleLines(['slug' => $slug] + $facts);
     out('Next: fill in brief.md (the plan-task skill does this with you).');
     return 0;
 }
@@ -743,6 +856,9 @@ function cmd_report(array $opts): int
         $run['plain'] = trim($plain);
     }
     write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? '')));
+    foreach (report_conflicts($reports) as $line) {
+        out(str_replace('<slug>', (string) $slug, $line));
+    }
     $run['decision'] = $decision;
     $run['open_findings'] = count(array_filter(array_merge(...array_map(fn ($r) => array_values($r['findings']), $reports ?: [['findings' => []]])), fn ($f) => ($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted'));
     $run['reported'] = date('c');

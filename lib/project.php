@@ -187,6 +187,16 @@ function cmd_gate(array $opts): int
         $closed = $closed && $ok;
         out("- $repo: " . ($ok ? "pass ($why)" : "NO $need pass: $why. Run: muster check $repo --level $need"));
     }
+    foreach (dependents($config, array_map('strval', (array) $run['repos'])) as $dependent => $upstream) {
+        if (empty($config['checks'][$dependent])) {
+            out("- $dependent: depends on $upstream, which this task changes, and has no checks configured, so nothing can show that it still works. Say so to the developer.");
+            continue;
+        }
+        $best = pass_at_head($ws, $config, $dependent, task_checkout($ws, $config, $dependent, $run), $why);
+        $ok = $best === 'full';
+        $closed = $closed && $ok;
+        out("- $dependent (depends on $upstream, which this task changes): " . ($ok ? "pass ($why)" : "NO full pass: $why. Run: muster check --task " . ($run['slug'] ?? $opts['task'])));
+    }
     if (($run['type'] ?? null) === 'fix') {
         $gaps = fix_gaps((string) $opts['task'], $run, $note);
         foreach ($gaps as $gap) {
@@ -206,7 +216,7 @@ function cmd_gate(array $opts): int
         out('- connected repos: ' . $connected[1]);
         $closed = $closed && $connected[0];
     }
-    [$reviewed, $line] = review_state($dir, $run);
+    [$reviewed, $line] = review_state($dir, $run, $config);
     out("- review: $line");
     $closed = $closed && $reviewed;
     if (!$closed) {

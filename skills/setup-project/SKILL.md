@@ -153,6 +153,11 @@ added or turned down by the developer with a reason, so nothing is left out by s
    muster role add research --model <model id>
    muster setup fleet --skip <name> --reason "<the developer's reason>"
    ```
+   When the developer gives rules about models and effort, put them on the roles, not in prose:
+   `--effort medium --effort-for large=high` (effort by the size of the task), `--model-for
+   large=<model id>`, and for a role they want asked about each time, for example a final review on the
+   strongest model for large tasks only: `muster role add review --name final-review --model <model id>
+   --for-size large --ask-first`.
 4. **Write what each role must know about this project**, from the repos themselves. A role file that is
    a header and a few notes is a weak role: the roles of a workspace made by hand for one project run 40
    to 130 lines each, and that is why they are strong. Muster's templates give the procedure; this step
@@ -182,7 +187,16 @@ added or turned down by the developer with a reason, so nothing is left out by s
    they say yes to, each from the repo's own documented steps with their sources, never from a guess.
    `muster update` hands them to every tool. Fewer good skills beat many thin ones; none is a fine answer
    when the project has no such procedure yet (`suggest-skill` adds them later as patterns appear).
-6. **Settle the project's practice** (`muster practice`). The core skills name seven values and no value
+6. **Ask the developer for the first aim of the project**, in one sentence of their own: what must never
+   go wrong here, or what the work is for ("a fix in one repo must never break a feature in another").
+   Record it as they said it: `muster setup aim "<their sentence>"`. Every role's file carries it.
+   **In a project with more than one repo, write the table of what crosses between them**
+   (`muster seams init`, then the `side-effects` skill, "Filling the table"): one row per kind of seam,
+   each with the search that finds its users, run once, and its source. `muster seams` checks it. Where
+   one repo's tests must run whenever another changes, say so in the project file:
+   `"depends_on": ["<the other repo>"]` on that repo's entry under `"repos"`; `muster check --task` and
+   the gate then ask for its full pass without a rule in prose.
+7. **Settle the project's practice** (`muster practice`). The core skills name seven values and no value
    of their own: the check level before a handover and before the gate, who pushes, the state file, the
    commit shape and format, how the product is started. For each, look in the workflow profile and the
    repos' own rules, and set what they say, with the file and line: `muster practice set <key> <value>
@@ -194,7 +208,7 @@ added or turned down by the developer with a reason, so nothing is left out by s
    core's changes (`muster update` then reports it as an override, and as BEHIND once the core's copy
    changes). A project copy of a core skill is for a procedure that really differs, on the developer's
    word.
-7. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
+8. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
    matter here, and what earlier testing in the repos' history shows was missed, when the repos say so.
 
 ## 7. The rest of the project file
@@ -212,6 +226,16 @@ Ask only for what the repos do not already settle, and write each with its sourc
   long it took>"`. Never record a part you did not run. A part that failed is not fixed by working around
   it: say so to the developer with the output. What stays failed or not available is written into the QA
   roles' files, so it is reported as not tested instead of being found out in the middle of a task.
+- **Prepared sites**, when testing needs more than a clean site (users per role, a sign-in factor
+  enrolled, onboarding finished, a network): define each once under `"env": {"prepared": {"<name>":
+  {"setup": ["<WP-CLI line>", ...], "roles": ["editor", ...], "script": "<the project's own command>",
+  "multisite": "subdirectory"}}}`, then `muster env prepare <name>`. QA starts from it in seconds
+  (`muster env up <slug> --from <name>`). Ask the developer which states their testers set up by hand
+  today; those are the prepared sites.
+- **The browser kit**, when the project has screens to test: `muster kit install` once (it puts one Node
+  package in `runs/kit`, nothing in a repo, and downloads no browser), then `muster kit` to see that
+  Node, the kit and a headless browser are there. QA then takes screenshots with `muster shot` and walks
+  a menu with `muster walk`, and writes no sign-in script of its own.
 - **The merge gate** (`"merge_gate"`): how a change reaches the shared branch here. Read it from the
   repos; never default a project that commits directly to pull requests. In vigilant mode it is what
   `project/workflow.md` says.

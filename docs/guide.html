@@ -96,6 +96,20 @@ muster practice keep                              # you keep Muster&#039;s defau
 <pre><code>muster role brief build-api     # the reading brief: what to read, the questions for that kind of role
 muster role check               # per role: notes exist, long enough, a source on every line, cited lines still exist</code></pre>
 <p><code>role check</code> also lists what the notes call &quot;not documented&quot;: those are the questions for you. Run it again after a repo changed a lot; a cited line that moved is reported.</p>
+<h3>A fix in one repo must not break another</h3>
+<p>No single repo&#039;s checks see this. For a project with several repos:</p>
+<pre><code>muster seams init                                  # project/seams.md: what crosses, with the search for each
+muster seams                                       # every row has a search and a source that still exists
+muster consumers &lt;slug&gt; propose                    # the hooks, stored values, routes and signatures a diff changes
+muster consumers &lt;slug&gt; propose --repo api --range v1.4.0..main   # the same for changes already merged
+muster hunt before-release --since v1.4.0          # a run folder: every change to triage, the four passes</code></pre>
+<p>Add <code>&quot;depends_on&quot;: [&quot;api&quot;]</code> to a repo&#039;s entry in <code>project/muster.json</code> and <code>muster check --task</code> runs its full check set whenever a task changes <code>api</code>; the gate asks for that pass. The <code>side-effects</code> skill has the method, including what no search finds: a value whose meaning changed while its shape stayed.</p>
+<h3>Screenshots without writing a script</h3>
+<pre><code>muster kit install                                   # once per workspace: one Node package in runs/kit
+muster env up &lt;slug&gt; &amp;&amp; muster env login &lt;slug&gt;      # the test site and a test user
+muster shot &lt;slug&gt; --width 390 --width 1440 dash=index.php settings=admin.php?page=my-plugin front=/
+muster walk &lt;slug&gt; --menu admin.php?page=my-plugin   # every screen under one menu, every tab; submits nothing</code></pre>
+<p>Each screenshot is saved in the run folder with its HTTP status, title and console errors, and its report entry is written to <code>shots/shots.json</code>. The browser is headless and the script&#039;s own: never yours. A clean walk shows that the screens load, and nothing more.</p>
 <h3>The bench, tried once</h3>
 <p>Before setup is done the test site is started once and stopped, and a headless browser is looked for:</p>
 <pre><code>muster setup bench run          # site: ok, FAILED or NOT AVAILABLE; browser: the same

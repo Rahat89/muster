@@ -124,6 +124,7 @@ function env_settings(string $ws, array $config): array
     return [
         'wordpress' => $wp, 'php' => $php, 'database' => $database, 'multisite' => $multisite, 'mounts' => $mounts,
         'plugins' => array_values((array) ($env['plugins'] ?? [])), 'after_install' => array_values((array) ($env['after_install'] ?? [])),
+        'after_restore' => array_values((array) ($env['after_restore'] ?? [])), 'prepared' => prepared_sites($env),
         'ports' => [(int) $m[1], (int) $m[2]], 'max_sites' => max(1, (int) ($env['max_sites'] ?? 3)), 'wpcli' => $wpcli,
         'name' => (string) ($config['name'] ?? 'site'), 'stack' => $stack, 'dockerfile' => $dockerfile, 'mail' => !empty($env['mail']),
         'environment' => $extra,
@@ -491,7 +492,41 @@ function env_pick(string $ws, string $runDir, array $settings, array $opts): arr
 
 function cmd_env_builtin(string $ws, array $config, string $action, array $opts): int
 {
+    // One run can be a network while the project's default is a single site: the run keeps its own kind.
+    $ownRun = in_array($action, ['snapshots', 'prepare', 'doctor', 'list'], true) || !isset($opts['_'][1]) ? null : find_run($ws, (string) $opts['_'][1]);
+    if ($ownRun !== null) {
+        $kind = read_json("$ownRun/run.json")['env_multisite'] ?? null;
+        if ($action === 'up' && isset($opts['multisite'])) {
+            $kind = ['off' => false, 'subdirectory' => 'subdirectory', 'subdomain' => 'subdomain'][(string) $opts['multisite']] ?? stop('--multisite takes off, subdirectory or subdomain', 2);
+        } elseif ($action === 'up' && isset($opts['from']) && $kind === null && is_file(snapshot_dir($ws, (string) $opts['from']) . '/meta.json')) {
+            $kind = read_json(snapshot_dir($ws, (string) $opts['from']) . '/meta.json')['multisite'] ?? null;
+        }
+        if ($kind !== null) {
+            $config['env']['multisite'] = $kind;
+            $runData = read_json("$ownRun/run.json");
+            if (($runData['env_multisite'] ?? null) !== $kind && $action === 'up') {
+                $runData['env_multisite'] = $kind;
+                write_json("$ownRun/run.json", $runData);
+            }
+        }
+    }
     $settings = env_settings($ws, $config);
+    if ($action === 'snapshots') {
+        return cmd_env_snapshots($ws, $config, $settings);
+    }
+    if ($action === 'prepare') {
+        return cmd_env_prepare($ws, $config, $settings, (string) ($opts['_'][1] ?? ''));
+    }
+    if (in_array($action, ['snapshot', 'restore'], true) || ($action === 'up' && isset($opts['from']))) {
+        if ($settings['stack'] !== 'wordpress') {
+            stop('snapshots are built for the WordPress test site. For another stack, use the project\'s own way to save and load its data.', 2);
+        }
+        $snapName = check_snapshot_name((string) ($action === 'up' ? $opts['from'] : ($opts['_'][2] ?? '')));
+        if ($action !== 'snapshot' && !is_file(snapshot_dir($ws, $snapName) . '/meta.json')) {
+            $have = snapshot_names($ws);
+            stop("no snapshot called $snapName. " . ($have ? 'Snapshots: ' . implode(', ', $have) : 'There are none yet: muster env snapshot <slug> <name>, or muster env prepare <name>'), 2);
+        }
+    }
     $secret = env_secret($ws);
     $id = $secret['workspace_id'];
     $slug = $opts['_'][1] ?? null;
@@ -610,6 +645,11 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
             $run['env']['sites'][$php] = ['port' => $site['port'], 'address' => $site['address'], 'started' => date('c')];
             write_json($runFile, $run);
             out("PHP $php  {$site['address']}");
+            if (isset($snapName)) {
+                foreach (env_restore($ws, $config, $site, $settings, $runDir, $snapName) as $line) {
+                    out($line);
+                }
+            }
         }
         if ($settings['mail']) {
             out('Mail catcher: ' . MAIL_IMAGE . ($dry ? ' (would be started with the first site)' : ', read it with `muster env mail ' . basename($runDir) . '`'));
@@ -646,6 +686,18 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
 
     $site = env_pick($ws, $runDir, $settings, $opts);
 
+    if ($action === 'snapshot') {
+        foreach (env_snapshot($ws, $config, $site, $settings, $runDir, $snapName) as $line) {
+            out($line);
+        }
+        return 0;
+    }
+    if ($action === 'restore') {
+        foreach (env_restore($ws, $config, $site, $settings, $runDir, $snapName) as $line) {
+            out($line);
+        }
+        return 0;
+    }
     if ($action === 'exec') {
         [$code, $output] = run(array_merge(['docker', 'exec', $site['project']], $opts['--'] ?? []), null, 900);
         out($output);
@@ -724,5 +776,5 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
         out("User $user ($role) is ready on {$site['address']}. Its sign-in details are in " . $rel($files[count($files) - 1]) . ', which is not committed.');
         return 0;
     }
-    stop("unknown action: env $action. Use up, down, wp, exec, login, mail, reset, logs, list or doctor.", 2);
+    stop("unknown action: env $action. Use up, down, wp, exec, login, mail, reset, snapshot, restore, snapshots, prepare, logs, list or doctor.", 2);
 }

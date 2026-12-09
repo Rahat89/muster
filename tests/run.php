@@ -3029,6 +3029,333 @@ check('setup bench --json gives each part with its state and note', ($bj['start:
 check('the setup skill and qa-task name the bench trial', str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster setup bench run') && (bool) preg_match('/bench on this machine/i', (string) file_get_contents("$root/skills/qa-task/SKILL.md")), '');
 
 
+// A task checkout of a repo that reaches a sibling repo by relative path still finds it.
+$sibMake = function (string $name, array $files) use ($tmp): string {
+    $dir = "$tmp/remotes/$name";
+    foreach ($files as $rel => $content) {
+        put("$dir/$rel", $content);
+    }
+    git($dir, 'init', '-q', '-b', 'main');
+    git($dir, 'add', '-A');
+    git($dir, 'commit', '-q', '-m', 'init');
+    return $dir;
+};
+$sibApp = $sibMake('sib-app', ['webpack.config.js' => "module.exports = { resolve: { alias: { lib: require('path').resolve(__dirname, '../sib-lib/src') } } };\n", '.wp-env.json' => "{\n  \"port\": 8889,\n  \"plugins\": [\".\", \"../sib-lib\"]\n}\n"]);
+$sibLib = $sibMake('sib-lib', ['src/index.js' => "export default 1;\n"]);
+$sibAlone = $sibMake('sib-alone', ['index.php' => "<?php\n"]);
+$sws = "$tmp/ws-siblings";
+mkdir($sws);
+muster($icore, $sws, 'init', '--name', 'siblings', '--repo', $sibApp, '--repo', $sibLib, '--repo', $sibAlone);
+$sbm = fn (string ...$a) => muster($icore, $sws, ...$a);
+$sbm('run', 'sib-task', '--repo', 'sib-app');
+[$code, $out] = $sbm('work', 'sib-task', 'sib-app', '--branch', 'feat/sib-task');
+$sibRun = glob("$sws/runs/*-sib-task")[0] ?? '';
+check('work names the sibling repo the checkout reaches by relative path, with the file that does', $code === 0 && (bool) preg_match('/sibling\s+.*sib-lib.*\((\.wp-env\.json:3|webpack\.config\.js:1)\)/', $out), $out);
+check('and puts the sibling beside the checkout, as a link to its main clone, so the path holds', is_link("$sibRun/work/sib-lib") && is_file("$sibRun/work/sib-app/../sib-lib/src/index.js"), $out);
+check('a repo the checkout does not reach gets no link', !file_exists("$sibRun/work/sib-alone"), '');
+check('work says when the repo\'s own test sites use a fixed port, with the file', (bool) preg_match('/fixed port.*\.wp-env\.json:2/i', $out), $out);
+[$code, $out] = $sbm('work', 'sib-task', 'sib-lib', '--branch', 'feat/sib-task');
+check('when the sibling gets its own checkout for the task, it takes the link\'s place', $code === 0 && is_dir("$sibRun/work/sib-lib") && !is_link("$sibRun/work/sib-lib") && (bool) preg_match('/replaces the link/', $out), $out);
+$sbm('run', 'sib-two', '--repo', 'sib-app');
+$sbm('work', 'sib-two', 'sib-app');
+$sibRun2 = glob("$sws/runs/*-sib-two")[0] ?? '';
+[$code, $out] = $sbm('work', 'sib-two', 'sib-app', '--remove');
+check('removing the checkout removes the sibling link it needed, and nothing of the main clone', $code === 0 && !file_exists("$sibRun2/work/sib-lib") && !is_link("$sibRun2/work/sib-lib") && is_file("$sws/repos/sib-lib/src/index.js"), $out);
+[$code, $out] = $sbm('work', 'sib-two', 'sib-alone');
+check('a repo with no sibling path says nothing about siblings', $code === 0 && !preg_match('/sibling/', $out), $out);
+
+
+// A role's model and effort can follow the size of the task, and a role can need the developer's word first.
+$zws = "$tmp/ws-sizes";
+mkdir($zws);
+muster($icore, $zws, 'init', '--name', 'sizes', '--repo', $pone);
+$zm = fn (string ...$a) => muster($icore, $zws, ...$a);
+$zcfg = fn (): array => json_decode((string) file_get_contents("$zws/project/muster.json"), true);
+[$code, $out] = $zm('role', 'add', 'build', '--repo', 'prac-one', '--model', 'model-a', '--effort', 'medium', '--effort-for', 'large=high', '--effort-for', 'standard=high');
+check('role add takes an effort per task size', $code === 0 && ($zcfg()['roles']['build-prac-one']['effort_by_size'] ?? null) === ['large' => 'high', 'standard' => 'high'], $out);
+[$code, $out] = $zm('role', 'add', 'collect', '--model-for', 'huge=model-b');
+check('a size that does not exist is refused, and the sizes are named', $code === 2 && (bool) preg_match('/trivial, small, standard, large/', $out), $out);
+$zm('role', 'add', 'review', '--model', 'model-a');
+[$code, $out] = $zm('role', 'add', 'review', '--name', 'final-review', '--model', 'model-strong', '--ask-first', '--for-size', 'large');
+$zr = $zcfg()['roles']['final-review'] ?? [];
+check('a second role of the same kind can be added under its own name, for some sizes only, behind the developer\'s word', $code === 0 && ($zr['role'] ?? null) === 'review' && ($zr['ask_first'] ?? null) === true && ($zr['sizes'] ?? null) === ['large'] && isset($zcfg()['roles']['review']), $out);
+$zf = (string) @file_get_contents("$zws/.claude/agents/final-review.md");
+check('its agent file is written under that name and says it runs only on the developer\'s word for that task', (bool) preg_match('/^name: final-review$/m', $zf) && (bool) preg_match('/only after the developer said yes for that task/i', $zf), $zf);
+$zb = (string) @file_get_contents("$zws/.claude/agents/build-prac-one.md");
+check('a role file names its effort per task size, for the session that dispatches it', (bool) preg_match('/effort.*large.*high/is', $zb), $zb);
+[$code, $out] = $zm('role', 'add', 'review', '--name', 'Bad Name');
+check('a role name that is not lower-case words and dashes is refused', $code === 2, $out);
+
+[$code, $out] = $zm('run', 'tiny-fix', '--repo', 'prac-one', '--size', 'small');
+check('run prints each role with the model and effort for a small task', $code === 0 && (bool) preg_match('/build-prac-one\s+model-a\s+effort medium/', $out), $out);
+check('and leaves out a role that is only for larger tasks', !preg_match('/^\s*final-review\s+model-strong/m', $out) && (bool) preg_match('/final-review.*not used for a small task/', $out), $out);
+[$code, $out] = $zm('run', 'big-change', '--repo', 'prac-one', '--size', 'large');
+check('for a large task the effort is the one set for that size', (bool) preg_match('/build-prac-one\s+model-a\s+effort high/', $out), $out);
+check('and a role that needs the developer\'s word says so, with the command that records it', (bool) preg_match('/final-review\s+model-strong.*NEEDS THE DEVELOPER\'S WORD.*muster run big-change --allow final-review/s', $out), $out);
+
+$zm('step', 'big-change', '--built-by', 'build-prac-one');
+$zdir = glob("$zws/runs/*-big-change")[0];
+put("$zdir/reports/final-review.json", json_encode(['role' => 'final-review', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $zm('gate', '--task', 'big-change');
+check('the gate does not count a report from that role while the developer\'s word is not recorded for the task', (bool) preg_match('/review:.*final-review.*not counted/i', $out), $out);
+[$code, $out] = $zm('run', 'big-change', '--allow', 'nobody');
+check('allowing a role the project does not have is refused', $code === 2, $out);
+[$code, $out] = $zm('run', 'big-change', '--allow', 'final-review');
+check('run --allow records the developer\'s word for that role and that task', $code === 0 && isset(json_decode((string) file_get_contents("$zdir/run.json"), true)['allowed']['final-review']) && (bool) preg_match('/final-review.*allowed/', $out), $out);
+[$code, $out] = $zm('gate', '--task', 'big-change');
+check('and then the gate counts its report', (bool) preg_match('/review: by final-review/', $out), $out);
+[, $out] = $zm('role', 'list');
+check('role list shows the per-size settings and the ask-first mark', (bool) preg_match('/final-review.*large only.*asks first/', $out) && (bool) preg_match('/build-prac-one.*large=high/', $out), $out);
+check('run-task tells the session to dispatch each role as run prints it, and never an ask-first role without the word', (bool) preg_match('/--allow/', (string) file_get_contents("$root/skills/run-task/SKILL.md")), '');
+
+
+// The browser kit: sign in from the access file, screenshots per width and role, console errors, report entries.
+$kws = "$tmp/ws-kit";
+mkdir($kws);
+muster($icore, $kws, 'init', '--name', 'kit', '--repo', $pone);
+$stub = "$tmp/fake-node";
+put($stub, "#!/usr/bin/env php\n<?php\n\$job = json_decode((string) getenv('MUSTER_KIT_JOB'), true);\nfile_put_contents(getenv('STUB_OUT'), json_encode(['argv' => \$argv, 'job' => \$job]));\nforeach (\$job['widths'] as \$w) {\n    foreach (\$job['pages'] as \$p) {\n        \$file = \"shots/{\$p['name']}-\$w.png\";\n        @mkdir(\$job['run'] . '/shots', 0777, true);\n        file_put_contents(\$job['run'] . '/' . \$file, 'png');\n        echo json_encode(['name' => \$p['name'], 'file' => \$file, 'width' => \$w, 'role' => \$job['role'], 'status' => (int) (getenv('STUB_STATUS') ?: 200), 'title' => 'Dashboard', 'url' => \$p['url'], 'console_errors' => getenv('STUB_STATUS') ? ['boom'] : []]), \"\\n\";\n    }\n}\n");
+chmod($stub, 0755);
+$km = function (array $env, string ...$a) use ($icore, $kws, $stub, $tmp): array {
+    foreach ($env + ['MUSTER_KIT_NODE' => $stub, 'STUB_OUT' => "$tmp/stub-out.json"] as $k => $v) {
+        putenv("$k=$v");
+    }
+    $r = muster($icore, $kws, ...$a);
+    foreach (array_keys($env + ['MUSTER_KIT_NODE' => 1, 'STUB_OUT' => 1]) as $k) {
+        putenv($k);
+    }
+    return $r;
+};
+[$code, $out] = $km([], 'kit');
+check('kit says the browser kit is not installed, and the command that installs it', $code === 1 && (bool) preg_match('/not installed.*muster kit install/s', $out), $out);
+$km([], 'run', 'look', '--repo', 'prac-one');
+$kdir = glob("$kws/runs/*-look")[0];
+[$code, $out] = $km([], 'shot', 'look', 'dash=index.php');
+check('shot without a running test site says how to start one', $code !== 0 && (bool) preg_match('/muster env up look/', $out), $out);
+put("$kdir/env/access.json", json_encode(['address' => 'https://example.com', 'users' => ['administrator' => ['user' => 'muster_administrator', 'password' => 'S3CRET-value']]]));
+[$code, $out] = $km([], 'shot', 'look', 'dash=index.php');
+check('shot refuses an address that is not on this machine', $code === 2 && (bool) preg_match('/not on this machine/', $out), $out);
+put("$kdir/env/access.json", json_encode(['address' => 'http://127.0.0.1:8311', 'users' => ['administrator' => ['user' => 'muster_administrator', 'password' => 'S3CRET-value']]]));
+[$code, $out] = $km([], 'shot', 'look', 'dash=index.php');
+check('shot without the kit names the command that installs it', $code !== 0 && (bool) preg_match('/muster kit install/', $out), $out);
+put("$kws/runs/kit/node_modules/playwright-core/package.json", '{"name":"playwright-core","version":"0.0.0"}');
+[$code, $out] = $km([], 'shot', 'look', '--role', 'editor', 'dash=index.php');
+check('shot for a role with no test user names the command that makes one', $code !== 0 && (bool) preg_match('/muster env login look --role editor/', $out), $out);
+[$code, $out] = $km([], 'shot', 'look', '--width', '390', '--width', '1440', 'dash=index.php', 'front=/');
+$stubSaw = json_decode((string) @file_get_contents("$tmp/stub-out.json"), true);
+check('shot runs the kit once for every page at every width, and prints one line per screenshot', $code === 0 && substr_count($out, '"file"') === 4 && ($stubSaw['job']['widths'] ?? null) === [390, 1440], $out);
+check('a path is under wp-admin unless it starts with a slash', ($stubSaw['job']['pages'][0]['url'] ?? null) === 'http://127.0.0.1:8311/wp-admin/index.php' && ($stubSaw['job']['pages'][1]['url'] ?? null) === 'http://127.0.0.1:8311/', json_encode($stubSaw['job']['pages'] ?? null));
+check('the password is passed neither on the command line nor in the job, and is not printed: the script reads the access file', !str_contains(json_encode($stubSaw), 'S3CRET-value') && !str_contains($out, 'S3CRET-value') && str_contains((string) ($stubSaw['job']['access'] ?? ''), 'env/access.json'), '');
+$shotsFile = json_decode((string) @file_get_contents("$kdir/shots/shots.json"), true);
+check('the report entries are written ready to use: file, and a caption with width, kind of user and what it shows', count($shotsFile ?? []) === 4 && ($shotsFile[0]['file'] ?? null) === 'shots/dash-390.png' && (bool) preg_match('/390.*administrator.*Dashboard/', $shotsFile[0]['caption'] ?? ''), json_encode($shotsFile));
+[$code, $out] = $km(['STUB_STATUS' => '404'], 'shot', 'look', 'gone=missing.php');
+check('a page that answers 400 or more makes shot exit 1, and its console errors are shown', $code === 1 && str_contains($out, 'boom'), $out);
+[$code, $out] = $km([], 'shot', 'look', '--signed-out', 'home=/');
+check('shot --signed-out signs in nowhere', $code === 0 && ($stubSaw = json_decode((string) file_get_contents("$tmp/stub-out.json"), true)) && ($stubSaw['job']['sign_in'] ?? null) === false, $out);
+[$code, $out] = $km([], 'walk', 'look');
+check('walk needs the menu to walk', $code === 2 && (bool) preg_match('/--menu/', $out), $out);
+[$code, $out] = $km([], 'walk', 'look', '--menu', 'admin.php?page=acme');
+$stubSaw = json_decode((string) file_get_contents("$tmp/stub-out.json"), true);
+check('walk runs the walk script on that menu', str_ends_with((string) ($stubSaw['argv'][1] ?? ''), 'walk.mjs') && ($stubSaw['job']['menu'] ?? null) === 'http://127.0.0.1:8311/wp-admin/admin.php?page=acme', json_encode($stubSaw));
+check('the kit\'s scripts ship with the core', is_file("$root/templates/kit/shot.mjs") && is_file("$root/templates/kit/walk.mjs"), '');
+$qt = (string) file_get_contents("$root/skills/qa-task/SKILL.md");
+check('qa-task names the kit, says never to switch a protection off for a test, and what a clean walk does not prove', str_contains($qt, 'muster shot') && (bool) preg_match('/never switch a protection off/i', $qt) && (bool) preg_match('/clean walk.*nothing more/is', $qt), '');
+
+
+// Prepared test sites as snapshots: what can be checked without starting a site.
+$nws = "$tmp/ws-snap";
+mkdir($nws);
+muster($icore, $nws, 'init', '--name', 'snap', '--repo', $pone);
+$nm = fn (string ...$a) => muster($icore, $nws, ...$a);
+$ncfg = function (callable $change) use ($nws): void {
+    $c = json_decode((string) file_get_contents("$nws/project/muster.json"), true);
+    $change($c);
+    file_put_contents("$nws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$ncfg(function (array &$c): void {
+    $c['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4',
+        'prepared' => ['seeded' => ['setup' => ['post create --post_title=Seeded --post_status=publish'], 'roles' => ['editor']]]];
+});
+$nm('run', 'snap-task', '--repo', 'prac-one');
+[$code, $out] = $nm('env', 'snapshots');
+check('env snapshots says there are none yet, and names the prepared sites of the project file', $code === 0 && (bool) preg_match('/No snapshots/i', $out) && (bool) preg_match('/seeded.*muster env prepare seeded/s', $out), $out);
+[$code, $out] = $nm('env', 'restore', 'snap-task', 'nowhere');
+check('restoring a snapshot that does not exist is refused before anything is touched', $code === 2 && (bool) preg_match('/no snapshot called nowhere/', $out), $out);
+[$code, $out] = $nm('env', 'snapshot', 'snap-task', 'Bad Name');
+check('a snapshot name is lower-case words and dashes', $code === 2 && (bool) preg_match('/lower-case/', $out), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--from', 'nowhere', '--dry-run');
+check('env up --from a snapshot that does not exist is refused', $code === 2 && (bool) preg_match('/no snapshot called nowhere/', $out), $out);
+[$code, $out] = $nm('env', 'prepare', 'nowhere');
+check('env prepare for a site the project file does not define is refused, and the defined ones are named', $code === 2 && str_contains($out, 'seeded'), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--multisite', 'sideways', '--dry-run');
+check('--multisite takes off, subdirectory or subdomain', $code === 2 && (bool) preg_match('/subdirectory/', $out), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--multisite', 'subdomain', '--dry-run');
+check('one run can have a network while the project\'s default is a single site', $code === 0 && (bool) preg_match('/snap-task\.localhost/', $out), $out);
+[$code, $out] = $nm('env', 'up', 'snap-task', '--dry-run');
+check('and the run keeps that kind for its later commands', $code === 0 && (bool) preg_match('/snap-task\.localhost/', $out), $out);
+$ncfg(function (array &$c): void {
+    $c['env']['prepared']['broken'] = ['setup' => 'not a list'];
+});
+[$code, $out] = $nm('env', 'snapshots');
+check('a prepared site whose setup is not a list of lines is refused with its name', $code === 2 && (bool) preg_match('/broken/', $out), $out);
+check('qa-task says to restore a prepared site first, and that a reproduction reports the test steps, not the setup', (bool) preg_match('/muster env up <run> --from/', (string) file_get_contents("$root/skills/qa-task/SKILL.md")) && (bool) preg_match('/not the setup/', (string) file_get_contents("$root/skills/qa-task/SKILL.md")), '');
+
+// With Docker: a snapshot brings a site back, and a new site can start from one.
+if ($dockerOk !== 0) {
+    echo "  skip  snapshots of a running site (Docker is not running or MUSTER_TESTS_NO_DOCKER is set)\n";
+} else {
+    $ncfg(function (array &$c): void {
+        unset($c['env']['prepared']['broken']);
+    });
+    $nm('run', 'snap-one', '--repo', 'prac-one');
+    [$code, $out] = $nm('env', 'up', 'snap-one');
+    check('a site is up for the snapshot tests', $code === 0, $out);
+    $nm('env', 'wp', 'snap-one', '--', 'post', 'create', '--post_title=Marker one', '--post_status=publish');
+    $nm('env', 'login', 'snap-one', '--role', 'editor');
+    $nrun = glob("$nws/runs/*-snap-one")[0];
+    $acc = json_decode((string) file_get_contents("$nrun/env/access.json"), true);
+    $acc['users']['editor']['totp_secret'] = 'TESTSECRET';
+    file_put_contents("$nrun/env/access.json", json_encode($acc));
+    [$code, $out] = $nm('env', 'snapshot', 'snap-one', 'ready');
+    $meta = json_decode((string) @file_get_contents("$nws/runs/env/snapshots/ready/meta.json"), true);
+    check('env snapshot saves the database, the access file and the commit of each repo', $code === 0 && is_file("$nws/runs/env/snapshots/ready/db.sql") && is_file("$nws/runs/env/snapshots/ready/access.json") && strlen((string) ($meta['commits']['prac-one'] ?? '')) === 40, $out);
+    [, $ids] = $nm('env', 'wp', 'snap-one', '--', 'post', 'list', '--post_type=post', '--format=ids');
+    foreach (array_filter(explode(' ', trim($ids))) as $postId) {
+        $nm('env', 'wp', 'snap-one', '--', 'post', 'delete', '--force', $postId);
+    }
+    [, $before] = $nm('env', 'wp', 'snap-one', '--', 'post', 'list', '--post_type=post', '--field=post_title');
+    $t0 = microtime(true);
+    [$code, $out] = $nm('env', 'restore', 'snap-one', 'ready');
+    $took = microtime(true) - $t0;
+    [, $after] = $nm('env', 'wp', 'snap-one', '--', 'post', 'list', '--post_type=post', '--field=post_title');
+    check('env restore brings the site back to the snapshot', $code === 0 && !str_contains($before, 'Marker one') && str_contains($after, 'Marker one'), $out . $after);
+    echo '        (restore took ' . round($took, 1) . " s)\n";
+    $nm('run', 'snap-two', '--repo', 'prac-one');
+    [$code, $out] = $nm('env', 'up', 'snap-two', '--from', 'ready');
+    $nrun2 = glob("$nws/runs/*-snap-two")[0];
+    $acc2 = json_decode((string) @file_get_contents("$nrun2/env/access.json"), true);
+    [, $siteurl] = $nm('env', 'wp', 'snap-two', '--', 'option', 'get', 'siteurl');
+    [, $posts2] = $nm('env', 'wp', 'snap-two', '--', 'post', 'list', '--post_type=post', '--field=post_title');
+    check('env up --from starts a new site from the snapshot, at its own address', $code === 0 && str_contains($posts2, 'Marker one') && trim($siteurl) === ($acc2['address'] ?? 'x') && ($acc2['address'] ?? '') !== ($acc['address'] ?? ''), $out . $siteurl);
+    [$pwCode] = $nm('env', 'wp', 'snap-two', '--', 'user', 'check-password', 'muster_editor', (string) ($acc2['users']['editor']['password'] ?? 'x'));
+    check('the access file comes with it: the test user signs in with the saved password, and what a setup added is kept', $pwCode === 0 && ($acc2['users']['editor']['totp_secret'] ?? null) === 'TESTSECRET', json_encode(array_keys($acc2['users']['editor'] ?? [])));
+    put("$nws/repos/prac-one/moved.txt", "x\n");
+    git("$nws/repos/prac-one", 'add', 'moved.txt');
+    git("$nws/repos/prac-one", 'commit', '-q', '-m', 'move');
+    [$code, $out] = $nm('env', 'restore', 'snap-two', 'ready');
+    check('restore warns when a repo moved since the snapshot was made', $code === 0 && (bool) preg_match('/prac-one.*moved/i', $out), $out);
+    $nm('env', 'down', 'snap-one');
+    $nm('env', 'down', 'snap-two');
+    [$code, $out] = $nm('env', 'prepare', 'seeded');
+    check('env prepare builds a prepared site once, snapshots it and leaves nothing running', $code === 0 && is_file("$nws/runs/env/snapshots/seeded/db.sql") && !glob("$nws/runs/*-prepare-seeded") && !str_contains(run(['docker', 'ps', '--format', '{{.Names}}'])[1], 'prepare-seeded'), $out);
+    $pacc = json_decode((string) @file_get_contents("$nws/runs/env/snapshots/seeded/access.json"), true);
+    check('with the test users the project file names', isset($pacc['users']['editor']['password']), json_encode(array_keys($pacc['users'] ?? [])));
+    [$code, $out] = $nm('env', 'snapshots');
+    check('env snapshots lists them with their date and the repos that moved since', $code === 0 && (bool) preg_match('/ready\b.*prac-one moved/', $out) && (bool) preg_match('/seeded\b/', $out), $out);
+    $nm('env', 'down', '--all');
+}
+
+
+// Side effects across repos: the seams table, first cuts from a diff, a dependent repo's checks, a hunt.
+$upLib = $sibMake('up-lib', ['lib.php' => "<?php\nclass Lib {\n    public function send(\$a) {\n        do_action('lib_saved', \$a);\n        return get_option('lib_mode');\n    }\n}\n", 'docs/api.md' => "# API\n\nThe hook lib_saved fires after a save.\n"]);
+$downApp = $sibMake('down-app', ['app.php' => "<?php\nadd_action('lib_saved', 'app_on_saved');\n\$mode = get_option('lib_mode');\n"]);
+$xws = "$tmp/ws-seams";
+mkdir($xws);
+muster($icore, $xws, 'init', '--name', 'seams', '--repo', $upLib, '--repo', $downApp);
+$xm = fn (string ...$a) => muster($icore, $xws, ...$a);
+$xcfg = fn (): array => json_decode((string) file_get_contents("$xws/project/muster.json"), true);
+$xset = function (callable $change) use ($xws, $xcfg): void {
+    $c = $xcfg();
+    $change($c);
+    file_put_contents("$xws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$se = (string) @file_get_contents("$root/skills/side-effects/SKILL.md");
+check('there is a side-effects skill, and it says what a search cannot find and what a stand-in does not prove', (bool) preg_match('/changed meaning with an unchanged shape/i', $se) && (bool) preg_match('/real other side/i', $se) && (bool) preg_match('/Read every reader/i', $se) && str_contains($se, 'muster consumers <slug> propose'), '');
+foreach (['AGENTS.block.md', 'AGENTS.vigilant.md'] as $block) {
+    check("$block names the side-effects skill", str_contains((string) file_get_contents("$root/templates/workspace/$block"), '`side-effects`'), '');
+}
+
+[$code, $out] = $xm('seams');
+check('seams says there is no table yet, and the command that starts one', $code === 1 && (bool) preg_match('/muster seams init/', $out), $out);
+[$code, $out] = $xm('seams', 'init');
+check('seams init writes the table\'s template into the project folder', $code === 0 && is_file("$xws/project/seams.md"), $out);
+[$code, $out] = $xm('seams');
+check('an unfilled table is reported as unfilled', $code === 1 && (bool) preg_match('/UNFILLED/', $out), $out);
+$table = "# What crosses between the repos\n\n| What crosses | Changes in | Used by | The search that finds its users | Source |\n|---|---|---|---|---|\n";
+put("$xws/project/seams.md", $table . "| The hook `lib_saved` | up-lib | down-app | `git grep -n lib_saved` | `lib.php:4` |\n| The option `lib_mode` | up-lib | down-app |  | `lib.php:5` |\n| The manifest | up-lib | down-app | `git grep -n manifest` | `docs/manifest.md:3` |\n");
+[$code, $out] = $xm('seams');
+check('a row with no search is reported', $code === 1 && (bool) preg_match('/NO SEARCH.*lib_mode/', $out), $out);
+check('and a row whose source file is gone', (bool) preg_match('/MOVED.*docs\/manifest\.md:3/', $out), $out);
+put("$xws/project/seams.md", $table . "| The hook `lib_saved` | up-lib | down-app | `git grep -n lib_saved` | `lib.php:4` |\n| The option `lib_mode` | up-lib | down-app | `git grep -n lib_mode` | `lib.php:5` |\n");
+[$code, $out] = $xm('seams');
+check('a table with a search and a source that exists on every row passes, and the rows are counted', $code === 0 && (bool) preg_match('/2 rows/', $out), $out);
+
+// First cuts: what a diff changes that may cross.
+$xm('run', 'grade', '--repo', 'up-lib', '--size', 'standard');
+$xm('work', 'grade', 'up-lib', '--branch', 'feat/grade');
+$xwork = glob("$xws/runs/*-grade")[0] . '/work/up-lib';
+put("$xwork/lib.php", "<?php\nclass Lib {\n    public function send(\$a, \$grade = 'low') {\n        do_action('lib_saved', \$a, \$grade);\n        update_option('lib_grade', \$grade);\n        register_rest_route('lib/v1', '/items', []);\n        return get_option('lib_mode');\n    }\n    public function fresh() {\n    }\n}\n");
+git($xwork, 'commit', '-q', '-am', 'feat: send a grade');
+[$code, $out] = $xm('consumers', 'grade', 'propose');
+check('consumers propose reads the task\'s diff and names the hook it changes', $code === 0 && (bool) preg_match('/hook\s+lib_saved\b/', $out), $out);
+check('and the stored value, the route and the public signature', (bool) preg_match('/storage\s+lib_grade\b/', $out) && (bool) preg_match('/route\s+lib\/v1/', $out) && (bool) preg_match('/signature\s+send\b/', $out), $out);
+check('each with the search command that looks for its users', str_contains($out, 'muster consumers grade search "lib_saved"'), $out);
+check('a name the diff does not touch is not proposed', !preg_match('/storage\s+lib_mode\b/', $out), $out);
+check('nor a function that is only added: it has no user yet', !preg_match('/signature\s+fresh\b/', $out), $out);
+[$code, $out] = $xm('consumers', 'grade', 'propose', '--repo', 'up-lib', '--range', 'main..feat/grade');
+check('consumers propose takes a range of commits that is already merged', $code === 0 && (bool) preg_match('/hook\s+lib_saved\b/', $out), $out);
+
+// A repo whose full check set also runs when another repo changes.
+$xset(function (array &$c): void {
+    $c['checks'] = ['up-lib' => [['name' => 'ok', 'run' => 'true', 'level' => 'full']], 'down-app' => [['name' => 'app', 'run' => 'true', 'level' => 'full']]];
+    foreach ($c['repos'] as $i => $r) {
+        if ($r['name'] === 'down-app') {
+            $c['repos'][$i]['depends_on'] = ['up-lib'];
+        }
+    }
+});
+[$code, $out] = $xm('check', '--task', 'grade');
+check('check --task also runs the check set of a repo that depends on a changed one, and says why', $code === 0 && (bool) preg_match('/down-app.*depends on up-lib/', $out) && (bool) preg_match('/PASS\s+down-app\/app/', $out), $out);
+$xset(function (array &$c): void {
+    $c['checks']['down-app'] = [['name' => 'app', 'run' => 'false', 'level' => 'full']];
+});
+[$code, $out] = $xm('check', '--task', 'grade');
+check('and fails when the dependent repo\'s checks fail', $code !== 0, $out);
+[$code, $out] = $xm('gate', '--task', 'grade');
+check('the gate asks for the dependent repo\'s full pass too', $code === 1 && (bool) preg_match('/down-app.*NO full pass/', $out) && (bool) preg_match('/depends on up-lib/', $out), $out);
+$xset(function (array &$c): void {
+    $c['repos'][0]['depends_on'] = ['nowhere'];
+});
+[$code, $out] = $xm('check', '--task', 'grade');
+check('a "depends_on" that names no repo of the project is refused', $code === 2 && (bool) preg_match('/nowhere/', $out), $out);
+$xset(function (array &$c): void {
+    unset($c['repos'][0]['depends_on']);
+});
+
+// The first aim of the project, in every role's file.
+[$code, $out] = $xm('setup', 'aim', 'A fix in one repo must never break a feature in another.');
+$xm('role', 'add', 'review');
+check('setup aim records the first aim of the project, and every role file carries it', $code === 0 && ($xcfg()['aim'] ?? null) === 'A fix in one repo must never break a feature in another.' && str_contains((string) @file_get_contents("$xws/.claude/agents/review.md"), 'A fix in one repo must never break a feature in another.'), $out);
+[, $out] = $xm('context', '--repo', 'up-lib');
+check('and context prints it first', (bool) preg_match('/^First aim: A fix in one repo/m', $out), $out);
+
+// A hunt over a range of merged changes.
+[$code, $out] = $xm('hunt', 'day-hunt', '--since', '2000-01-01');
+$hdir = glob("$xws/runs/*-day-hunt")[0] ?? '';
+$hunt = (string) @file_get_contents("$hdir/hunt.md");
+check('hunt makes a run folder with the commits of each repo in the range, one line each to triage', $code === 0 && str_contains($hunt, 'feat: send a grade') === false && (bool) preg_match('/## up-lib.*init/s', $hunt) && (bool) preg_match('/## down-app/', $hunt), $out . $hunt);
+check('and the four passes, each with what it reads', (bool) preg_match('/seams as they stand/i', $hunt) && (bool) preg_match('/history walk/i', $hunt) && (bool) preg_match('/reported symptoms/i', $hunt) && (bool) preg_match('/each repo on its own/i', $hunt), $hunt);
+check('it says when a repo\'s open issues could not be saved, so nobody assumes they were read', (bool) preg_match('/issues.*not saved/i', $out), $out);
+[$code, $out] = $xm('hunt', 'no-range');
+check('hunt needs the range', $code === 2 && (bool) preg_match('/--since/', $out), $out);
+
+// Two reports that describe the same place differently are marked for a verifier.
+$gdir = glob("$xws/runs/*-grade")[0];
+put("$gdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'The grade is ignored by the reader', 'file' => 'repos/down-app/app.php', 'line' => 2, 'evidence' => 'read']]]));
+put("$gdir/reports/qa-head.json", json_encode(['role' => 'qa-head', 'verdict' => 'pass', 'summary' => 's', 'checked' => ['repos/down-app/app.php:3 handles the grade'], 'findings' => [['severity' => 'minor', 'title' => 'The reader handles the grade', 'file' => 'repos/down-app/app.php', 'line' => 3, 'evidence' => 'ran', 'status' => 'wontfix']]]));
+[$code, $out] = $xm('report', 'grade');
+check('report marks two reports that describe the same file and line differently, for a verifier', (bool) preg_match('/CHECK.*app\.php.*(review.*qa-head|qa-head.*review)/s', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

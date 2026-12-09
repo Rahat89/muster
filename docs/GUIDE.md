@@ -121,6 +121,35 @@ muster role check               # per role: notes exist, long enough, a source o
 `role check` also lists what the notes call "not documented": those are the questions for you. Run it
 again after a repo changed a lot; a cited line that moved is reported.
 
+### A fix in one repo must not break another
+
+No single repo's checks see this. For a project with several repos:
+
+```
+muster seams init                                  # project/seams.md: what crosses, with the search for each
+muster seams                                       # every row has a search and a source that still exists
+muster consumers <slug> propose                    # the hooks, stored values, routes and signatures a diff changes
+muster consumers <slug> propose --repo api --range v1.4.0..main   # the same for changes already merged
+muster hunt before-release --since v1.4.0          # a run folder: every change to triage, the four passes
+```
+
+Add `"depends_on": ["api"]` to a repo's entry in `project/muster.json` and `muster check --task` runs its
+full check set whenever a task changes `api`; the gate asks for that pass. The `side-effects` skill has the
+method, including what no search finds: a value whose meaning changed while its shape stayed.
+
+### Screenshots without writing a script
+
+```
+muster kit install                                   # once per workspace: one Node package in runs/kit
+muster env up <slug> && muster env login <slug>      # the test site and a test user
+muster shot <slug> --width 390 --width 1440 dash=index.php settings=admin.php?page=my-plugin front=/
+muster walk <slug> --menu admin.php?page=my-plugin   # every screen under one menu, every tab; submits nothing
+```
+
+Each screenshot is saved in the run folder with its HTTP status, title and console errors, and its report
+entry is written to `shots/shots.json`. The browser is headless and the script's own: never yours. A clean
+walk shows that the screens load, and nothing more.
+
 ### The bench, tried once
 
 Before setup is done the test site is started once and stopped, and a headless browser is looked for:

@@ -153,8 +153,58 @@ function remove_checkouts(string $ws, array $config, string $dir, bool $force): 
             $lines[] = "removed  {$row['rel']} (" . ($row['merged'] ? "its branch is merged into {$row['base']}" : 'on your word') . '; the branch is kept)';
         }
     }
+    drop_sibling_links($ws, $config, $dir, $run);
     write_json("$dir/run.json", $run);
     return $lines;
+}
+
+/**
+ * The other repos of the project that this repo reaches by relative path (`../<folder>`), each with the
+ * first tracked file and line that does: repo name => "file:line". A checkout in a run folder is not
+ * beside the other clones, so such a path would stop resolving there.
+ */
+function sibling_refs(array $config, string $repo, string $main): array
+{
+    $found = [];
+    foreach ($config['repos'] ?? [] as $other) {
+        if ($other['name'] === $repo) {
+            continue;
+        }
+        $folder = basename((string) $other['path']);
+        [$code, $hit] = run(['git', 'grep', '-n', '-I', '-E', '\\.\\./' . preg_quote($folder, '/') . '([^A-Za-z0-9_.-]|$)', '--', '.', ':!*.md', ':!*.lock', ':!node_modules', ':!vendor'], $main);
+        if ($code === 0 && preg_match('/^([^:\n]+):(\d+):/', $hit, $m)) {
+            $found[$other['name']] = "{$m[1]}:{$m[2]}";
+        }
+    }
+    return $found;
+}
+
+/** The first tracked line that gives the repo's own test site a fixed port, as "file:line", or null. */
+function fixed_port(string $main): ?string
+{
+    [$code, $hit] = run(['git', 'grep', '-n', '-I', '-E', '"(port|testsPort)"[[:space:]]*:[[:space:]]*[0-9]+', '--', '.wp-env.json', '.wp-env.*.json'], $main);
+    if ($code !== 0) {
+        [$code, $hit] = run(['git', 'grep', '-n', '-I', '-E', '^[[:space:]]*-[[:space:]]*"?[0-9]+:[0-9]+"?[[:space:]]*$', '--', 'docker-compose*.yml', 'compose*.yml', 'docker-compose*.yaml', 'compose*.yaml'], $main);
+    }
+    return $code === 0 && preg_match('/^([^:\n]+):(\d+):/', $hit, $m) ? "{$m[1]}:{$m[2]}" : null;
+}
+
+/** Remove the sibling links of a run that no checkout of it needs any more. Only links are removed. */
+function drop_sibling_links(string $ws, array $config, string $dir, array &$run): void
+{
+    $needed = [];
+    foreach (array_keys((array) ($run['worktrees'] ?? [])) as $repo) {
+        $entry = repo_entry($config, (string) $repo);
+        if ($entry !== null) {
+            $needed += sibling_refs($config, (string) $repo, "$ws/{$entry['path']}");
+        }
+    }
+    foreach ((array) ($run['sibling_links'] ?? []) as $name => $rel) {
+        if (!isset($needed[$name]) && is_link("$ws/$rel")) {
+            unlink("$ws/$rel");
+            unset($run['sibling_links'][$name]);
+        }
+    }
 }
 
 function cmd_work(array $opts): int
@@ -186,8 +236,15 @@ function cmd_work(array $opts): int
             out("removed  $rel (its branch is kept)");
         }
         unset($run['worktrees'][$repo]);
+        drop_sibling_links($ws, $config, $dir, $run);
         write_json("$dir/run.json", $run);
         return 0;
+    }
+    $wasLink = is_link($path);
+    if ($wasLink) {
+        // A link put here for another checkout of this task: the repo now gets a checkout of its own.
+        unlink($path);
+        unset($run['sibling_links'][$repo]);
     }
     if (is_dir($path)) {
         out("exists   $rel");
@@ -215,7 +272,31 @@ function cmd_work(array $opts): int
     $run['worktrees'][$repo] = $rel;
     $run['worktree_from'][$repo] = run(['git', 'rev-parse', 'HEAD'], $path)[1];
     write_json("$dir/run.json", $run);
-    out("created  $rel" . ($branch !== null ? " on branch $branch" : ", detached") . " from $from");
+    out("created  $rel" . ($branch !== null ? " on branch $branch" : ", detached") . " from $from" . ($wasLink ? '. It replaces the link to the main clone that another checkout of this task used' : ''));
+    // A repo that reaches a sibling by `../<folder>` finds it beside the checkout too.
+    foreach (sibling_refs($config, (string) $repo, $main) as $name => $where) {
+        $other = repo_entry($config, $name);
+        $link = "$dir/work/" . basename((string) $other['path']);
+        $state = 'this task\'s own checkout of it is beside this one';
+        if (!file_exists($link) && !is_link($link)) {
+            if (!is_dir("$ws/{$other['path']}")) {
+                $state = "$name is not cloned, so the path will not resolve here";
+            } elseif (@symlink("$ws/{$other['path']}", $link)) {
+                $run['sibling_links'][$name] = substr($link, strlen($ws) + 1);
+                write_json("$dir/run.json", $run);
+                $state = "linked beside this checkout to the main clone ({$other['path']}), as it stands there. If the task changes $name too: muster work $slug $name";
+            } else {
+                $state = 'a link beside this checkout could not be made, so the path will not resolve here';
+            }
+        } elseif (is_link($link)) {
+            $state = "linked beside this checkout to the main clone ({$other['path']})";
+        }
+        out("sibling  $repo reaches $name by a relative path ($where): $state");
+    }
+    $port = fixed_port($main);
+    if ($port !== null) {
+        out("ports    $repo's own test site uses a fixed port ($port): it cannot run from two checkouts at once. Stop the other one first, or use muster env.");
+    }
     [$lines, $install] = empty($opts['no-clone']) ? clone_packages($main, $path) : [[], true];
     foreach ($lines as $line) {
         out($line);
