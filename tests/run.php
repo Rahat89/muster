@@ -3109,6 +3109,59 @@ check('role list shows the per-size settings and the ask-first mark', (bool) pre
 check('run-task tells the session to dispatch each role as run prints it, and never an ask-first role without the word', (bool) preg_match('/--allow/', (string) file_get_contents("$root/skills/run-task/SKILL.md")), '');
 
 
+// The browser kit: sign in from the access file, screenshots per width and role, console errors, report entries.
+$kws = "$tmp/ws-kit";
+mkdir($kws);
+muster($icore, $kws, 'init', '--name', 'kit', '--repo', $pone);
+$stub = "$tmp/fake-node";
+put($stub, "#!/usr/bin/env php\n<?php\n\$job = json_decode((string) getenv('MUSTER_KIT_JOB'), true);\nfile_put_contents(getenv('STUB_OUT'), json_encode(['argv' => \$argv, 'job' => \$job]));\nforeach (\$job['widths'] as \$w) {\n    foreach (\$job['pages'] as \$p) {\n        \$file = \"shots/{\$p['name']}-\$w.png\";\n        @mkdir(\$job['run'] . '/shots', 0777, true);\n        file_put_contents(\$job['run'] . '/' . \$file, 'png');\n        echo json_encode(['name' => \$p['name'], 'file' => \$file, 'width' => \$w, 'role' => \$job['role'], 'status' => (int) (getenv('STUB_STATUS') ?: 200), 'title' => 'Dashboard', 'url' => \$p['url'], 'console_errors' => getenv('STUB_STATUS') ? ['boom'] : []]), \"\\n\";\n    }\n}\n");
+chmod($stub, 0755);
+$km = function (array $env, string ...$a) use ($icore, $kws, $stub, $tmp): array {
+    foreach ($env + ['MUSTER_KIT_NODE' => $stub, 'STUB_OUT' => "$tmp/stub-out.json"] as $k => $v) {
+        putenv("$k=$v");
+    }
+    $r = muster($icore, $kws, ...$a);
+    foreach (array_keys($env + ['MUSTER_KIT_NODE' => 1, 'STUB_OUT' => 1]) as $k) {
+        putenv($k);
+    }
+    return $r;
+};
+[$code, $out] = $km([], 'kit');
+check('kit says the browser kit is not installed, and the command that installs it', $code === 1 && (bool) preg_match('/not installed.*muster kit install/s', $out), $out);
+$km([], 'run', 'look', '--repo', 'prac-one');
+$kdir = glob("$kws/runs/*-look")[0];
+[$code, $out] = $km([], 'shot', 'look', 'dash=index.php');
+check('shot without a running test site says how to start one', $code !== 0 && (bool) preg_match('/muster env up look/', $out), $out);
+put("$kdir/env/access.json", json_encode(['address' => 'https://example.com', 'users' => ['administrator' => ['user' => 'muster_administrator', 'password' => 'S3CRET-value']]]));
+[$code, $out] = $km([], 'shot', 'look', 'dash=index.php');
+check('shot refuses an address that is not on this machine', $code === 2 && (bool) preg_match('/not on this machine/', $out), $out);
+put("$kdir/env/access.json", json_encode(['address' => 'http://127.0.0.1:8311', 'users' => ['administrator' => ['user' => 'muster_administrator', 'password' => 'S3CRET-value']]]));
+[$code, $out] = $km([], 'shot', 'look', 'dash=index.php');
+check('shot without the kit names the command that installs it', $code !== 0 && (bool) preg_match('/muster kit install/', $out), $out);
+put("$kws/runs/kit/node_modules/playwright-core/package.json", '{"name":"playwright-core","version":"0.0.0"}');
+[$code, $out] = $km([], 'shot', 'look', '--role', 'editor', 'dash=index.php');
+check('shot for a role with no test user names the command that makes one', $code !== 0 && (bool) preg_match('/muster env login look --role editor/', $out), $out);
+[$code, $out] = $km([], 'shot', 'look', '--width', '390', '--width', '1440', 'dash=index.php', 'front=/');
+$stubSaw = json_decode((string) @file_get_contents("$tmp/stub-out.json"), true);
+check('shot runs the kit once for every page at every width, and prints one line per screenshot', $code === 0 && substr_count($out, '"file"') === 4 && ($stubSaw['job']['widths'] ?? null) === [390, 1440], $out);
+check('a path is under wp-admin unless it starts with a slash', ($stubSaw['job']['pages'][0]['url'] ?? null) === 'http://127.0.0.1:8311/wp-admin/index.php' && ($stubSaw['job']['pages'][1]['url'] ?? null) === 'http://127.0.0.1:8311/', json_encode($stubSaw['job']['pages'] ?? null));
+check('the password is passed neither on the command line nor in the job, and is not printed: the script reads the access file', !str_contains(json_encode($stubSaw), 'S3CRET-value') && !str_contains($out, 'S3CRET-value') && str_contains((string) ($stubSaw['job']['access'] ?? ''), 'env/access.json'), '');
+$shotsFile = json_decode((string) @file_get_contents("$kdir/shots/shots.json"), true);
+check('the report entries are written ready to use: file, and a caption with width, kind of user and what it shows', count($shotsFile ?? []) === 4 && ($shotsFile[0]['file'] ?? null) === 'shots/dash-390.png' && (bool) preg_match('/390.*administrator.*Dashboard/', $shotsFile[0]['caption'] ?? ''), json_encode($shotsFile));
+[$code, $out] = $km(['STUB_STATUS' => '404'], 'shot', 'look', 'gone=missing.php');
+check('a page that answers 400 or more makes shot exit 1, and its console errors are shown', $code === 1 && str_contains($out, 'boom'), $out);
+[$code, $out] = $km([], 'shot', 'look', '--plain', 'home=/');
+check('shot --plain signs in nowhere', $code === 0 && ($stubSaw = json_decode((string) file_get_contents("$tmp/stub-out.json"), true)) && ($stubSaw['job']['sign_in'] ?? null) === false, $out);
+[$code, $out] = $km([], 'walk', 'look');
+check('walk needs the menu to walk', $code === 2 && (bool) preg_match('/--menu/', $out), $out);
+[$code, $out] = $km([], 'walk', 'look', '--menu', 'admin.php?page=acme');
+$stubSaw = json_decode((string) file_get_contents("$tmp/stub-out.json"), true);
+check('walk runs the walk script on that menu', str_ends_with((string) ($stubSaw['argv'][1] ?? ''), 'walk.mjs') && ($stubSaw['job']['menu'] ?? null) === 'http://127.0.0.1:8311/wp-admin/admin.php?page=acme', json_encode($stubSaw));
+check('the kit\'s scripts ship with the core', is_file("$root/templates/kit/shot.mjs") && is_file("$root/templates/kit/walk.mjs"), '');
+$qt = (string) file_get_contents("$root/skills/qa-task/SKILL.md");
+check('qa-task names the kit, says never to switch a protection off for a test, and what a clean walk does not prove', str_contains($qt, 'muster shot') && (bool) preg_match('/never switch a protection off/i', $qt) && (bool) preg_match('/clean walk.*nothing more/is', $qt), '');
+
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
