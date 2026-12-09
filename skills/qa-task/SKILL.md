@@ -35,6 +35,22 @@ differ, the project wins. This skill names a practice key and no value of its ow
    starts and closes itself, and the report carries screenshots of it working, saved in the run folder.
    Never use the developer's own browser or a visible window. What cannot run headless is reported as not
    tested.
+   The browser kit does the common part, so you do not write it each time (`muster kit` says whether it
+   is installed; `muster kit install` once):
+   - `muster shot <run> [--role <role>] [--width 390 --width 1440] <name>=<path>...` signs in with the
+     test user, opens each page and saves its screenshot, with the HTTP status, the title and the console
+     errors on one line each. The report entries (file and caption) are written to
+     `runs/<run>/shots/shots.json`: copy the ones a finding or a pass rests on into your report's `"shots"`.
+   - `muster walk <run> --menu <page under wp-admin>` opens every screen under one menu and every tab on
+     each, and submits nothing. **A clean walk proves that the screens load, and nothing more**: it does
+     not replace testing what the change does.
+   - Say in the report which state the site was in: a line that says the site sent the browser on (a
+     first-run screen, a sign-in page) is a fact about the test, not noise.
+   - If the product refuses the script (a bot check on the sign-in form, a rate limit), that is the
+     product working. **Never switch a protection off to make a test pass.** Wait as a person would
+     (`--wait <seconds>`), or report the check as not tested and say why.
+   - For anything the kit does not cover, write your own script beside it in the run folder, on the same
+     rules.
    When the change is a journey (several steps a user takes in a row), or the brief asks for video proof,
    record it with the `record-journey` skill and make the film (`muster video <run>`): one take, a film a
    teammate can watch, the result PROVEN or NOT PROVEN on its last card.

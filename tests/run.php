@@ -3150,8 +3150,8 @@ $shotsFile = json_decode((string) @file_get_contents("$kdir/shots/shots.json"), 
 check('the report entries are written ready to use: file, and a caption with width, kind of user and what it shows', count($shotsFile ?? []) === 4 && ($shotsFile[0]['file'] ?? null) === 'shots/dash-390.png' && (bool) preg_match('/390.*administrator.*Dashboard/', $shotsFile[0]['caption'] ?? ''), json_encode($shotsFile));
 [$code, $out] = $km(['STUB_STATUS' => '404'], 'shot', 'look', 'gone=missing.php');
 check('a page that answers 400 or more makes shot exit 1, and its console errors are shown', $code === 1 && str_contains($out, 'boom'), $out);
-[$code, $out] = $km([], 'shot', 'look', '--plain', 'home=/');
-check('shot --plain signs in nowhere', $code === 0 && ($stubSaw = json_decode((string) file_get_contents("$tmp/stub-out.json"), true)) && ($stubSaw['job']['sign_in'] ?? null) === false, $out);
+[$code, $out] = $km([], 'shot', 'look', '--signed-out', 'home=/');
+check('shot --signed-out signs in nowhere', $code === 0 && ($stubSaw = json_decode((string) file_get_contents("$tmp/stub-out.json"), true)) && ($stubSaw['job']['sign_in'] ?? null) === false, $out);
 [$code, $out] = $km([], 'walk', 'look');
 check('walk needs the menu to walk', $code === 2 && (bool) preg_match('/--menu/', $out), $out);
 [$code, $out] = $km([], 'walk', 'look', '--menu', 'admin.php?page=acme');

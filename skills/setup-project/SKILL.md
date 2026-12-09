@@ -217,6 +217,10 @@ Ask only for what the repos do not already settle, and write each with its sourc
   long it took>"`. Never record a part you did not run. A part that failed is not fixed by working around
   it: say so to the developer with the output. What stays failed or not available is written into the QA
   roles' files, so it is reported as not tested instead of being found out in the middle of a task.
+- **The browser kit**, when the project has screens to test: `muster kit install` once (it puts one Node
+  package in `runs/kit`, nothing in a repo, and downloads no browser), then `muster kit` to see that
+  Node, the kit and a headless browser are there. QA then takes screenshots with `muster shot` and walks
+  a menu with `muster walk`, and writes no sign-in script of its own.
 - **The merge gate** (`"merge_gate"`): how a change reaches the shared branch here. Read it from the
   repos; never default a project that commits directly to pull requests. In vigilant mode it is what
   `project/workflow.md` says.
