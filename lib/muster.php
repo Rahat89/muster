@@ -43,7 +43,9 @@ const COMMANDS = [
     'work' => 'give a task its own checkout of a repo (a git worktree in the run folder), so tasks can run side by side; its checks, gate and site use it: work <slug> <repo> [--branch <name>] [--from <ref>] [--no-clone], or --remove. Installed packages (node_modules, vendor) are cloned from the main checkout when the lock file is the same, so no install is needed and the checkout stays small. A repo that reaches another repo of the project by a relative path (../<folder>) gets that repo linked beside the checkout, so the path holds; a fixed port of the repo\'s own test site is named',
     'propose' => 'setup lines and gates for a repo, read from its own lock files, scripts and Makefile; Node services and Go modules included: propose <repo> [--write]',
     'verify' => 'a fix: record that the report was checked against the code, and the test seen failing first: verify <slug> add "<report>" <confirmed|narrower|not-reproduced|owner-call> --evidence "<proof>"; verify <slug> failing "<line>"; verify <slug> untestable "<reason>"',
-    'consumers' => 'a project with several repos: look for what a task changes (an endpoint, a field, a hook, a setting) in every repo, and rule on each repo outside the task that uses it: consumers <slug> search "<name>"; consumers <slug> verdict <repo> "<name>" <not-affected|affected|unknown> --evidence "<proof>"; consumers <slug> none --reason "<why nothing leaves the repo>"; the gate needs it for every task above trivial',
+    'consumers' => 'a project with several repos: look for what a task changes (an endpoint, a field, a hook, a setting) in every repo, and rule on each repo outside the task that uses it: consumers <slug> propose [--repo <repo>] [--range <a>..<b>] reads the task\'s diff (or a range that is already merged) and names the hooks, stored values, routes and public signatures it changes, each with its search; consumers <slug> search "<name>"; consumers <slug> verdict <repo> "<name>" <not-affected|affected|unknown> --evidence "<proof>"; consumers <slug> none --reason "<why nothing leaves the repo>"; the gate needs it for every task above trivial',
+    'seams' => 'the table of what crosses between the repos (project/seams.md), which the side-effects skill works from: seams says whether every row has a search and a source that still exists; seams init writes the template',
+    'hunt' => 'the run folder for a hunt over merged changes: hunt <slug> --since <date, tag or commit> lists the changes of each repo on its shared branch for triage (hunt.md), names the four passes of the side-effects skill, and saves each repo\'s open issues to files when its tracker can be read from here',
     'invariants' => 'the product\'s promises and their guard tests (project/invariants.md); invariants --repo <repo> names the ones the changed files touch',
     'mode' => 'the workspace\'s mode and what the repos already have of their own, with a recommendation; mode setup|vigilant changes it',
     'workflow' => 'vigilant mode: which sections of project/workflow.md are found, not found, unfilled or have a line with no source. A source is a file and line in backticks (`docs/x.md:12`), a commit (`commit 1a2b3c4`), a command that was run, or the developer',
@@ -56,7 +58,7 @@ const COMMANDS = [
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N] in the foreground; serve status; serve stop (the server a report started). A Markdown file is served as a page, ?raw gives the file',
     'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>]',
-    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup fleet [--json] (the roles proposed for this project, each added, turned down or missing; --skip <name> --reason "<why>" turns one down); setup bench (the state of the bench: the test site, a headless browser, each repo\'s own start line); setup bench run (starts the test site once and stops it, looks for a headless browser, records both); setup bench record <part> ok|failed|not-available --note "<what was seen>"; setup done (refused while the bench was never tried, while a repo has no working branch, no card, no saved checks or no full pass of them at its commit, while a proposed role is neither added nor turned down, or a role follows a skill the workspace lacks); setup accept checks:<repo>|pass:<repo>|role:<name> --reason "<why>" (the developer goes on without that one). No task starts while the setup is pending',
+    'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files); setup fleet [--json] (the roles proposed for this project, each added, turned down or missing; --skip <name> --reason "<why>" turns one down); setup aim "<the first aim of the project, in the developer\'s words>" (every role file carries it); setup bench (the state of the bench: the test site, a headless browser, each repo\'s own start line); setup bench run (starts the test site once and stops it, looks for a headless browser, records both); setup bench record <part> ok|failed|not-available --note "<what was seen>"; setup done (refused while the bench was never tried, while a repo has no working branch, no card, no saved checks or no full pass of them at its commit, while a proposed role is neither added nor turned down, or a role follows a skill the workspace lacks); setup accept checks:<repo>|pass:<repo>|role:<name> --reason "<why>" (the developer goes on without that one). No task starts while the setup is pending',
     'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
     'video' => 'one edited film of a recorded journey, fit to show a teammate: a title card, a caption on every step, waits cut and marked, an end card with the result. From runs/<run>/video/timeline.json and its clips (the record-journey skill writes them): video <slug> check, video <slug> [--no-freeze-cut]. Needs ffmpeg and PHP GD',
     'doors' => 'the one-way doors of this project, actions that cannot be taken back (merging, a force push, publishing, dropping a database, and the project\'s own under "one_way"): doors lists them, doors test "<command>" says whether a command goes through one',
@@ -87,6 +89,7 @@ require_once __DIR__ . '/setup.php';
 require_once __DIR__ . '/practice.php';
 require_once __DIR__ . '/kit.php';
 require_once __DIR__ . '/snapshot.php';
+require_once __DIR__ . '/seams.php';
 
 class Stop extends \Exception
 {
@@ -724,7 +727,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -757,6 +760,10 @@ function main(array $argv): int
                 return cmd_consumers($opts);
             case 'invariants':
                 return cmd_invariants($opts);
+            case 'seams':
+                return cmd_seams($opts);
+            case 'hunt':
+                return cmd_hunt($opts);
             case 'kit':
                 return cmd_kit($opts);
             case 'shot':

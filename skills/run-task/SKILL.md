@@ -81,7 +81,8 @@ always gets the separate review, at any size.
   on the model the project set for it, unless `project/muster.json` says `"main_builds": "small"`. Building
   in the planning session spends its long context, on its model, on every command.
 - **A change another repo can use is looked for in every repo** (`muster consumers`, in the `plan-task`
-  skill), before the build. A repo found to be affected joins the task and gets its own role and checks.
+  skill), before the build, and again on the finished diff: `muster consumers <slug> propose` names what
+  the diff changes that may cross, and the `side-effects` skill says how to read for what no search finds. A repo found to be affected joins the task and gets its own role and checks.
 - **Dispatch each role as `muster run <slug>` prints it.** It names every role of the project with the
   model and effort for a task of this size; pass those on the dispatch. A role marked NEEDS THE
   DEVELOPER'S WORD (a final review on the strongest model, say) is never dispatched before they said yes

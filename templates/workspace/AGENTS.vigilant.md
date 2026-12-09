@@ -50,6 +50,9 @@ workflow, rules and process.
   change needs tested and gives one verdict, and `qa-task` does the testing; `research` prepares a
   decision; `find-bug` finds the cause of something that is not working and stops at a report;
   `judge-pr` judges someone else's pull request for the developer only.
+- `side-effects`: what a change in one repo breaks in the others, on a task, a pull request or a range of merged
+  commits; `project/seams.md` is its table (`muster seams`), `muster consumers <slug> propose` its first cuts,
+  `muster hunt` its run folder for a release or a day of merges.
 - The fleet (`muster role list`): a build and a QA role per repo, a QA head, a reviewer, a collector and a
   researcher. What a role must know about this project is in `project/roles/<name>.md`.
 - Start a task with `muster context --repo <repo>`: it names the

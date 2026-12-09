@@ -187,7 +187,16 @@ added or turned down by the developer with a reason, so nothing is left out by s
    they say yes to, each from the repo's own documented steps with their sources, never from a guess.
    `muster update` hands them to every tool. Fewer good skills beat many thin ones; none is a fine answer
    when the project has no such procedure yet (`suggest-skill` adds them later as patterns appear).
-6. **Settle the project's practice** (`muster practice`). The core skills name seven values and no value
+6. **Ask the developer for the first aim of the project**, in one sentence of their own: what must never
+   go wrong here, or what the work is for ("a fix in one repo must never break a feature in another").
+   Record it as they said it: `muster setup aim "<their sentence>"`. Every role's file carries it.
+   **In a project with more than one repo, write the table of what crosses between them**
+   (`muster seams init`, then the `side-effects` skill, "Filling the table"): one row per kind of seam,
+   each with the search that finds its users, run once, and its source. `muster seams` checks it. Where
+   one repo's tests must run whenever another changes, say so in the project file:
+   `"depends_on": ["<the other repo>"]` on that repo's entry under `"repos"`; `muster check --task` and
+   the gate then ask for its full pass without a rule in prose.
+7. **Settle the project's practice** (`muster practice`). The core skills name seven values and no value
    of their own: the check level before a handover and before the gate, who pushes, the state file, the
    commit shape and format, how the product is started. For each, look in the workflow profile and the
    repos' own rules, and set what they say, with the file and line: `muster practice set <key> <value>
@@ -199,7 +208,7 @@ added or turned down by the developer with a reason, so nothing is left out by s
    core's changes (`muster update` then reports it as an override, and as BEHIND once the core's copy
    changes). A project copy of a core skill is for a procedure that really differs, on the developer's
    word.
-7. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
+8. Start `project/qa.md` with what the QA roles need across tasks: the widths and kinds of user that
    matter here, and what earlier testing in the repos' history shows was missed, when the repos say so.
 
 ## 7. The rest of the project file

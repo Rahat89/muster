@@ -474,6 +474,12 @@ function cmd_check(array $opts): int
         $known($only);
     }
     $repos = $task !== null ? array_map($known, $task['repos']) : ($only !== null ? [$only] : array_keys($checks));
+    // A repo whose full set also runs when another repo changes ("depends_on") joins the task's checks.
+    $also = $task !== null ? dependents($config, $repos) : [];
+    foreach ($also as $dependent => $upstream) {
+        $repos[] = $dependent;
+        out("also   $dependent is checked at the full level: it depends on $upstream, which this task changes" . (empty($checks[$dependent]) ? ' (it has no checks configured, so nothing can show that it still works)' : ''));
+    }
     $repos = array_values(array_filter($repos, fn ($r) => !empty($checks[$r])));
     if (!$repos) {
         out('no checks configured' . ($only !== null ? " for $only" : '') . ' in project/muster.json ("checks"). The setup-project skill proposes them from the repo cards.');
@@ -499,7 +505,8 @@ function cmd_check(array $opts): int
         foreach ($phpVersions as $php) {
             // A task works in its own checkout when it has one, and its checks get its site's scratch database.
             $forTask = $task !== null ? ['dir-repo' => task_checkout($ws, $config, $repo, $task), '__env' => task_site_env($ws, $config, $task)] : [];
-            $record = run_gates($ws, $config, $repo, $level, $forTask + $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
+            $repoLevel = isset($also[$repo]) && empty($opts['quick']) && !isset($opts['level']) ? 'full' : $level;
+            $record = run_gates($ws, $config, $repo, $repoLevel, $forTask + $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
             $failed = $failed || $record['result'] !== 'pass';
             $perRepo[$repo] = ($perRepo[$repo] ?? true) && $record['result'] === 'pass';
         }

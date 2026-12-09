@@ -170,6 +170,9 @@ function cmd_context(array $opts): int
     }
     $mode = mode_of($config);
     $exists = fn (string $rel, string $missing): string => is_file("$ws/$rel") ? $rel : "$rel  ($missing)";
+    if (trim((string) ($config['aim'] ?? '')) !== '') {
+        out('First aim: ' . trim((string) $config['aim']));
+    }
     out("Mode: $mode");
     out('');
     out('Read, in this order:');

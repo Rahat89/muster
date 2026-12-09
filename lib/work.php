@@ -73,6 +73,9 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     if (mode_of($config) === 'vigilant') {
         $body = rtrim($body) . "\n\nThis workspace is vigilant: add or change no tooling file inside a repo (an instruction file, a skill, an agent,\na hook, a config or an ignore entry). Follow the repo's own standards where it has them; the\n`follow-project` skill says how. What you write for yourself goes in the run folder.\n";
     }
+    if (trim((string) ($config['aim'] ?? '')) !== '') {
+        $body = rtrim($body) . "\n\nThe first aim of this project, in the developer's words: " . trim((string) $config['aim']) . "\nWeigh every choice against it, and stop and say so when a task would work against it.\n";
+    }
     $bySize = [];
     foreach (['model_by_size' => 'model', 'effort_by_size' => 'effort'] as $key => $word) {
         foreach ((array) ($role[$key] ?? []) as $size => $value) {
@@ -853,6 +856,9 @@ function cmd_report(array $opts): int
         $run['plain'] = trim($plain);
     }
     write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? '')));
+    foreach (report_conflicts($reports) as $line) {
+        out(str_replace('<slug>', (string) $slug, $line));
+    }
     $run['decision'] = $decision;
     $run['open_findings'] = count(array_filter(array_merge(...array_map(fn ($r) => array_values($r['findings']), $reports ?: [['findings' => []]])), fn ($f) => ($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted'));
     $run['reported'] = date('c');
