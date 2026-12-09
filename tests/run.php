@@ -3029,6 +3029,42 @@ check('setup bench --json gives each part with its state and note', ($bj['start:
 check('the setup skill and qa-task name the bench trial', str_contains((string) file_get_contents("$root/skills/setup-project/SKILL.md"), 'muster setup bench run') && (bool) preg_match('/bench on this machine/i', (string) file_get_contents("$root/skills/qa-task/SKILL.md")), '');
 
 
+// A task checkout of a repo that reaches a sibling repo by relative path still finds it.
+$sibMake = function (string $name, array $files) use ($tmp): string {
+    $dir = "$tmp/remotes/$name";
+    foreach ($files as $rel => $content) {
+        put("$dir/$rel", $content);
+    }
+    git($dir, 'init', '-q', '-b', 'main');
+    git($dir, 'add', '-A');
+    git($dir, 'commit', '-q', '-m', 'init');
+    return $dir;
+};
+$sibApp = $sibMake('sib-app', ['webpack.config.js' => "module.exports = { resolve: { alias: { lib: require('path').resolve(__dirname, '../sib-lib/src') } } };\n", '.wp-env.json' => "{\n  \"port\": 8889,\n  \"plugins\": [\".\", \"../sib-lib\"]\n}\n"]);
+$sibLib = $sibMake('sib-lib', ['src/index.js' => "export default 1;\n"]);
+$sibAlone = $sibMake('sib-alone', ['index.php' => "<?php\n"]);
+$sws = "$tmp/ws-siblings";
+mkdir($sws);
+muster($icore, $sws, 'init', '--name', 'siblings', '--repo', $sibApp, '--repo', $sibLib, '--repo', $sibAlone);
+$sbm = fn (string ...$a) => muster($icore, $sws, ...$a);
+$sbm('run', 'sib-task', '--repo', 'sib-app');
+[$code, $out] = $sbm('work', 'sib-task', 'sib-app', '--branch', 'feat/sib-task');
+$sibRun = glob("$sws/runs/*-sib-task")[0] ?? '';
+check('work names the sibling repo the checkout reaches by relative path, with the file that does', $code === 0 && (bool) preg_match('/sibling\s+.*sib-lib.*webpack\.config\.js:1/', $out), $out);
+check('and puts the sibling beside the checkout, as a link to its main clone, so the path holds', is_link("$sibRun/work/sib-lib") && is_file("$sibRun/work/sib-app/../sib-lib/src/index.js"), $out);
+check('a repo the checkout does not reach gets no link', !file_exists("$sibRun/work/sib-alone"), '');
+check('work says when the repo\'s own test sites use a fixed port, with the file', (bool) preg_match('/fixed port.*\.wp-env\.json:2/i', $out), $out);
+[$code, $out] = $sbm('work', 'sib-task', 'sib-lib', '--branch', 'feat/sib-task');
+check('when the sibling gets its own checkout for the task, it takes the link\'s place', $code === 0 && is_dir("$sibRun/work/sib-lib") && !is_link("$sibRun/work/sib-lib") && (bool) preg_match('/replaces the link/', $out), $out);
+$sbm('run', 'sib-two', '--repo', 'sib-app');
+$sbm('work', 'sib-two', 'sib-app');
+$sibRun2 = glob("$sws/runs/*-sib-two")[0] ?? '';
+[$code, $out] = $sbm('work', 'sib-two', 'sib-app', '--remove');
+check('removing the checkout removes the sibling link it needed, and nothing of the main clone', $code === 0 && !file_exists("$sibRun2/work/sib-lib") && !is_link("$sibRun2/work/sib-lib") && is_file("$sws/repos/sib-lib/src/index.js"), $out);
+[$code, $out] = $sbm('work', 'sib-two', 'sib-alone');
+check('a repo with no sibling path says nothing about siblings', $code === 0 && !preg_match('/sibling/', $out), $out);
+
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
