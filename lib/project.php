@@ -206,7 +206,7 @@ function cmd_gate(array $opts): int
         out('- connected repos: ' . $connected[1]);
         $closed = $closed && $connected[0];
     }
-    [$reviewed, $line] = review_state($dir, $run);
+    [$reviewed, $line] = review_state($dir, $run, $config);
     out("- review: $line");
     $closed = $closed && $reviewed;
     if (!$closed) {

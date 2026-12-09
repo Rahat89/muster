@@ -82,6 +82,11 @@ always gets the separate review, at any size.
   in the planning session spends its long context, on its model, on every command.
 - **A change another repo can use is looked for in every repo** (`muster consumers`, in the `plan-task`
   skill), before the build. A repo found to be affected joins the task and gets its own role and checks.
+- **Dispatch each role as `muster run <slug>` prints it.** It names every role of the project with the
+  model and effort for a task of this size; pass those on the dispatch. A role marked NEEDS THE
+  DEVELOPER'S WORD (a final review on the strongest model, say) is never dispatched before they said yes
+  for this task: ask them, and on their yes record it with `muster run <slug> --allow <role>`. Never
+  record it for them. The gate does not count that role's report without it.
 - **Record who built**: `muster step <slug> --built-by <role name, or main>`. The gate stays closed for a
   task above trivial until a review by someone else is filed, and while a report says "Fix first".
 - **The builder does not review its own work.** The review is done by a different role, and where the

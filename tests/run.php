@@ -3065,6 +3065,50 @@ check('removing the checkout removes the sibling link it needed, and nothing of 
 check('a repo with no sibling path says nothing about siblings', $code === 0 && !preg_match('/sibling/', $out), $out);
 
 
+// A role's model and effort can follow the size of the task, and a role can need the developer's word first.
+$zws = "$tmp/ws-sizes";
+mkdir($zws);
+muster($icore, $zws, 'init', '--name', 'sizes', '--repo', $pone);
+$zm = fn (string ...$a) => muster($icore, $zws, ...$a);
+$zcfg = fn (): array => json_decode((string) file_get_contents("$zws/project/muster.json"), true);
+[$code, $out] = $zm('role', 'add', 'build', '--repo', 'prac-one', '--model', 'model-a', '--effort', 'medium', '--effort-for', 'large=high', '--effort-for', 'standard=high');
+check('role add takes an effort per task size', $code === 0 && ($zcfg()['roles']['build-prac-one']['effort_by_size'] ?? null) === ['large' => 'high', 'standard' => 'high'], $out);
+[$code, $out] = $zm('role', 'add', 'collect', '--model-for', 'huge=model-b');
+check('a size that does not exist is refused, and the sizes are named', $code === 2 && (bool) preg_match('/trivial, small, standard, large/', $out), $out);
+$zm('role', 'add', 'review', '--model', 'model-a');
+[$code, $out] = $zm('role', 'add', 'review', '--name', 'final-review', '--model', 'model-strong', '--ask-first', '--for-size', 'large');
+$zr = $zcfg()['roles']['final-review'] ?? [];
+check('a second role of the same kind can be added under its own name, for some sizes only, behind the developer\'s word', $code === 0 && ($zr['role'] ?? null) === 'review' && ($zr['ask_first'] ?? null) === true && ($zr['sizes'] ?? null) === ['large'] && isset($zcfg()['roles']['review']), $out);
+$zf = (string) @file_get_contents("$zws/.claude/agents/final-review.md");
+check('its agent file is written under that name and says it runs only on the developer\'s word for that task', (bool) preg_match('/^name: final-review$/m', $zf) && (bool) preg_match('/only after the developer said yes for that task/i', $zf), $zf);
+$zb = (string) @file_get_contents("$zws/.claude/agents/build-prac-one.md");
+check('a role file names its effort per task size, for the session that dispatches it', (bool) preg_match('/effort.*large.*high/is', $zb), $zb);
+[$code, $out] = $zm('role', 'add', 'review', '--name', 'Bad Name');
+check('a role name that is not lower-case words and dashes is refused', $code === 2, $out);
+
+[$code, $out] = $zm('run', 'tiny-fix', '--repo', 'prac-one', '--size', 'small');
+check('run prints each role with the model and effort for a small task', $code === 0 && (bool) preg_match('/build-prac-one\s+model-a\s+effort medium/', $out), $out);
+check('and leaves out a role that is only for larger tasks', !preg_match('/^\s*final-review\s+model-strong/m', $out) && (bool) preg_match('/final-review.*not used for a small task/', $out), $out);
+[$code, $out] = $zm('run', 'big-change', '--repo', 'prac-one', '--size', 'large');
+check('for a large task the effort is the one set for that size', (bool) preg_match('/build-prac-one\s+model-a\s+effort high/', $out), $out);
+check('and a role that needs the developer\'s word says so, with the command that records it', (bool) preg_match('/final-review\s+model-strong.*NEEDS THE DEVELOPER\'S WORD.*muster run big-change --allow final-review/s', $out), $out);
+
+$zm('step', 'big-change', '--built-by', 'build-prac-one');
+$zdir = glob("$zws/runs/*-big-change")[0];
+put("$zdir/reports/final-review.json", json_encode(['role' => 'final-review', 'verdict' => 'pass', 'findings' => []]));
+[$code, $out] = $zm('gate', '--task', 'big-change');
+check('the gate does not count a report from that role while the developer\'s word is not recorded for the task', (bool) preg_match('/review:.*final-review.*not counted/i', $out), $out);
+[$code, $out] = $zm('run', 'big-change', '--allow', 'nobody');
+check('allowing a role the project does not have is refused', $code === 2, $out);
+[$code, $out] = $zm('run', 'big-change', '--allow', 'final-review');
+check('run --allow records the developer\'s word for that role and that task', $code === 0 && isset(json_decode((string) file_get_contents("$zdir/run.json"), true)['allowed']['final-review']) && (bool) preg_match('/final-review.*allowed/', $out), $out);
+[$code, $out] = $zm('gate', '--task', 'big-change');
+check('and then the gate counts its report', (bool) preg_match('/review: by final-review/', $out), $out);
+[, $out] = $zm('role', 'list');
+check('role list shows the per-size settings and the ask-first mark', (bool) preg_match('/final-review.*large only.*asks first/', $out) && (bool) preg_match('/build-prac-one.*large=high/', $out), $out);
+check('run-task tells the session to dispatch each role as run prints it, and never an ask-first role without the word', (bool) preg_match('/--allow/', (string) file_get_contents("$root/skills/run-task/SKILL.md")), '');
+
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
