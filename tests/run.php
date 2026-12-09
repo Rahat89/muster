@@ -3256,6 +3256,105 @@ if ($dockerOk !== 0) {
 }
 
 
+// Side effects across repos: the seams table, first cuts from a diff, a dependent repo's checks, a hunt.
+$upLib = $sibMake('up-lib', ['lib.php' => "<?php\nclass Lib {\n    public function send(\$a) {\n        do_action('lib_saved', \$a);\n        return get_option('lib_mode');\n    }\n}\n", 'docs/api.md' => "# API\n\nThe hook lib_saved fires after a save.\n"]);
+$downApp = $sibMake('down-app', ['app.php' => "<?php\nadd_action('lib_saved', 'app_on_saved');\n\$mode = get_option('lib_mode');\n"]);
+$xws = "$tmp/ws-seams";
+mkdir($xws);
+muster($icore, $xws, 'init', '--name', 'seams', '--repo', $upLib, '--repo', $downApp);
+$xm = fn (string ...$a) => muster($icore, $xws, ...$a);
+$xcfg = fn (): array => json_decode((string) file_get_contents("$xws/project/muster.json"), true);
+$xset = function (callable $change) use ($xws, $xcfg): void {
+    $c = $xcfg();
+    $change($c);
+    file_put_contents("$xws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$se = (string) @file_get_contents("$root/skills/side-effects/SKILL.md");
+check('there is a side-effects skill, and it says what a search cannot find and what a stand-in does not prove', (bool) preg_match('/changed meaning with an unchanged shape/i', $se) && (bool) preg_match('/real other side/i', $se) && (bool) preg_match('/Read every reader/i', $se) && str_contains($se, 'muster consumers <slug> propose'), '');
+foreach (['AGENTS.block.md', 'AGENTS.vigilant.md'] as $block) {
+    check("$block names the side-effects skill", str_contains((string) file_get_contents("$root/templates/workspace/$block"), '`side-effects`'), '');
+}
+
+[$code, $out] = $xm('seams');
+check('seams says there is no table yet, and the command that starts one', $code === 1 && (bool) preg_match('/muster seams init/', $out), $out);
+[$code, $out] = $xm('seams', 'init');
+check('seams init writes the table\'s template into the project folder', $code === 0 && is_file("$xws/project/seams.md"), $out);
+[$code, $out] = $xm('seams');
+check('an unfilled table is reported as unfilled', $code === 1 && (bool) preg_match('/UNFILLED/', $out), $out);
+$table = "# What crosses between the repos\n\n| What crosses | Changes in | Used by | The search that finds its users | Source |\n|---|---|---|---|---|\n";
+put("$xws/project/seams.md", $table . "| The hook `lib_saved` | up-lib | down-app | `git grep -n lib_saved` | `lib.php:4` |\n| The option `lib_mode` | up-lib | down-app |  | `lib.php:5` |\n| The manifest | up-lib | down-app | `git grep -n manifest` | `docs/manifest.md:3` |\n");
+[$code, $out] = $xm('seams');
+check('a row with no search is reported', $code === 1 && (bool) preg_match('/NO SEARCH.*lib_mode/', $out), $out);
+check('and a row whose source file is gone', (bool) preg_match('/MOVED.*docs\/manifest\.md:3/', $out), $out);
+put("$xws/project/seams.md", $table . "| The hook `lib_saved` | up-lib | down-app | `git grep -n lib_saved` | `lib.php:4` |\n| The option `lib_mode` | up-lib | down-app | `git grep -n lib_mode` | `lib.php:5` |\n");
+[$code, $out] = $xm('seams');
+check('a table with a search and a source that exists on every row passes, and the rows are counted', $code === 0 && (bool) preg_match('/2 rows/', $out), $out);
+
+// First cuts: what a diff changes that may cross.
+$xm('run', 'grade', '--repo', 'up-lib', '--size', 'standard');
+$xm('work', 'grade', 'up-lib', '--branch', 'feat/grade');
+$xwork = glob("$xws/runs/*-grade")[0] . '/work/up-lib';
+put("$xwork/lib.php", "<?php\nclass Lib {\n    public function send(\$a, \$grade = 'low') {\n        do_action('lib_saved', \$a, \$grade);\n        update_option('lib_grade', \$grade);\n        register_rest_route('lib/v1', '/items', []);\n        return get_option('lib_mode');\n    }\n}\n");
+git($xwork, 'commit', '-q', '-am', 'feat: send a grade');
+[$code, $out] = $xm('consumers', 'grade', 'propose');
+check('consumers propose reads the task\'s diff and names the hook it changes', $code === 0 && (bool) preg_match('/hook\s+lib_saved\b/', $out), $out);
+check('and the stored value, the route and the public signature', (bool) preg_match('/storage\s+lib_grade\b/', $out) && (bool) preg_match('/route\s+lib\/v1/', $out) && (bool) preg_match('/signature\s+send\b/', $out), $out);
+check('each with the search command that looks for its users', str_contains($out, 'muster consumers grade search "lib_saved"'), $out);
+check('a name the diff does not touch is not proposed', !preg_match('/storage\s+lib_mode\b/', $out), $out);
+[$code, $out] = $xm('consumers', 'grade', 'propose', '--repo', 'up-lib', '--range', 'main..feat/grade');
+check('consumers propose takes a range of commits that is already merged', $code === 0 && (bool) preg_match('/hook\s+lib_saved\b/', $out), $out);
+
+// A repo whose full check set also runs when another repo changes.
+$xset(function (array &$c): void {
+    $c['checks'] = ['up-lib' => [['name' => 'ok', 'run' => 'true', 'level' => 'full']], 'down-app' => [['name' => 'app', 'run' => 'true', 'level' => 'full']]];
+    foreach ($c['repos'] as $i => $r) {
+        if ($r['name'] === 'down-app') {
+            $c['repos'][$i]['depends_on'] = ['up-lib'];
+        }
+    }
+});
+[$code, $out] = $xm('check', '--task', 'grade');
+check('check --task also runs the check set of a repo that depends on a changed one, and says why', $code === 0 && (bool) preg_match('/down-app.*depends on up-lib/', $out) && (bool) preg_match('/PASS\s+app/', $out), $out);
+$xset(function (array &$c): void {
+    $c['checks']['down-app'] = [['name' => 'app', 'run' => 'false', 'level' => 'full']];
+});
+[$code, $out] = $xm('check', '--task', 'grade');
+check('and fails when the dependent repo\'s checks fail', $code !== 0, $out);
+[$code, $out] = $xm('gate', '--task', 'grade');
+check('the gate asks for the dependent repo\'s full pass too', $code === 1 && (bool) preg_match('/down-app.*NO full pass/', $out) && (bool) preg_match('/depends on up-lib/', $out), $out);
+$xset(function (array &$c): void {
+    $c['repos'][0]['depends_on'] = ['nowhere'];
+});
+[$code, $out] = $xm('check', '--task', 'grade');
+check('a "depends_on" that names no repo of the project is refused', $code === 2 && (bool) preg_match('/nowhere/', $out), $out);
+$xset(function (array &$c): void {
+    unset($c['repos'][0]['depends_on']);
+});
+
+// The first aim of the project, in every role's file.
+[$code, $out] = $xm('setup', 'aim', 'A fix in one repo must never break a feature in another.');
+$xm('role', 'add', 'review');
+check('setup aim records the first aim of the project, and every role file carries it', $code === 0 && ($xcfg()['aim'] ?? null) === 'A fix in one repo must never break a feature in another.' && str_contains((string) @file_get_contents("$xws/.claude/agents/review.md"), 'A fix in one repo must never break a feature in another.'), $out);
+[, $out] = $xm('context', '--repo', 'up-lib');
+check('and context prints it first', (bool) preg_match('/^First aim: A fix in one repo/m', $out), $out);
+
+// A hunt over a range of merged changes.
+[$code, $out] = $xm('hunt', 'day-hunt', '--since', '2000-01-01');
+$hdir = glob("$xws/runs/*-day-hunt")[0] ?? '';
+$hunt = (string) @file_get_contents("$hdir/hunt.md");
+check('hunt makes a run folder with the commits of each repo in the range, one line each to triage', $code === 0 && str_contains($hunt, 'feat: send a grade') === false && (bool) preg_match('/## up-lib.*init/s', $hunt) && (bool) preg_match('/## down-app/', $hunt), $out . $hunt);
+check('and the four passes, each with what it reads', (bool) preg_match('/seams as they stand/i', $hunt) && (bool) preg_match('/history walk/i', $hunt) && (bool) preg_match('/reported symptoms/i', $hunt) && (bool) preg_match('/each repo on its own/i', $hunt), $hunt);
+check('it says when a repo\'s open issues could not be saved, so nobody assumes they were read', (bool) preg_match('/issues.*not saved/i', $out), $out);
+[$code, $out] = $xm('hunt', 'no-range');
+check('hunt needs the range', $code === 2 && (bool) preg_match('/--since/', $out), $out);
+
+// Two reports that describe the same place differently are marked for a verifier.
+$gdir = glob("$xws/runs/*-grade")[0];
+put("$gdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => 'The grade is ignored by the reader', 'file' => 'repos/down-app/app.php', 'line' => 2, 'evidence' => 'read']]]));
+put("$gdir/reports/qa-head.json", json_encode(['role' => 'qa-head', 'verdict' => 'pass', 'summary' => 's', 'checked' => ['repos/down-app/app.php:3 handles the grade'], 'findings' => [['severity' => 'minor', 'title' => 'The reader handles the grade', 'file' => 'repos/down-app/app.php', 'line' => 3, 'evidence' => 'ran', 'status' => 'wontfix']]]));
+[$code, $out] = $xm('report', 'grade');
+check('report marks two reports that describe the same file and line differently, for a verifier', (bool) preg_match('/CHECK.*app\.php.*review.*qa-head/s', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
