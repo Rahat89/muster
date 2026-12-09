@@ -23,6 +23,13 @@ differ, the project wins. This skill names a practice key and no value of its ow
 2. Always run the repo's checks (`muster check <repo> --run <run>`).
    Read "The bench on this machine" in your role file first: what setup found failed or not available is
    reported as not tested, by name, without trying to work around it.
+   **Start from a prepared site when the project has one** (`muster env snapshots` lists them):
+   `muster env up <run> --from <name>` gives a site with its users, sign-in factors and state already set up, and
+   `muster env restore <run> <name>` brings it back between tests. What a reproduction reports is the
+   test steps, not the setup. When no prepared site fits and the setup took you more than a few minutes,
+   save it for the next role (`muster env snapshot <run> <name>`) and say so. Never stand a setting or a
+   signed-in factor in with a filter or a fake because the real setup is slow: a finding confirmed that
+   way is not confirmed.
 3. **Start the product** when a check needs it running, the way the project's practice says
    (`product_start`). Where that is Muster's own test site: `muster env up <run>`. It prints the
    site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details
