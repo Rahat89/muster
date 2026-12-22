@@ -3451,9 +3451,9 @@ check('and lists the other session\'s task under the other tasks, with the tool 
 [$code, $p, $out] = $sjson('--session', 'never-seen');
 check('a session with no file yet shows no current task either', $code === 0 && is_array($p) && $p['current'] === null && ($p['tasks'][0]['slug'] ?? null) === 'task-a', $out);
 [$code, $out] = muster($core, $sws, 'panel', '--once', '--session', 'sess-b');
-check('the terminal view says the session has no task yet', $code === 0 && str_contains($out, 'No task in this session yet') && !str_contains($out, 'Working in session A  '), $out);
+check('the terminal view says the session has no task yet', $code === 0 && str_contains($out, 'No task in this session yet') && !preg_match('/CURRENT TASK.*task-a.*WAITING ON YOU/s', $out) && (bool) preg_match('/OTHER TASKS.*task-a.*by claude/s', $out), $out);
 [$code, $p, $out] = $sjson();
-check('with no session, the current task is still the one whose step was written last', ($p['current']['slug'] ?? null) === 'task-a' && ($p['session'] ?? 'x') === null, $out);
+check('with no session, the current task is still the one whose step was written last', ($p['current']['slug'] ?? null) === 'task-a' && array_key_exists('session', $p) && $p['session'] === null, $out);
 
 // Finished tasks do not fill the list.
 muster($core, $sws, 'run', 'task-done', '--repo', 'acme-booking');
@@ -3482,9 +3482,10 @@ $gitCalls = function () use ($tmp): array {
     return $calls;
 };
 $gitCalls();
+@unlink("$sws/runs/panel/shared.json");
 [$code, $p, $out] = $sjson('--session', 'sess-b');
 $first = $gitCalls();
-check('a polled load does not work out "merged" for the other tasks, which the docked panel never draws', $code === 0 && !preg_grep('/merge-base/', $first) && ($p['tasks'][0]['merged'] ?? 'x') === null, implode("\n", $first));
+check('a polled load does not work out "merged" for the other tasks, which the docked panel never draws', $code === 0 && !preg_grep('/merge-base/', $first) && array_key_exists('merged', $p['tasks'][0] ?? []) && $p['tasks'][0]['merged'] === null, implode("\n", $first));
 check('the first polled load reads the repos', (bool) preg_grep('/status --porcelain/', $first), implode("\n", $first));
 [$code, $p2, $out] = $sjson('--session', 'sess-b');
 $second = $gitCalls();

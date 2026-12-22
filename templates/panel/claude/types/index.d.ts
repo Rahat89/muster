@@ -45,15 +45,19 @@ export type Repo = {
 export type Panel = {
   project: string | null
   mode: string
+  /** Set when the panel was asked for one session: the run that session is tied to, or null. */
+  session?: { task: string | null } | null
   current: Current | null
   waiting: { task: string | null; text: string }[]
   checks: Check[]
   sites: { task: string; address: string | null; started: string | null; kind: string }[]
-  tasks: { run: string; slug: string; decision: string | null; step: string | null }[]
+  tasks: { run: string; slug: string; decision: string | null; step: string | null; tool?: string | null }[]
+  /** Open tasks marked done and not closed yet: counted, not listed. */
+  finished?: number
   repos: Repo[]
 }
 
-/** The last answer of `muster panel --json`, or why there is none. */
+/** The last good answer of `muster panel --json` and when it came; `problem` says why there is none, or that the last load failed. */
 export type Seen = { panel: Panel | null; problem: string | null; at: number | null }
 
 declare module 'claude-code' {

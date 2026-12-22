@@ -92,3 +92,36 @@ test('the pane is opened at the start of every session, whatever the session say
 
   expect(opened).toBe(1)
 })
+
+test('a load that fails keeps the last good answer and says since when; a muster command asks for a fresh one', async ($, on) => {
+  const asked: string[][] = []
+  let isDown = false
+  on('command.register', () => ({ value: { command: 'muster-panel' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-9' }))
+  on('session.cwd', () => ({ value: '/ws' }))
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', (_, e) => {
+    asked.push([...e.argv])
+
+    return { value: { exitCode: isDown ? 1 : 0, stdout: isDown ? '' : JSON.stringify({ ...PANEL, session: { task: null }, current: null, checks: [], finished: 2 }), stderr: '' } }
+  })
+  on('tool.call', () => ({ result: '' }))
+
+  await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: true })
+  await new Promise(done => setTimeout(done, 50))
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /no task in this session yet/ }))?.text).toBe('no task in this session yet')
+  expect((await ui.find({ type: 'Text', text: /finished/ }))?.text).toBe('  2 finished, not closed yet')
+  await ui.unmount()
+
+  isDown = true
+  await $.tool.call({ tool: 'Bash', command: 'muster step fix-slot "x"' })
+  await new Promise(done => setTimeout(done, 50))
+  expect(asked[asked.length - 1]).toContain('--fresh')
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /Not refreshed since/ }))?.text).toMatch(/^Not refreshed since \d\d:\d\d$/)
+  expect((await ui.find({ type: 'Text', text: /^  other/ }))?.text).toContain('other')
+  await ui.unmount()
+})
