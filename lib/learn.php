@@ -51,6 +51,30 @@ function all_skills(string $ws): array
 }
 
 /**
+ * What a project adds to a skill without replacing it: project/skills/<name>.add.md. It is appended to the
+ * skill when the skill is written for the tools, so the core's copy keeps receiving the core's changes.
+ * Returns name => the addendum's text, for every addendum file, also one whose skill does not exist.
+ */
+function skill_addenda(string $ws): array
+{
+    $addenda = [];
+    foreach (glob("$ws/project/skills/*.add.md") ?: [] as $file) {
+        $text = trim((string) file_get_contents($file));
+        if ($text !== '') {
+            $addenda[basename($file, '.add.md')] = $text;
+        }
+    }
+    ksort($addenda);
+    return $addenda;
+}
+
+/** A skill's SKILL.md with the project's addendum after it. */
+function with_addendum(string $skill, string $name, string $addendum): string
+{
+    return rtrim($skill) . "\n\n## In this project\n\nThis part is the project's own (`project/skills/$name.add.md`). It is how this project does the steps above:\nwhere it and the text above differ, this part wins.\n\n" . $addendum . "\n";
+}
+
+/**
  * Corrections the developer gave more than once that no check holds yet. A line in a rules file can be
  * read and skipped; a test or a gate cannot. Returns key => how many times it was given.
  */
@@ -258,14 +282,17 @@ function cmd_skill(array $opts): int
         foreach (read_jsonl($file) as $row) {
             $uses[$row['skill']][] = $row['date'];
         }
+        $addenda = skill_addenda($ws);
         foreach ($skills as $name => $skill) {
             $dates = $uses[$name] ?? [];
             $note = ($dates ? 'last used ' . end($dates) : 'never used') . ($skill['off'] ? ', switched off' : '') . ($skill['draft'] ? ', draft' : '');
-            out(sprintf('%-28s %-8s %4d  %s', $name, $skill['source'], count($dates), $note));
+            $source = $skill['source'] . (isset($addenda[$name]) ? ' + project addendum (' . (substr_count($addenda[$name], "\n") + 1) . ' lines)' : '');
+            out(sprintf('%-28s %-8s %4d  %s', $name, $source, count($dates), $note));
         }
         out('');
         out('Every skill\'s description is read by the coding tool in every session. One that is never used can be switched off');
         out('for this project by adding its name to "skills_off" in project/muster.json, then running `muster update`.');
+        out('To add this project\'s own steps to a core skill, write them in project/skills/<name>.add.md: the core skill keeps updating.');
         return 0;
     }
 
