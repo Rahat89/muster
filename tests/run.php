@@ -2834,9 +2834,9 @@ check('practice --json gives value, source and settled per key', $code === 0 && 
 $pm('role', 'add', 'build', '--repo', 'prac-two');
 $roleFile = fn (): string => (string) @file_get_contents("$pws/.claude/agents/build-prac-two.md");
 check('a role file carries its repo\'s practice lines', str_contains($roleFile(), '## Practice in this project') && (bool) preg_match('/--level full` before handing over.*CLAUDE\.md:1/', $roleFile()) && (bool) preg_match('/together.*one commit/i', $roleFile()), $roleFile());
-check('and marks a value nobody settled as Muster\'s default', (bool) preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
+check('and names a value nobody settled as not settled, without stating a default', (bool) preg_match('/Not settled for this project:[^\n]*push/', $roleFile()), $roleFile());
 $pm('practice', 'set', 'push', 'role', '--source', 'developer');
-check('setting a value rewrites the role files at once', (bool) preg_match('/may push its own task branch/', $roleFile()) && !preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
+check('setting a value rewrites the role files at once', (bool) preg_match('/may push its own task branch/', $roleFile()) && !preg_match('/Not settled for this project:[^\n]*push/', $roleFile()), $roleFile());
 [$code, $out] = $pm('context', '--repo', 'prac-two');
 check('context prints the repo\'s practice', $code === 0 && (bool) preg_match('/Practice for prac-two/', $out) && (bool) preg_match('/commit_tests\s+together/', $out), $out);
 
@@ -3981,7 +3981,7 @@ $zm('role', 'add', 'review');
 $zm('role', 'add', 'qa', '--repo', 'acme-booking');
 $zrole = fn (string $name = 'build-acme-booking'): string => (string) @file_get_contents("$zws/.claude/agents/$name.md");
 check('a role file has no line that states an unconfirmed default as if it were the project\'s rule', !preg_match('/not confirmed/i', $zrole()) && !preg_match('/^- Tests are committed/mi', $zrole()), $zrole());
-check('it names the keys that are not settled and says to ask, not assume', (bool) preg_match('/Not settled for this project: .*commit_tests.*push/s', $zrole()) && (bool) preg_match('/do not assume/i', $zrole()), $zrole());
+check('it names the keys that are not settled and says to ask, not assume', (bool) preg_match('/Not settled for this project:[^\n]*commit_tests/', $zrole()) && (bool) preg_match('/Not settled for this project:[^\n]*push/', $zrole()) && (bool) preg_match('/do not assume/i', $zrole()), $zrole());
 $zm('practice', 'set', 'commit_tests', 'together', '--source', 'developer');
 check('a settled key is a line with its source, and leaves the unsettled list', (bool) preg_match('/^- .*one commit.*\(developer\)/mi', $zrole()) && !preg_match('/Not settled for this project: [^\n]*commit_tests/', $zrole()), $zrole());
 $zm('practice', 'keep');

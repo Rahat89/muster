@@ -86,23 +86,70 @@ function practice_sentence(string $key, string $value): string
 }
 
 /** The practice lines of a role file: its repo's values, or the project's with each repo that differs. */
+/**
+ * Only what is settled is written as a line: a default nobody confirmed, stated as the project's practice,
+ * is how a role ends up doing the opposite of what its repo asks. The keys that are not settled are named
+ * in one line, with what to do about them.
+ */
 function practice_lines(array $config, ?string $repo): array
 {
     $lines = [];
-    $mark = fn (array $p): string => $p['settled'] ? ' (' . $p['source'] . ')' : ' (Muster\'s default; not confirmed for this project)';
+    $open = [];
     foreach (practice_for($config, $repo) as $key => $p) {
-        $line = '- ' . ucfirst(practice_sentence($key, $p['value'])) . '.' . $mark($p);
+        $parts = $p['settled'] ? [ucfirst(practice_sentence($key, $p['value'])) . '. (' . $p['source'] . ')'] : [];
         if ($repo === null) {
             foreach (array_column($config['repos'] ?? [], 'name') as $name) {
                 $own = practice_for($config, $name)[$key];
-                if ($own['scope'] === $name) {
-                    $line .= " In `$name`: " . practice_sentence($key, $own['value']) . '.' . $mark($own);
+                if ($own['scope'] === $name && $own['settled']) {
+                    $parts[] = "In `$name`: " . practice_sentence($key, $own['value']) . '. (' . $own['source'] . ')';
                 }
             }
         }
-        $lines[] = $line;
+        if ($parts) {
+            $lines[] = '- ' . implode(' ', $parts);
+        }
+        if (!$p['settled']) {
+            $open[] = $key;
+        }
+    }
+    if ($open) {
+        $lines[] = '- Not settled for this project: ' . implode(', ', $open) . '. Do not assume a default for these. Follow the repo\'s own instruction files and history; where they are silent, ask the session that sent you, which asks the developer (`muster practice` shows each key).';
     }
     return $lines;
+}
+
+/** Words of a role note carried whole in the role file. Past it, the note's sections are listed instead. */
+const ROLE_NOTE_WORDS = 500;
+/** Words a role file should stay under: it is read again on every step the role takes. */
+const ROLE_FILE_WORDS = 1500;
+
+/**
+ * A role's note as it goes into the role file. A short note is carried whole. A long one would be read
+ * again on every start, by a role that needs a part of it: its first section is carried, and the rest is
+ * listed by heading with where to read it.
+ */
+function role_note_block(string $name, string $notes, array $config): string
+{
+    $notes = trim($notes);
+    $limit = max(50, (int) ($config['role_notes']['max_words'] ?? ROLE_NOTE_WORDS));
+    if (str_word_count($notes) <= $limit) {
+        return $notes;
+    }
+    $sections = preg_split('/^(?=## )/m', $notes) ?: [$notes];
+    $first = null;
+    $list = [];
+    foreach ($sections as $section) {
+        if (!preg_match('/^## +(.+)$/m', $section, $m)) {
+            continue;
+        }
+        if ($first === null && str_word_count($section) <= $limit) {
+            $first = trim($section);
+            continue;
+        }
+        $list[] = '- ' . trim($m[1]) . ' (' . (substr_count(trim($section), "\n") + 1) . ' lines)';
+    }
+    return "Your notes for this project are in `project/roles/$name.md`: " . (substr_count($notes, "\n") + 1) . ' lines, too long to carry in this file on every start. Before you begin, read the sections your task needs; a section you did not read is not a reason to guess.'
+        . ($list ? "\n\n" . implode("\n", $list) : '') . ($first !== null ? "\n\nIts first section, in full:\n\n$first" : '');
 }
 
 /** A source that can be checked: the developer, a commit, or a file and line that exist. Returns it cleaned. */
@@ -437,10 +484,38 @@ function cmd_role_notes(string $ws, array $config, string $action, array $args, 
         }
         return 0;
     }
+    if ($action === 'size') {
+        // What a role reads before its task: its own file, and the instruction file every session loads.
+        $over = 0;
+        $limit = max(200, (int) ($config['role_notes']['max_file_words'] ?? ROLE_FILE_WORDS));
+        $config['__rules'] = all_rules($ws);
+        foreach ($name !== null ? [$name] : array_keys($roles) as $n) {
+            $note = (string) @file_get_contents("$ws/project/roles/$n.md");
+            $file = (string) render_role($n, $roles[$n], $config, 'claude', $note);
+            $words = str_word_count($file);
+            $ownRules = str_word_count(implode(' ', array_column(rules_for($config['__rules'], "role:$n", $config), 'text')));
+            $carried = str_word_count(role_note_block($n, $note, $config));
+            $over += $words > $limit ? 1 : 0;
+            out(sprintf('%-28s %5d words  (note %d of %d carried, rules %d)%s', $n, $words, $carried, str_word_count($note), $ownRules, $words > $limit ? "  OVER $limit: shorten project/roles/$n.md, or lower \"role_notes\" > \"max_words\"" : ''));
+        }
+        $agents = str_word_count((string) @file_get_contents("$ws/AGENTS.md"));
+        out(sprintf('%-28s %5d words  (every session and every role reads it)', 'AGENTS.md', $agents));
+        out("A role reads its file again on every step it takes. The size to aim for is under $limit words a role file.");
+        return $over ? 1 : 0;
+    }
     $states = [];
     foreach ($name !== null ? [$name] : array_keys($roles) as $n) {
         $states[$n] = role_notes_state($ws, $config, $n);
     }
+    // The same heading in several role notes is one rule kept in several wordings.
+    $headings = [];
+    foreach (array_keys($roles) as $n) {
+        preg_match_all('/^##+ +(.+)$/m', (string) @file_get_contents("$ws/project/roles/$n.md"), $m);
+        foreach (array_unique(array_map('trim', $m[1])) as $heading) {
+            $headings[$heading][] = $n;
+        }
+    }
+    $repeated = array_filter($headings, fn ($in) => count($in) >= 3);
     if (!empty($opts['json'])) {
         out((string) json_encode($states, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         return array_filter($states, fn ($s) => $s['state'] !== 'ok') ? 1 : 0;
@@ -464,6 +539,9 @@ function cmd_role_notes(string $ws, array $config, string $action, array $args, 
                 out("      $line");
             }
         }
+    }
+    foreach (empty($opts['json']) && $name === null ? $repeated : [] as $heading => $in) {
+        out("\"$heading\" is in " . count($in) . ' role notes (' . implode(', ', $in) . '): one rule for all of them is recorded once, with muster rule add "<the rule>" --for all, and taken out of the notes.');
     }
     out($roles ? ($bad ? "$bad of " . count($states) . ' need work.' : 'Every role has notes it can work from.') : 'No roles yet: muster setup fleet');
     return $bad ? 1 : 0;

@@ -161,7 +161,7 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     }
     if (trim($notes) !== '') {
         // What this role must know about this project, written at setup and kept by the developer.
-        $body = rtrim($body) . "\n\n## In this project\n\n" . trim($notes) . "\n";
+        $body = rtrim($body) . "\n\n## In this project\n\n" . role_note_block($name, $notes, $config) . "\n";
     }
     // A model name belongs to one tool: "model" and "effort" are Claude Code's, "models" and "efforts" hold the others'.
     $model = $tool === 'claude' ? ($role['model'] ?? null) : ($role['models'][$tool] ?? null);
@@ -254,7 +254,7 @@ function cmd_role(array $opts): int
         return 0;
     }
 
-    if ($action === 'brief' || $action === 'check') {
+    if ($action === 'brief' || $action === 'check' || $action === 'size') {
         return cmd_role_notes($ws, $config, $action, $args, $opts);
     }
 
@@ -341,7 +341,7 @@ function cmd_role(array $opts): int
         unset($roles[$name]);
         out("removed  role $name");
     } else {
-        stop("unknown action: role $action. Use add, remove, list, brief or check.", 2);
+        stop("unknown action: role $action. Use add, remove, list, brief, check or size.", 2);
     }
 
     ksort($roles);
