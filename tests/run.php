@@ -3524,7 +3524,7 @@ muster($core, $tws, 'role', 'add', 'review');
 check('a role whose template has its own list keeps it', (bool) preg_match('/^tools: Read, Grep, Glob, Bash$/m', $tfront('review')), $tfront('review'));
 [$code, $out] = muster($core, $tws, 'role', 'add', 'build', '--name', 'build-lean', '--tools', 'Bash, Read,Edit', '--tools', 'mcp__tracker__get_issue');
 check('--tools sets the list, stored with the role and written to the agent file', $code === 0 && ($troles()['build-lean']['tools'] ?? null) === ['Bash', 'Read', 'Edit', 'mcp__tracker__get_issue'] && (bool) preg_match('/^tools: Bash, Read, Edit, mcp__tracker__get_issue$/m', $tfront('build-lean')), $out . $tfront('build-lean'));
-check('the list reaches a tool with its own names for them', (bool) preg_match('/^tools: \[read_file, edit_file, run_command, manage_task\]$/m', $tfront('build-lean', '.agents/agents')), $tfront('build-lean', '.agents/agents'));
+check('the list reaches a tool with its own names for them', (bool) preg_match('/^tools: \[run_command, manage_task, read_file, edit_file\]$/m', $tfront('build-lean', '.agents/agents')), $tfront('build-lean', '.agents/agents'));
 check('a role with a list that cannot write is told so where the tool has no tool list', str_contains((string) @file_get_contents("$tws/.codex/agents/review.toml"), 'read only'));
 [$code, $out] = muster($core, $tws, 'role', 'add', 'qa', '--name', 'qa-wide', '--tools', 'all');
 check('--tools all gives the role every tool: stored, and no list is written', $code === 0 && ($troles()['qa-wide']['tools'] ?? null) === 'all' && !preg_match('/^tools:/m', $tfront('qa-wide')), $out . $tfront('qa-wide'));

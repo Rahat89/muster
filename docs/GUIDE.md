@@ -335,6 +335,15 @@ muster tool remove cursor
 muster role add review --model <claude model> --model codex=<codex model>
 ```
 
+- **What a role starts with.** A Claude Code agent file with no `tools:` line gets every tool of the
+  session, every connected MCP server included, and that start is read again on each step the role takes.
+  So a build or QA role is written with `Bash, Read, Edit, Write, Grep, Glob, Skill` unless you say
+  otherwise: `muster role add build --repo api --tools "Bash, Read, Edit, Write, Grep, Glob, mcp__tracker__*"`
+  sets its list, `--tools all` gives it everything. The list is kept in `project/muster.json` (`"tools"`
+  in the role), so `muster update` keeps it. Gemini gets the list in its own names; Codex and Cursor have
+  no tool list in a role file. The first `muster update` after this version shows the new line in each
+  build and QA role before it applies it.
+
 - **Switching tools in a task.** A task's state is its run folder: the brief, `run.json`, the reports, the
   pass records. Open the other tool in the workspace and say "continue <slug>". It reads the run folder
   and `muster check status`, and goes on.

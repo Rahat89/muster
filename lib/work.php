@@ -30,6 +30,14 @@ function repo_entry(array $config, string $name): ?array
 
 // ---------------------------------------------------------------- roles
 
+/**
+ * The tools a build or QA role starts with when the project names none. A Claude Code agent file with no
+ * `tools:` line gets every tool of the session, every connected MCP server included, and that start is
+ * read again on each step the role takes. `Skill` is in the list so the role can still load a skill by name.
+ * A role that hands work on (qa-head) or reads the web (research) keeps every tool.
+ */
+const ROLE_TOOLS = ['build' => ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill'], 'qa' => ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill']];
+
 function known_roles(): array
 {
     $roles = array_map(fn ($f) => basename($f, '.md'), glob(core_dir() . '/templates/agents/*.md') ?: []);
@@ -50,9 +58,12 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     }
     [, $front, $body] = $m;
     $description = preg_match('/^description:[ \t]*(.+)$/m', $front, $d) ? trim($d[1]) : $role['role'];
-    $extra = trim((string) preg_replace('/^description:.*\n?/m', '', $front));
-    // A template that lists its tools without one that writes is a read-only role.
-    $grants = preg_match('/^tools:[ \t]*(.+)$/m', $front, $t) ? array_map('trim', explode(',', $t[1])) : null;
+    $extra = trim((string) preg_replace('/^(description|tools):.*\n?/m', '', $front));
+    // The role's own list ("tools" in project/muster.json, "all" for every tool) comes first, then the
+    // template's, then the default for its kind. A list without a tool that writes is a read-only role.
+    $own = $role['tools'] ?? null;
+    $grants = $own === 'all' ? null : (is_array($own) && $own ? array_values(array_map('strval', $own))
+        : (preg_match('/^tools:[ \t]*(.+)$/m', $front, $t) ? array_map('trim', explode(',', $t[1])) : (ROLE_TOOLS[$role['role']] ?? null)));
     $readOnly = $grants !== null && !array_intersect($grants, ['Edit', 'Write', 'MultiEdit']);
 
     $repo = $role['repo'] ?? null;
@@ -140,6 +151,9 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     }
 
     $lines = ["name: $name", "description: $description"];
+    if ($grants !== null) {
+        $lines[] = 'tools: ' . implode(', ', $grants);
+    }
     if ($extra !== '') {
         $lines[] = $extra;
     }
@@ -182,7 +196,7 @@ function cmd_role(array $opts): int
             $extra = array_filter([$role['alias'] ?? '', !empty($role['sizes']) ? implode(', ', (array) $role['sizes']) . ' only' : '',
                 implode(' ', array_map(fn ($s, $v) => "$s=$v", array_keys((array) ($role['effort_by_size'] ?? [])), (array) ($role['effort_by_size'] ?? []))),
                 implode(' ', array_map(fn ($s, $v) => "$s=$v", array_keys((array) ($role['model_by_size'] ?? [])), (array) ($role['model_by_size'] ?? []))),
-                !empty($role['ask_first']) ? 'asks first' : '']);
+                !empty($role['ask_first']) ? 'asks first' : '', isset($role['tools']) ? 'tools: ' . implode(', ', (array) $role['tools']) : '']);
             out(str_pad($name, 28) . str_pad($role['repo'] ?? 'all repos', 24) . implode(', ', $extra));
         }
         return 0;
@@ -244,6 +258,18 @@ function cmd_role(array $opts): int
         }
         if (!empty($opts['ask-first'])) {
             $entry['ask_first'] = true;
+        }
+        // --tools "<list>" (repeat it, or separate with commas); "all" gives the role every tool of the session.
+        $listed = array_values(array_filter(array_map('trim', explode(',', implode(',', array_map('strval', (array) ($opts['tools'] ?? [])))))));
+        if ($listed === ['all']) {
+            $entry['tools'] = 'all';
+        } elseif ($listed) {
+            foreach ($listed as $one) {
+                if (!preg_match('/^[A-Za-z][A-Za-z0-9_]*(?:__[A-Za-z0-9_*.-]+)*(?:\([^()]*\))?$/', $one) || $one === 'all') {
+                    stop("--tools takes tool names separated by commas (for example \"Bash, Read, Edit, Write, Grep, Glob\", or mcp__<server>__* for one MCP server), or all. \"$one\" is not a tool name.", 2);
+                }
+            }
+            $entry['tools'] = array_values(array_unique($listed));
         }
         $name = isset($entry['repo']) ? "$kind-{$entry['repo']}" : $kind;
         if (isset($opts['name'])) {
