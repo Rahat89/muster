@@ -3535,6 +3535,66 @@ check('update keeps a role\'s list', $code === 0 && (bool) preg_match('/^tools: 
 [$code, $out] = muster($core, $tws, 'role', 'list');
 check('role list shows a list that is the role\'s own', (bool) preg_match('/build-lean.*tools: Bash, Read, Edit, mcp__tracker__get_issue/', $out) && (bool) preg_match('/qa-wide.*tools: all/', $out), $out);
 
+echo "issue 84: report files take a low severity, a kind per finding, and a project's own severities and closing statuses\n";
+$vws = "$tmp/ws-severities";
+mkdir($vws);
+muster($core, $vws, 'init', '--name', 'sev', '--repo', $repoA);
+muster($core, $vws, 'run', 'sev-task', '--repo', 'acme-booking');
+$vdir = glob("$vws/runs/*-sev-task")[0];
+$vreport = function (array $findings, string $verdict = 'notes') use ($vdir) {
+    put("$vdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => $verdict, 'summary' => 's', 'findings' => $findings]));
+};
+$vset = function (array $report) use ($vws) {
+    $cfg = json_decode((string) file_get_contents("$vws/project/muster.json"), true);
+    $cfg['report'] = $report;
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$vws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$vpage = fn (): string => (string) @file_get_contents("$vdir/report.html");
+$vreport([['severity' => 'low', 'title' => 'A label is cut off', 'kind' => 'bug'], ['severity' => 'note', 'title' => 'For the record']]);
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('a finding with the severity "low" is accepted: a defect below minor, to be fixed', $code === 0 && str_contains($out, 'Decision: Ship with notes') && (bool) preg_match('~<td class="sev low">low</td>~', $vpage()), $out);
+check('a finding\'s kind is carried to the page', (bool) preg_match('~A label is cut off.*?<span class="kind">bug</span>~s', $vpage()), $vpage());
+check('and the open findings are counted by kind in the run', (json_decode((string) file_get_contents("$vdir/run.json"), true)['open_by_kind'] ?? null) === ['bug' => 1] && (bool) preg_match('/^Open by kind: 1 bug\b/m', $out), $out);
+$vreport([['severity' => 'grave', 'title' => 'x']]);
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('an unknown severity is still refused, and the message says a project can add its own', $code === 1 && (bool) preg_match('/"severity" must be one of blocker, major, minor, low, note/', $out) && (bool) preg_match('/"report"/', $out), $out);
+$vreport([['severity' => 'low', 'title' => 'x', 'kind' => 'Not A Kind!']]);
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('a kind that is not a short word is refused', $code === 1 && (bool) preg_match('/finding 1: "kind"/', $out), $out);
+
+$vset(['severities' => [['name' => 'grave', 'blocks' => true], ['name' => 'cosmetic', 'blocks' => false]],
+    'statuses' => [['name' => 'standing-word', 'blocks' => false], ['name' => 'moved-out', 'blocks' => false], ['name' => 'disputed', 'blocks' => true]],
+    'kinds' => ['bug', 'possibility', 'older', 'choice']]);
+$vreport([['severity' => 'grave', 'title' => 'Data is lost', 'kind' => 'bug'], ['severity' => 'cosmetic', 'title' => 'A colour', 'kind' => 'choice']]);
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('a project\'s own severity that blocks keeps the decision at "Fix first"', $code === 0 && str_contains($out, 'Decision: Fix first'), $out);
+$vreport([['severity' => 'cosmetic', 'title' => 'A colour', 'kind' => 'choice']], 'pass');
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('and one that does not block gives "Ship with notes"', $code === 0 && str_contains($out, 'Decision: Ship with notes'), $out);
+$vreport([['severity' => 'low', 'title' => 'x', 'kind' => 'wish']]);
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('where the project lists its kinds, another kind is refused with the list', $code === 1 && (bool) preg_match('/"kind" must be one of bug, possibility, older, choice/', $out), $out);
+
+$vreport([['severity' => 'major', 'title' => 'An older fault', 'kind' => 'older'], ['severity' => 'major', 'title' => 'The recommended option', 'kind' => 'choice'], ['severity' => 'major', 'title' => 'Not agreed', 'kind' => 'bug']], 'notes');
+[$code, $out] = muster($core, $vws, 'finding', 'sev-task', 'review', '1', 'moved-out');
+check('a project\'s closing status needs a reason, like accepted', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = muster($core, $vws, 'finding', 'sev-task', 'review', '1', 'moved-out', '--reason', 'filed as its own bug');
+[$code2, $out2] = muster($core, $vws, 'finding', 'sev-task', 'review', '2', 'standing-word', '--reason', 'the developer said: take the recommended option in this task');
+check('muster finding takes a project\'s own closing status', $code === 0 && $code2 === 0 && str_contains($out, 'is now moved-out') && str_contains($out2, 'is now standing-word'), $out . $out2);
+check('one major finding still open keeps "Fix first"', str_contains($out2, 'Decision: Fix first'), $out2);
+[$code, $out] = muster($core, $vws, 'finding', 'sev-task', 'review', '3', 'disputed', '--reason', 'the author disagrees');
+check('a project status that blocks does not open the gate for a serious finding', $code === 0 && str_contains($out, 'Decision: Fix first'), $out);
+[$code, $out] = muster($core, $vws, 'finding', 'sev-task', 'review', '3', 'fixed');
+check('with every serious finding closed by a status that does not block, the decision is "Ship with notes"', $code === 0 && str_contains($out, 'Decision: Ship with notes'), $out);
+check('the page lists the ones decided and not fixed, each with its status and reason', (bool) preg_match('~Decided, not fixed.*An older fault.*moved-out.*filed as its own bug.*The recommended option.*standing-word~s', $vpage()), $vpage());
+[$code, $out] = muster($core, $vws, 'finding', 'sev-task', 'review', '1', 'vanished', '--reason', 'x');
+check('an unknown status is refused with the project\'s own in the list', $code === 2 && str_contains($out, 'moved-out') && str_contains($out, 'wontfix'), $out);
+$vset(['severities' => [['name' => 'major', 'blocks' => false]]]);
+[$code, $out] = muster($core, $vws, 'report', 'sev-task');
+check('a project cannot redefine a built-in word', $code === 2 && (bool) preg_match('/major.*built in/i', $out), $out);
+check('the review-task skill names low and kind', (bool) preg_match('/`low`/', (string) file_get_contents("$core/skills/review-task/SKILL.md")) && str_contains((string) file_get_contents("$core/skills/review-task/SKILL.md"), '"kind"'), '');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
