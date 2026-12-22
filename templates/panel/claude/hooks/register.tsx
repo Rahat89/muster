@@ -26,7 +26,9 @@ const bar = (done: number, total: number, cells: number) => {
 }
 
 const two = (n: number) => (n < 10 ? `0${n}` : `${n}`)
-const EVERY_MS = 5000
+// One load every 30 seconds: several open sessions each poll, and a load reads git in every repo. A
+// `muster` command run in this session refreshes at once, so the panel is not behind on its own work.
+const EVERY_MS = 30000
 
 const seen = atom({ plugin: 'muster-panel', key: 'seen' } as const, { panel: null, problem: null, at: null } as Seen, {
   shape: 'seen-2',
@@ -65,9 +67,18 @@ const isLive = (status: string) => status === 'running' || status === 'pending' 
 // The folder `muster` answered from last: a session whose shell moved into a repo still finds its workspace.
 let root: string | null = null
 
-async function ask($: EngineInterface, dir: string, id: string): Promise<Panel | null> {
+// A load in flight. A slow machine never gets a second one on top of the first.
+let isLoading = false
+
+const hourMinute = (ms: number) => {
+  const d = new Date(ms)
+
+  return `${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+async function ask($: EngineInterface, dir: string, id: string, isFresh: boolean): Promise<Panel | null> {
   try {
-    const ran = await $.process.run(['muster', 'panel', '--json', '--session', id, '--dir', dir], { timeoutMs: 20000 })
+    const ran = await $.process.run(['muster', 'panel', '--json', '--session', id, '--dir', dir, ...(isFresh ? ['--fresh'] : [])], { timeoutMs: 20000 })
     if (ran.exitCode !== 0) return null
 
     return JSON.parse(ran.stdout) as Panel
@@ -76,13 +87,24 @@ async function ask($: EngineInterface, dir: string, id: string): Promise<Panel |
   }
 }
 
-async function refresh($: EngineInterface): Promise<void> {
+// isFresh: the session just ran a `muster` command, so the load reads everything again.
+async function refresh($: EngineInterface, isFresh = false): Promise<void> {
+  if (isLoading) return
+  isLoading = true
+  try {
+    await load($, isFresh)
+  } finally {
+    isLoading = false
+  }
+}
+
+async function load($: EngineInterface, isFresh: boolean): Promise<void> {
   const id = await $.session.id()
   let dir = root ?? (await $.session.cwd())
   let panel: Panel | null = null
   // Up to six folders above the session's own: the workspace is where project/muster.json is.
   for (let step = 0; step < 6; step++) {
-    panel = await ask($, dir, id)
+    panel = await ask($, dir, id, isFresh)
     if (panel !== null) {
       root = dir
       break
@@ -91,8 +113,14 @@ async function refresh($: EngineInterface): Promise<void> {
     if (up === dir || up === '') break
     dir = up
   }
-  const next: Seen = panel === null ? { panel: null, problem: 'No Muster workspace here, or the muster command is not installed.', at: Date.now() } : { panel, problem: null, at: Date.now() }
-  await update($, seen, () => next)
+  // A load that failed keeps the last good answer on screen and says since when it has not been refreshed.
+  await update($, seen, before =>
+    panel !== null
+      ? { panel, problem: null, at: Date.now() }
+      : before.panel !== null && before.at !== null
+        ? { panel: before.panel, problem: `Not refreshed since ${hourMinute(before.at)}`, at: before.at }
+        : { panel: null, problem: 'No Muster workspace here, or the muster command is not installed.', at: Date.now() },
+  )
   $.ui.invalidate('ui.render')
 }
 
@@ -186,7 +214,7 @@ export const register: Register = on => {
   // A step just recorded shows at once, not at the next tick.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const ran = await next(e)
-    if (typeof e.command === 'string' && /\bmuster\s/.test(e.command)) void refresh($)
+    if (typeof e.command === 'string' && /\bmuster\s/.test(e.command)) void refresh($, true)
 
     return ran
   })
@@ -273,7 +301,7 @@ export const register: Register = on => {
         </Text>
         {cur === null ? (
           <Text dimColor wrap="truncate-end">
-            no open task · say one to your coding tool
+            {panel.session !== null && panel.session !== undefined && (panel.tasks.length > 0 || (panel.finished ?? 0) > 0) ? 'no task in this session yet' : 'no open task · say one to your coding tool'}
           </Text>
         ) : (
           <Box flexDirection="column">
@@ -412,14 +440,15 @@ export const register: Register = on => {
           </Box>
         ))}
 
-        {panel.tasks.length > 0 ? <Text> </Text> : null}
-        {panel.tasks.length > 0 ? section('OTHER TASKS', `${panel.tasks.length}`) : null}
+        {panel.tasks.length > 0 || (panel.finished ?? 0) > 0 ? <Text> </Text> : null}
+        {panel.tasks.length > 0 || (panel.finished ?? 0) > 0 ? section('OTHER TASKS', `${panel.tasks.length}`) : null}
         {panel.tasks.map(task => (
           <Text wrap="truncate-end">
             <Text bold>{`  ${cut(task.slug, 24)}`}</Text>
-            <Text dimColor>{`  ${cut(task.step ?? task.decision ?? 'no step yet', Math.max(6, width - 28))}`}</Text>
+            <Text dimColor>{`  ${cut(`${task.tool ? `${task.tool} · ` : ''}${task.step ?? task.decision ?? 'no step yet'}`, Math.max(6, width - 28))}`}</Text>
           </Text>
         ))}
+        {(panel.finished ?? 0) > 0 ? <Text dimColor wrap="truncate-end">{`  ${panel.finished} finished, not closed yet`}</Text> : null}
 
         <Text> </Text>
         {section('REPOS', `${panel.repos.length} · ${panel.repos.reduce((sum, repo) => sum + (repo.prs ?? 0), 0)} PRs open`)}
@@ -450,6 +479,11 @@ export const register: Register = on => {
         <Text color={CYAN} dimColor wrap="truncate-end">
           {rule}
         </Text>
+        {problem !== null ? (
+          <Text color={AMBER} wrap="truncate-end">
+            {problem}
+          </Text>
+        ) : null}
         <Text dimColor wrap="truncate-end">
           {`${panel.mode} mode · sync ${at === null ? '?' : age(Math.max(0, Math.round((now - at) / 1000)))} · /muster-panel`}
         </Text>

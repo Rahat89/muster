@@ -210,6 +210,24 @@ The commands the tool runs:
 --evidence "<proof>"` records that the report was checked against the code, and `muster verify <slug>
 failing "<line>"` records the test seen failing first.
 
+**The words of a report.** A finding has a severity: `blocker` and `major` block while open; `minor`, `low`
+(a small defect, still to be fixed) and `note` (for the record) do not. It may have a `"kind"`, one short
+word such as `bug` or `choice`, which the page shows and `muster report` counts among the open ones. A
+finding is closed as `fixed`, `accepted` or `wontfix` with `muster finding`. A project that classifies
+differently adds its own words in `project/muster.json`, and says for each whether it blocks:
+
+```json
+"report": {
+  "severities": [{"name": "cosmetic", "blocks": false}],
+  "statuses": [{"name": "moved-out", "blocks": false}, {"name": "disputed", "blocks": true}],
+  "kinds": ["bug", "possibility", "older", "choice"]
+}
+```
+
+A closing status that does not block counts like `accepted` (the result is "Ship with notes", and the page
+lists it under "Decided, not fixed" with its reason); one that blocks counts like `open`. A built-in word
+keeps its meaning: the project's own words need other names.
+
 ### What each size runs
 
 | Size | Plan | Check level | Review | Test |
@@ -243,6 +261,36 @@ muster check status <repo> --level full
 A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted
 changes, or when the gate list changes.
 
+### A test server of your own for heavy gates
+
+One laptop that also runs the test sites, the browser checks and the roles is slow at long suites. When
+you have a server of your own, the heavy gates can run there and everything else stays here.
+
+```
+muster remote init       # writes project/remote-test.example.json, and has your own file ignored by git
+muster remote status     # what the server is, what it has, how many runs it holds now
+muster remote setup      # prints the packages and the exact install command; installs only with --yes
+```
+
+- **Your own, never committed.** Copy the example to `project/remote-test.local.json`, fill in `"host"`
+  (`<user>@<server>`, or a host name of your SSH config), set `"enabled": true`. The connection is your
+  machine's SSH key. A teammate in the same workspace configures their own or leaves it out.
+- **Which gates go.** A gate with `"heavy": true` in `project/muster.json`, and any gate you list as
+  `"<repo>/<gate>"` under `"gates"` in your file. The rest stay on this machine.
+- **Two-way by default.** `muster check` asks the server first, for at most `"timeout"` seconds. It
+  answers: the gate runs there. It does not answer, the checkout has uncommitted changes, or the server is
+  at its limit: the gate runs here, and the line says why. No file, or `"enabled": false`, is local as
+  before. `--on remote` sends every gate and fails when the server cannot take it; `--on local` keeps
+  everything here.
+- **What is sent.** One commit, pushed with git, so only what git tracks at that commit: no `.env`, no
+  certificate folder, no snapshot. The variables of the workspace's `.env` stay here too. What a suite
+  needs on the server (a database name, a port) goes in `"environment"` in your file, with `{slot}` for the
+  number of the run's slot, so two runs side by side share nothing. Use throwaway credentials there.
+- **On the server.** The run is made as a plain user (root is refused), in a slot folder of its own. The
+  repo's setup lines run first, then the gate. The limit is one run per core unless you set
+  `"max_parallel_suites"`, and nothing more is started past it. The log comes back to the gate's usual log
+  file, the `RESULT` line names the commit and the machine, and the record keeps, per gate, how long it
+  took and where it ran.
 ## 7. The merge gate
 
 `muster gate` prints the project's gate. `muster gate --task <slug>` also says whether each repo has the
@@ -335,6 +383,15 @@ muster tool remove cursor
 muster role add review --model <claude model> --model codex=<codex model>
 ```
 
+- **What a role starts with.** A Claude Code agent file with no `tools:` line gets every tool of the
+  session, every connected MCP server included, and that start is read again on each step the role takes.
+  So a build or QA role is written with `Bash, Read, Edit, Write, Grep, Glob, Skill` unless you say
+  otherwise: `muster role add build --repo api --tools "Bash, Read, Edit, Write, Grep, Glob, mcp__tracker__*"`
+  sets its list, `--tools all` gives it everything. The list is kept in `project/muster.json` (`"tools"`
+  in the role), so `muster update` keeps it. Gemini gets the list in its own names; Codex and Cursor have
+  no tool list in a role file. The first `muster update` after this version shows the new line in each
+  build and QA role before it applies it.
+
 - **Switching tools in a task.** A task's state is its run folder: the brief, `run.json`, the reports, the
   pass records. Open the other tool in the workspace and say "continue <slug>". It reads the run folder
   and `muster check status`, and goes on.
@@ -356,11 +413,20 @@ What you look at instead of asking "where are we": `muster panel`.
 | Waiting on you | What a tool recorded as needing your word, and every open decision |
 | Checks | Per repo of the task: the commit, the best pass there, and whether the gate is open |
 | Test sites | Each recorded site with its address |
-| Other tasks | One line each |
+| Other tasks | One line each, with the tool that recorded its last step. Tasks marked `--done` and not closed yet are counted in one line, not listed |
 | Repos | Branch, uncommitted files, ahead or behind the base branch as last fetched, open pull requests (asked every 10 minutes at most) |
 
 - **Claude Code:** the panel is docked beside the chat as soon as you open the workspace. `/muster-panel`
-  opens it again after you close it.
+  opens it again after you close it. It shows the task of its own session: a session that has not started
+  or touched a task says "no task in this session yet" and lists the others, so two sessions in one
+  workspace never show each other's task as their own. It loads every 30 seconds and at once after a
+  `muster` command in the session, never two loads at a time; when a load fails it keeps the last answer
+  and says since when it was not refreshed.
+- **Several sessions at once:** a polled load (`--session`, or the live terminal view) reuses the repo
+  lines another load read in the last 10 seconds (`"panel": {"share_seconds": <n>}` in
+  `project/muster.json`; 0 turns it off), so open sessions share one piece of work. `--fresh` reads
+  everything again. `panel --json` says which other tasks are merged only with `--merged`; the terminal
+  view always does.
 - **Codex:** keep `muster panel` running in a split next to it. `--task <slug>` pins it to one task;
   otherwise it follows the task whose step was written last.
 - **Kept current by the tool:** `muster step <slug> "<what is happening now>"`, with `--item` for the
@@ -400,6 +466,9 @@ What you look at instead of asking "where are we": `muster panel`.
 ## 14. Limits today
 
 - Tried on macOS only.
+- The remote test server is covered by tests against a stand-in for `ssh` that runs the command on this
+  machine. It has not carried a real suite on a real server yet. It does not combine with `--php`, a gate's
+  `"needs"` is not asked on the server, and it does not clear old commits from the server's copy of a repo.
 - `muster init` checks out the default branch, not the working branch.
 - `muster mode` judges a project by file names only. Read its recommendation, then decide.
 - `muster self-update` has not been exercised. Update with `git pull` in the Muster folder.

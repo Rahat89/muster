@@ -7,8 +7,54 @@ declare(strict_types=1);
 namespace Muster;
 
 const VERDICTS = ['pass', 'notes', 'fail'];
-const SEVERITIES = ['blocker', 'major', 'minor', 'note'];
+/** Severity => whether an open finding of it blocks. `low` is a defect below minor, to be fixed; `note` is for the record. */
+const SEVERITIES = ['blocker' => true, 'major' => true, 'minor' => false, 'low' => false, 'note' => false];
 const STATUSES = ['open', 'fixed', 'accepted', 'wontfix'];
+
+/**
+ * The words a report file may use in this project: the built-in ones and the project's own, from "report"
+ * in project/muster.json:
+ *   "severities": [{"name": "cosmetic", "blocks": false}]   more severities, each blocking or not
+ *   "statuses":   [{"name": "moved-out", "blocks": false}]  more ways a finding is closed: one that does
+ *                                                             not block counts like accepted, one that blocks like open
+ *   "kinds":      ["bug", "choice"]                          the kinds a finding may have; any short word when not listed
+ * Returns ['severities' => name => blocks, 'statuses' => name => blocks, 'kinds' => list or null].
+ * $bad collects what the project wrote that cannot be used.
+ */
+function report_words(array $config, ?array &$bad = null): array
+{
+    $bad = [];
+    $words = ['severities' => SEVERITIES, 'statuses' => ['open' => true, 'fixed' => false, 'accepted' => false, 'wontfix' => false], 'kinds' => null];
+    foreach (['severities', 'statuses'] as $part) {
+        foreach ((array) ($config['report'][$part] ?? []) as $entry) {
+            $name = is_array($entry) ? (string) ($entry['name'] ?? '') : (string) $entry;
+            if (!preg_match('/^[a-z][a-z0-9-]{0,30}$/', $name)) {
+                $bad[] = "\"report\" > \"$part\": " . json_encode($name) . ' is not a name (lower-case letters, digits and dashes)';
+            } elseif (isset($words[$part][$name])) {
+                $bad[] = "\"report\" > \"$part\": $name is built in and keeps its meaning; give the project's own word another name";
+            } else {
+                $words[$part][$name] = is_array($entry) && !empty($entry['blocks']);
+            }
+        }
+    }
+    if (isset($config['report']['kinds'])) {
+        $words['kinds'] = [];
+        foreach ((array) $config['report']['kinds'] as $kind) {
+            if (!is_string($kind) || !preg_match('/^[a-z][a-z0-9-]{0,30}$/', $kind)) {
+                $bad[] = '"report" > "kinds": ' . json_encode($kind) . ' is not a name (lower-case letters, digits and dashes)';
+            } else {
+                $words['kinds'][] = $kind;
+            }
+        }
+    }
+    return $words;
+}
+
+/** True when a finding still stands in the way or needs work: open, or closed by a project status that blocks. */
+function finding_open(array $finding, array $words): bool
+{
+    return ($finding['verified']['verdict'] ?? null) !== 'refuted' && ($words['statuses'][$finding['status'] ?? 'open'] ?? false);
+}
 
 function save_config(string $ws, array $config): void
 {
@@ -30,6 +76,14 @@ function repo_entry(array $config, string $name): ?array
 
 // ---------------------------------------------------------------- roles
 
+/**
+ * The tools a build or QA role starts with when the project names none. A Claude Code agent file with no
+ * `tools:` line gets every tool of the session, every connected MCP server included, and that start is
+ * read again on each step the role takes. `Skill` is in the list so the role can still load a skill by name.
+ * A role that hands work on (qa-head) or reads the web (research) keeps every tool.
+ */
+const ROLE_TOOLS = ['build' => ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill'], 'qa' => ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill']];
+
 function known_roles(): array
 {
     $roles = array_map(fn ($f) => basename($f, '.md'), glob(core_dir() . '/templates/agents/*.md') ?: []);
@@ -50,9 +104,12 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     }
     [, $front, $body] = $m;
     $description = preg_match('/^description:[ \t]*(.+)$/m', $front, $d) ? trim($d[1]) : $role['role'];
-    $extra = trim((string) preg_replace('/^description:.*\n?/m', '', $front));
-    // A template that lists its tools without one that writes is a read-only role.
-    $grants = preg_match('/^tools:[ \t]*(.+)$/m', $front, $t) ? array_map('trim', explode(',', $t[1])) : null;
+    $extra = trim((string) preg_replace('/^(description|tools):.*\n?/m', '', $front));
+    // The role's own list ("tools" in project/muster.json, "all" for every tool) comes first, then the
+    // template's, then the default for its kind. A list without a tool that writes is a read-only role.
+    $own = $role['tools'] ?? null;
+    $grants = $own === 'all' ? null : (is_array($own) && $own ? array_values(array_map('strval', $own))
+        : (preg_match('/^tools:[ \t]*(.+)$/m', $front, $t) ? array_map('trim', explode(',', $t[1])) : (ROLE_TOOLS[$role['role']] ?? null)));
     $readOnly = $grants !== null && !array_intersect($grants, ['Edit', 'Write', 'MultiEdit']);
 
     $repo = $role['repo'] ?? null;
@@ -140,6 +197,9 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     }
 
     $lines = ["name: $name", "description: $description"];
+    if ($grants !== null) {
+        $lines[] = 'tools: ' . implode(', ', $grants);
+    }
     if ($extra !== '') {
         $lines[] = $extra;
     }
@@ -182,7 +242,7 @@ function cmd_role(array $opts): int
             $extra = array_filter([$role['alias'] ?? '', !empty($role['sizes']) ? implode(', ', (array) $role['sizes']) . ' only' : '',
                 implode(' ', array_map(fn ($s, $v) => "$s=$v", array_keys((array) ($role['effort_by_size'] ?? [])), (array) ($role['effort_by_size'] ?? []))),
                 implode(' ', array_map(fn ($s, $v) => "$s=$v", array_keys((array) ($role['model_by_size'] ?? [])), (array) ($role['model_by_size'] ?? []))),
-                !empty($role['ask_first']) ? 'asks first' : '']);
+                !empty($role['ask_first']) ? 'asks first' : '', isset($role['tools']) ? 'tools: ' . implode(', ', (array) $role['tools']) : '']);
             out(str_pad($name, 28) . str_pad($role['repo'] ?? 'all repos', 24) . implode(', ', $extra));
         }
         return 0;
@@ -244,6 +304,18 @@ function cmd_role(array $opts): int
         }
         if (!empty($opts['ask-first'])) {
             $entry['ask_first'] = true;
+        }
+        // --tools "<list>" (repeat it, or separate with commas); "all" gives the role every tool of the session.
+        $listed = array_values(array_filter(array_map('trim', explode(',', implode(',', array_map('strval', (array) ($opts['tools'] ?? [])))))));
+        if ($listed === ['all']) {
+            $entry['tools'] = 'all';
+        } elseif ($listed) {
+            foreach ($listed as $one) {
+                if (!preg_match('/^[A-Za-z][A-Za-z0-9_]*(?:__[A-Za-z0-9_*.-]+)*(?:\([^()]*\))?$/', $one) || $one === 'all') {
+                    stop("--tools takes tool names separated by commas (for example \"Bash, Read, Edit, Write, Grep, Glob\", or mcp__<server>__* for one MCP server), or all. \"$one\" is not a tool name.", 2);
+                }
+            }
+            $entry['tools'] = array_values(array_unique($listed));
         }
         $name = isset($entry['repo']) ? "$kind-{$entry['repo']}" : $kind;
         if (isset($opts['name'])) {
@@ -347,7 +419,7 @@ function review_state(string $dir, array $run, array $config = []): array
     $unasked = [];
     foreach (glob("$dir/reports/*.json") ?: [] as $file) {
         $report = json_decode((string) file_get_contents($file), true);
-        if (report_problems($report)) {
+        if (report_problems($report, $config)) {
             continue;
         }
         if (!role_allowed($config, $run, (string) ($report['role'] ?? ''))) {
@@ -360,7 +432,7 @@ function review_state(string $dir, array $run, array $config = []): array
         $slug = $run['slug'] ?? basename($dir);
         return [false, 'the report by ' . implode(', ', $unasked) . " is not counted: that role runs only on the developer's word for the task, and none is recorded. On their yes: muster run $slug --allow " . $unasked[0]];
     }
-    $decision = decision($reports);
+    $decision = decision($reports, $config);
     if ($decision === 'Fix first') {
         return [false, 'the report says Fix first. Fix what is open, or the developer accepts it with a reason (muster finding); nothing lands over a failed review'];
     }
@@ -551,8 +623,9 @@ function e(mixed $text): string
 }
 
 /** Problems in one report file; an empty list means it can be used. */
-function report_problems(mixed $report): array
+function report_problems(mixed $report, array $config = []): array
 {
+    $words = report_words($config);
     if (!is_array($report)) {
         return ['is not valid JSON'];
     }
@@ -574,14 +647,17 @@ function report_problems(mixed $report): array
     }
     foreach ($report['findings'] as $i => $finding) {
         $n = $i + 1;
-        if (!in_array($finding['severity'] ?? null, SEVERITIES, true)) {
-            $problems[] = "finding $n: \"severity\" must be one of " . implode(', ', SEVERITIES);
+        if (!is_string($finding['severity'] ?? null) || !isset($words['severities'][$finding['severity']])) {
+            $problems[] = "finding $n: \"severity\" must be one of " . implode(', ', array_keys($words['severities'])) . '. A project adds its own under "report" > "severities" in project/muster.json';
+        }
+        if (isset($finding['kind']) && (!is_string($finding['kind']) || !preg_match('/^[a-z][a-z0-9-]{0,30}$/', $finding['kind']) || ($words['kinds'] !== null && !in_array($finding['kind'], $words['kinds'], true)))) {
+            $problems[] = "finding $n: \"kind\" must be " . ($words['kinds'] !== null ? 'one of ' . implode(', ', $words['kinds']) : 'one short word (lower-case letters, digits and dashes), for example bug or choice');
         }
         if (!is_string($finding['title'] ?? null) || $finding['title'] === '') {
             $problems[] = "finding $n: has no \"title\"";
         }
-        if (isset($finding['status']) && !in_array($finding['status'], STATUSES, true)) {
-            $problems[] = "finding $n: \"status\" must be one of " . implode(', ', STATUSES);
+        if (isset($finding['status']) && (!is_string($finding['status']) || !isset($words['statuses'][$finding['status']]))) {
+            $problems[] = "finding $n: \"status\" must be one of " . implode(', ', array_keys($words['statuses'])) . '. A project adds its own under "report" > "statuses" in project/muster.json';
         }
     }
     return $problems;
@@ -591,8 +667,9 @@ function report_problems(mixed $report): array
  * The decision comes from the findings, not from a reviewer's verdict alone: a finding that was fixed,
  * or accepted by the developer with a reason, no longer blocks, but it keeps the result off a plain "Ship".
  */
-function decision(array $reports): string
+function decision(array $reports, array $config = []): string
 {
+    $words = report_words($config);
     if (!$reports) {
         return 'No verdict yet';
     }
@@ -602,14 +679,15 @@ function decision(array $reports): string
         $hasSerious = false;
         foreach ($report['findings'] as $finding) {
             $status = $finding['status'] ?? 'open';
-            $serious = in_array($finding['severity'], ['blocker', 'major'], true);
+            $serious = $words['severities'][$finding['severity']] ?? false;
             $hasSerious = $hasSerious || $serious;
             if (($finding['verified']['verdict'] ?? null) === 'refuted') {
                 // Disproved by someone who did not write it: it no longer blocks, and it stays on the record.
                 $notes = true;
                 continue;
             }
-            if ($status === 'open') {
+            if ($words['statuses'][$status] ?? false) {
+                // Open, or closed by a project status that blocks: it stands in the way like an open one.
                 $blocking = $blocking || $serious;
                 $notes = $notes || !$serious;
             } elseif ($status !== 'fixed') {
@@ -691,6 +769,7 @@ function finding_row(array $f, string $role, string $dir = ''): string
 {
     $where = isset($f['file']) ? $f['file'] . (isset($f['line']) ? ':' . $f['line'] : '') : '';
     return '<tr><td class="sev ' . e($f['severity']) . '">' . e($f['severity']) . '</td><td><strong>' . e($f['title']) . '</strong>'
+        . (isset($f['kind']) ? ' <span class="kind">' . e($f['kind']) . '</span>' : '')
         . (isset($f['evidence']) ? '<br><span class="dim">' . e(is_string($f['evidence']) ? $f['evidence'] : json_encode($f['evidence'])) . '</span>' : '')
         . figures(finding_shots($f, $dir))
         . '</td><td><code>' . e($where) . '</code></td><td>' . e($role) . '</td><td>' . e($f['status'] ?? 'open')
@@ -699,13 +778,14 @@ function finding_row(array $f, string $role, string $dir = ''): string
         . '</td></tr>';
 }
 
-function report_html(string $slug, string $decision, array $reports, array $notes, ?array $film = null, string $dir = '', string $plain = ''): string
+function report_html(string $slug, string $decision, array $reports, array $notes, ?array $film = null, string $dir = '', string $plain = '', array $config = []): string
 {
+    $words = report_words($config);
     $open = '';
     $openCount = 0;
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
+            if (finding_open($f, $words)) {
                 $open .= finding_row($f, $report['role'], $dir);
                 $openCount++;
             }
@@ -721,7 +801,8 @@ function report_html(string $slug, string $decision, array $reports, array $note
         . 'h1{font-size:20px;margin:0 0 4px}.decision{font-size:28px;font-weight:700;margin:8px 0 20px}'
         . '.ship{color:var(--ship)}.ship-with-notes{color:var(--notes)}.fix-first{color:var(--fix)}.no-verdict-yet{color:var(--none)}'
         . 'table{border-collapse:collapse;width:100%;margin:8px 0 20px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}'
-        . '.dim{color:var(--dim)}.sev{font-weight:600;white-space:nowrap}.blocker,.major{color:var(--fix)}.minor,.note{color:var(--notes)}'
+        . '.dim{color:var(--dim)}.sev{font-weight:600;white-space:nowrap}.blocker,.major{color:var(--fix)}.minor,.low,.note{color:var(--notes)}.kind{font-size:.8em;border:1px solid currentColor;border-radius:3px;padding:0 .35em;opacity:.75;white-space:nowrap}'
+        . implode('', array_map(fn ($name, $blocks) => isset(SEVERITIES[$name]) ? '' : ".sev.$name{color:var(--" . ($blocks ? 'fix' : 'notes') . ')}', array_keys($words['severities']), $words['severities']))
         . 'details{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}'
         . 'pre{white-space:pre-wrap;overflow-wrap:anywhere}code{font-size:13px}ul{margin:4px 0 12px}'
         . '.shots{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}figure{margin:0;max-width:300px}figure img{max-width:100%;border:1px solid var(--line);border-radius:6px;display:block}'
@@ -760,13 +841,14 @@ function report_html(string $slug, string $decision, array $reports, array $note
     $accepted = '';
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (in_array($f['status'] ?? 'open', ['accepted', 'wontfix'], true)) {
+            if (!finding_open($f, $words) && ($f['status'] ?? 'open') !== 'fixed' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
                 $accepted .= finding_row($f, $report['role'], $dir);
             }
         }
     }
     if ($accepted !== '') {
-        $html .= "<h2>Accepted, not fixed</h2><table>$head$accepted</table>";
+        // A project with closing statuses of its own has more ways than "accepted" to decide and not fix.
+        $html .= '<h2>' . (count($words['statuses']) > count(STATUSES) ? 'Decided, not fixed' : 'Accepted, not fixed') . "</h2><table>$head$accepted</table>";
     }
     $refuted = '';
     foreach ($reports as $report) {
@@ -820,6 +902,11 @@ function cmd_report(array $opts): int
         return 0;
     }
     $dir = find_run($ws, $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
+    $config = read_json("$ws/project/muster.json");
+    $words = report_words($config, $badWords);
+    if ($badWords) {
+        stop("the project's own report words cannot be used:\n  " . implode("\n  ", $badWords), 2);
+    }
 
     $reports = [];
     $bad = 0;
@@ -827,7 +914,7 @@ function cmd_report(array $opts): int
     sort($files);
     foreach ($files as $file) {
         $report = json_decode((string) file_get_contents($file), true);
-        $problems = report_problems($report);
+        $problems = report_problems($report, $config);
         $problems = $problems ?: shot_problems($report, $dir);
         foreach ($problems as $problem) {
             fwrite(STDERR, 'muster: ' . substr($file, strlen($ws) + 1) . ": $problem\n");
@@ -847,7 +934,7 @@ function cmd_report(array $opts): int
     foreach (glob("$dir/*.md") ?: [] as $file) {
         $notes[basename($file)] = (string) file_get_contents($file);
     }
-    $decision = decision($reports);
+    $decision = decision($reports, $config);
     $run = read_json("$dir/run.json");
     $film = is_file("$dir/video/film.mp4") ? ['poster' => is_file("$dir/video/poster.jpg"), 'result' => $run['video']['result'] ?? null] : null;
     // What was found, in words a person who did not do the work can read. Kept until it is said again.
@@ -855,16 +942,29 @@ function cmd_report(array $opts): int
     if (is_string($plain) && trim($plain) !== '') {
         $run['plain'] = trim($plain);
     }
-    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? '')));
+    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? ''), $config));
     foreach (report_conflicts($reports) as $line) {
         out(str_replace('<slug>', (string) $slug, $line));
     }
     $run['decision'] = $decision;
-    $run['open_findings'] = count(array_filter(array_merge(...array_map(fn ($r) => array_values($r['findings']), $reports ?: [['findings' => []]])), fn ($f) => ($f['status'] ?? 'open') === 'open' && ($f['verified']['verdict'] ?? null) !== 'refuted'));
+    $run['open_findings'] = count(array_filter(array_merge(...array_map(fn ($r) => array_values($r['findings']), $reports ?: [['findings' => []]])), fn ($f) => finding_open($f, $words)));
+    // What is open, by the kind each finding was given: each kind is handled in its own way.
+    $byKind = [];
+    foreach ($reports as $report) {
+        foreach ($report['findings'] as $f) {
+            if (isset($f['kind']) && finding_open($f, $words)) {
+                $byKind[$f['kind']] = ($byKind[$f['kind']] ?? 0) + 1;
+            }
+        }
+    }
+    $run['open_by_kind'] = $byKind;
     $run['reported'] = date('c');
     write_json("$dir/run.json", $run);
 
     out("Decision: $decision");
+    if ($byKind) {
+        out('Open by kind: ' . implode(', ', array_map(fn ($kind, $n) => "$n $kind", array_keys($byKind), $byKind)));
+    }
     foreach ($reports as $report) {
         $by = (string) ($report['by'] ?? $report['role']);
         if (in_array($by, (array) ($run['built_by'] ?? []), true) || in_array($report['role'], (array) ($run['built_by'] ?? []), true)) {
@@ -886,6 +986,7 @@ function cmd_finding(array $opts): int
         stop('usage: muster finding <slug> <role> <number> <' . implode('|', STATUSES) . '> [--reason "<why>"] [--by <who>]', 2);
     }
     $isVerdict = in_array($status, FINDING_VERDICTS, true);
+    $words = report_words(read_json("$ws/project/muster.json"));
     if ($isVerdict) {
         // The second stage of a review: someone who did not write the finding tries to disprove it.
         if (empty($opts['by'])) {
@@ -897,10 +998,10 @@ function cmd_finding(array $opts): int
         if (empty($opts['reason'])) {
             stop("a verdict needs what it rests on: --reason \"<file and line, or what was run>\"", 2);
         }
-    } elseif (!in_array($status, STATUSES, true)) {
-        stop("unknown status: $status. A status is one of: " . implode(', ', STATUSES) . '. A verdict from verification is one of: ' . implode(', ', FINDING_VERDICTS), 2);
+    } elseif (!isset($words['statuses'][$status])) {
+        stop("unknown status: $status. A status is one of: " . implode(', ', array_keys($words['statuses'])) . '. A verdict from verification is one of: ' . implode(', ', FINDING_VERDICTS), 2);
     }
-    if (in_array($status, ['accepted', 'wontfix'], true) && empty($opts['reason'])) {
+    if (!in_array($status, ['open', 'fixed'], true) && !$isVerdict && empty($opts['reason'])) {
         stop("a finding marked $status needs a reason: --reason \"<why it will not be fixed here>\"", 2);
     }
     $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);

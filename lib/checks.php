@@ -74,7 +74,7 @@ function head_state(string $cwd): array
 function gates_mark(array $config, string $repo): string
 {
     // Only what decides the result counts: a new time limit or precondition does not make an old pass wrong.
-    $what = array_map(fn ($g) => array_diff_key((array) $g, ['timeout' => 1, 'needs' => 1, 'fix' => 1]), $config['checks'][$repo] ?? []);
+    $what = array_map(fn ($g) => array_diff_key((array) $g, ['timeout' => 1, 'needs' => 1, 'fix' => 1, 'heavy' => 1]), $config['checks'][$repo] ?? []);
     return substr(md5((string) json_encode($what)), 0, 12);
 }
 
@@ -125,6 +125,38 @@ function pass_at_head(string $ws, array $config, string $repo, string $cwd, ?str
     return $best;
 }
 
+/**
+ * Take a named lock, waiting when another run holds it. The holder writes what it is into the lock file,
+ * so the one that waits can say whom it waits for. Returns the handle to release, or null.
+ */
+function take_lock(string $ws, string $lock, string $what, string $pad = '')
+{
+    @mkdir("$ws/runs/checks", 0777, true);
+    $held = fopen("$ws/runs/checks/.lock-$lock", 'c+');
+    if ($held === false) {
+        return null;
+    }
+    if (!flock($held, LOCK_EX | LOCK_NB)) {
+        $holder = trim((string) stream_get_contents($held));
+        out("{$pad}waiting: the lock \"$lock\" is in use" . ($holder !== '' ? " by $holder" : ' by another check'));
+        flock($held, LOCK_EX);
+    }
+    ftruncate($held, 0);
+    rewind($held);
+    fwrite($held, $what . ', since ' . date('H:i:s'));
+    fflush($held);
+    return $held;
+}
+
+function release_lock($held): void
+{
+    if (is_resource($held)) {
+        ftruncate($held, 0);
+        flock($held, LOCK_UN);
+        fclose($held);
+    }
+}
+
 /** Run one repo's gates at a level. Prints the lines and returns the record. */
 function run_gates(string $ws, array $config, string $repo, string $level, array $opts, ?string $runDir, bool $labelWithRepo): array
 {
@@ -136,6 +168,9 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
     $gates = [];
     $hostedOnly = [];
     $files = null;
+    // The developer's remote test server, when this run may use one: ['remote' => settings, 'all' => every gate goes].
+    $target = $opts['__remote'] ?? null;
+    $away = 0;
     $line = fn (string $tag, string $label, ?float $seconds, string $rest): string => $seconds === null
         ? sprintf('%-5s %-22s %s', $tag, $label, $rest)
         : sprintf('%-5s %-22s %6.1fs  %s', $tag, $label, $seconds, $rest);
@@ -201,8 +236,11 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             $command = 'docker run --rm -v ' . escapeshellarg((string) realpath($cwd) . ':/app') . ' -w /app ' . escapeshellarg("php:$php-cli") . ' sh -c ' . escapeshellarg($command);
             $shown = $command;
         }
+        // A heavy gate goes to the developer's test server when there is one: "heavy": true on the gate, or
+        // the gate listed in the developer's own file. A gate inside a PHP image stays here.
+        $goes = $target !== null && $php === null && ($target['all'] || !empty($gate['heavy']) || in_array("$repo/$name", $target['remote']['gates'], true));
         if ($dry) {
-            out($line('PLAN', $label, null, $shown));
+            out($line('PLAN', $label, null, $shown . ($goes ? "  (on {$target['remote']['name']} when it answers, on this machine when not)" : '')));
             continue;
         }
         if (!is_dir($cwd)) {
@@ -212,7 +250,41 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             $gates[] = ['name' => $name, 'outcome' => 'setup'];
             continue;
         }
-        if (!empty($gate['needs']) && run(['sh', '-c', (string) $gate['needs']], $cwd, 120)[0] !== 0) {
+        $code = null;
+        $ranOn = 'local';
+        if ($goes) {
+            $remote = $target['remote'];
+            $why = remote_obstacle($remote, $repo, $cwd, head_state($cwd));
+            if ($why === null) {
+                $start = microtime(true);
+                $code = remote_gate($remote, $ws, $repo, (string) head_state($cwd)['commit'], array_map('strval', (array) ($config['setup'][$repo] ?? [])), $command, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
+                $seconds = microtime(true) - $start;
+                $ranOn = $remote['name'];
+                $why = [REMOTE_BUSY => trim((string) preg_replace('/^muster: /m', '', (string) file_get_contents($log))) ?: "{$remote['name']} is at its limit",
+                    REMOTE_NO_ANSWER => "the connection to {$remote['name']} failed", REMOTE_ROOT => "{$remote['name']}: the user there is root, and runs are made as a plain user",
+                    REMOTE_CHECKOUT => "{$remote['name']}: the commit could not be checked out there", REMOTE_SETUP => "{$remote['name']}: a setup line of $repo failed there"][$code] ?? null;
+            }
+            if ($why !== null && ($target['all'] || in_array($code, [REMOTE_ROOT, REMOTE_CHECKOUT, REMOTE_SETUP], true))) {
+                // Asked for the server by name, or the server itself is not usable as it is: no quiet local run.
+                if ($code === null) {
+                    file_put_contents($log, "$why\n");
+                }
+                out($line('SETUP', $label, null, "not run: $why"));
+                if ($code !== null) {
+                    out('      ' . implode("\n      ", array_slice(explode("\n", rtrim((string) file_get_contents($log))), -10)));
+                    out("      log: $relLog");
+                }
+                $counts['setup']++;
+                $gates[] = ['name' => $name, 'outcome' => 'setup', 'on' => $remote['name']];
+                continue;
+            }
+            if ($why !== null) {
+                out("      $why, so $label runs here");
+                $code = null;
+                $ranOn = 'local';
+            }
+        }
+        if ($code === null && !empty($gate['needs']) && run(['sh', '-c', (string) $gate['needs']], $cwd, 120)[0] !== 0) {
             file_put_contents($log, "precondition not met: {$gate['needs']}\n");
             out($line('SETUP', $label, null, "precondition not met: {$gate['needs']}"));
             out('      Fix it with: ' . ($gate['fix'] ?? "muster prepare $repo"));
@@ -223,21 +295,19 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
 
         // Gates that share something (one test database, one port) name the same lock and never overlap,
         // across repos, tasks and sessions: the second waits for the first.
-        $held = null;
-        if (!empty($gate['lock']) && preg_match('/^[A-Za-z0-9._-]+$/', (string) $gate['lock'])) {
-            @mkdir("$ws/runs/checks", 0777, true);
-            $held = fopen("$ws/runs/checks/.lock-{$gate['lock']}", 'c');
-            if ($held !== false && !flock($held, LOCK_EX | LOCK_NB)) {
-                out("      waiting: another check holds the lock \"{$gate['lock']}\"");
-                flock($held, LOCK_EX);
+        if ($code === null) {
+            $held = null;
+            if (!empty($gate['lock']) && preg_match('/^[A-Za-z0-9._-]+$/', (string) $gate['lock'])) {
+                @mkdir("$ws/runs/checks", 0777, true);
+                $held = take_lock($ws, (string) $gate['lock'], "$repo/$name", '      ');
             }
-        }
-        $start = microtime(true);
-        $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
-        $seconds = microtime(true) - $start;
-        if (is_resource($held)) {
-            flock($held, LOCK_UN);
-            fclose($held);
+            $start = microtime(true);
+            $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
+            $seconds = microtime(true) - $start;
+            release_lock($held);
+        } else {
+            $away++;
+            $shown .= "  (on $ranOn)";
         }
         $note = '';
         if ($code === 124) {
@@ -246,19 +316,26 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             // A gate that is already red on the base branch: it fails only when it finds more than before.
             $found = preg_match_all('~' . str_replace('~', '\~', (string) $gate['baseline']['match']) . '~m', (string) file_get_contents($log));
             $allowed = (int) ($gate['baseline']['count'] ?? 0);
-            $outcome = $found <= $allowed ? 'pass' : 'fail';
-            $note = "  ($found finding" . ($found === 1 ? '' : 's') . ", baseline $allowed)";
+            if ($found === 0 && $code !== 0) {
+                // The command broke before it counted anything (no environment, a missing tool): a baseline
+                // excuses the counted failures of a run that completed, never a run that did not happen.
+                $outcome = 'fail';
+                $note = "  (exit $code and no finding matched, baseline $allowed: the command did not get far enough to count, so the baseline excuses nothing)";
+            } else {
+                $outcome = $found <= $allowed ? 'pass' : 'fail';
+                $note = "  ($found finding" . ($found === 1 ? '' : 's') . ", baseline $allowed)";
+            }
         } else {
             $outcome = $code === 0 ? 'pass' : 'fail';
         }
         if (!empty($gate['pending'])) {
             out($line('PEND', $label, $seconds, $shown . ($outcome === 'pass' ? '  (it passed: it can stop being pending)' : '  (has never passed on the base branch; it does not fail the run)')));
             $counts['pending']++;
-            $gates[] = ['name' => $name, 'outcome' => 'pending', 'ran' => $outcome, 'seconds' => round($seconds, 1)];
+            $gates[] = ['name' => $name, 'outcome' => 'pending', 'ran' => $outcome, 'seconds' => round($seconds, 1), 'on' => $ranOn];
             continue;
         }
         $counts[$outcome]++;
-        $gates[] = ['name' => $name, 'outcome' => $outcome, 'seconds' => round($seconds, 1)];
+        $gates[] = ['name' => $name, 'outcome' => $outcome, 'seconds' => round($seconds, 1), 'on' => $ranOn];
         out($line(['pass' => 'PASS', 'fail' => 'FAIL', 'timeout' => 'TIME'][$outcome], $label, $seconds, $shown . $note));
         if ($outcome !== 'pass') {
             out('      ' . implode("\n      ", array_slice(explode("\n", rtrim((string) file_get_contents($log))), -15)));
@@ -280,7 +357,11 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
         }
     }
     $word = $result === 'pass' && $hostedOnly ? 'local pass' : $result;
-    out(sprintf('RESULT %s %s: %s  (%s)  at %s%s', $repo, $level . ($php !== null ? " on PHP $php" : ''), $word, implode(', ', $parts) ?: 'no gates ran', $head['short'], $head['dirty'] ? ', with uncommitted changes' : ''));
+    // A check that ran somewhere other than the repo's main checkout names the folder: the commit alone is easy to miss.
+    $main = (string) realpath("$ws/" . (repo_entry($config, $repo)['path'] ?? ''));
+    $real = (string) realpath($cwd);
+    $where = $real === '' || $real === $main ? '' : ' in ' . (str_starts_with($real, (string) realpath($ws) . '/') ? substr($real, strlen((string) realpath($ws)) + 1) : $real);
+    out(sprintf('RESULT %s %s: %s  (%s)  at %s%s%s', $repo, $level . ($php !== null ? " on PHP $php" : ''), $word, implode(', ', $parts) ?: 'no gates ran', $head['short'], $where . ($away > 0 ? ", $away gate" . ($away === 1 ? '' : 's') . " on {$target['remote']['name']}" : ''), $head['dirty'] ? ', with uncommitted changes' : ''));
     if ($hostedOnly) {
         out('       Not covered locally, they run only in the hosted checks: ' . implode(', ', $hostedOnly) . '. This is not a complete pass until they pass there.');
     }
@@ -360,6 +441,24 @@ function cmd_check(array $opts): int
         }
         out($problems ? count($problems) . ' gate(s) name a script that is gone. Fix the gate in project/muster.json, or restore the script.' : 'Every configured gate names a script the repo still has.');
         return $problems ? 1 : 0;
+    }
+
+    if (($args[0] ?? null) === 'hold') {
+        // A suite run by hand, outside the gates: it takes the gates' lock, so it never shares what they share.
+        $usage = 'usage: muster check hold <lock> -- <command>  (the lock is the "lock" name of the gates that share the same database or port)';
+        $lock = (string) ($args[1] ?? stop($usage, 2));
+        $command = array_map('strval', (array) ($opts['--'] ?? []));
+        if (!preg_match('/^[A-Za-z0-9._-]+$/', $lock)) {
+            stop("\"$lock\" is not a lock name (letters, digits, dot, dash, underscore). $usage", 2);
+        }
+        if (!$command) {
+            stop($usage, 2);
+        }
+        $held = take_lock($ws, $lock, 'a command run by hand (' . implode(' ', $command) . ')');
+        $process = proc_open($command, [STDIN, STDOUT, STDERR], $pipes, null, array_merge(getenv(), workspace_env($ws)));
+        $code = is_resource($process) ? proc_close($process) : 127;
+        release_lock($held);
+        return $code;
     }
 
     if (($args[0] ?? null) === 'status') {
@@ -454,6 +553,19 @@ function cmd_check(array $opts): int
     if (!isset(CHECK_LEVELS[$level])) {
         stop('unknown level: ' . $level . '. Levels: ' . implode(', ', array_keys(CHECK_LEVELS)), 2);
     }
+    // Where the heavy gates run: on the developer's own test server when one is configured and answers
+    // (auto, the default), only there (remote), or only here (local).
+    $on = (string) ($opts['on'] ?? 'auto');
+    if (!in_array($on, ['auto', 'remote', 'local'], true)) {
+        stop("--on takes auto, remote or local; got $on", 2);
+    }
+    $remote = $on === 'local' ? null : remote_config($ws);
+    if ($on === 'remote' && $remote === null) {
+        stop('--on remote needs a test server of your own: ' . REMOTE_FILE . ' with "enabled": true (muster remote init writes the example)', 2);
+    }
+    if ($remote !== null) {
+        $opts['__remote'] = ['remote' => $remote, 'all' => $on === 'remote'];
+    }
     $runDir = null;
     $task = null;
     if (isset($opts['task'])) {
@@ -467,6 +579,7 @@ function cmd_check(array $opts): int
         }
     } elseif (isset($opts['run'])) {
         $runDir = find_run($ws, (string) $opts['run']) ?? stop("no run called {$opts['run']}. Create it with: muster run {$opts['run']}", 2);
+        $ofRun = read_json("$runDir/run.json");
     }
 
     $only = $task === null ? ($args[0] ?? null) : null;
@@ -505,6 +618,12 @@ function cmd_check(array $opts): int
         foreach ($phpVersions as $php) {
             // A task works in its own checkout when it has one, and its checks get its site's scratch database.
             $forTask = $task !== null ? ['dir-repo' => task_checkout($ws, $config, $repo, $task), '__env' => task_site_env($ws, $config, $task)] : [];
+            // --run names where the logs go. When that run has its own checkout of the repo, the checkout is
+            // what is checked: a pass at the main checkout's commit says nothing about the run's change.
+            if ($task === null && isset($ofRun) && !isset($opts['dir-repo']) && isset($ofRun['worktrees'][$repo]) && is_dir("$ws/{$ofRun['worktrees'][$repo]}")) {
+                $forTask = ['dir-repo' => "$ws/{$ofRun['worktrees'][$repo]}"];
+                out("checkout $repo: {$ofRun['worktrees'][$repo]}, this run's own checkout (the main one: --dir-repo " . repo_entry($config, $repo)['path'] . ')');
+            }
             $repoLevel = isset($also[$repo]) && empty($opts['quick']) && !isset($opts['level']) ? 'full' : $level;
             $record = run_gates($ws, $config, $repo, $repoLevel, $forTask + $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
             $failed = $failed || $record['result'] !== 'pass';

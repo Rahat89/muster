@@ -42,8 +42,11 @@ function check_php_version(string $version): string
     return $version;
 }
 
-/** The project's "env" block, checked and filled in. Stops with exit code 2 on anything unclear. */
-function env_settings(string $ws, array $config): array
+/**
+ * The project's "env" block, checked and filled in. Stops with exit code 2 on anything unclear. With $run
+ * (a task's run.json), a repo is mounted from the task's own checkout when the task has one.
+ */
+function env_settings(string $ws, array $config, ?array $run = null): array
 {
     $env = $config['env'] ?? [];
     $stack = $env['stack'] ?? null;
@@ -83,7 +86,7 @@ function env_settings(string $ws, array $config): array
         if (!preg_match('/^[A-Za-z0-9._-]+$/', $slug)) {
             stop("a mount's slug may hold letters, digits, dot, dash and underscore; got \"$slug\"", 2);
         }
-        $mounts[] = ['from' => "$ws/{$repo['path']}", 'to' => "/var/www/html/wp-content/{$folders[$as]}/$slug"];
+        $mounts[] = ['repo' => $repo['name'], 'from' => task_checkout($ws, $config, (string) $repo['name'], $run), 'to' => "/var/www/html/wp-content/{$folders[$as]}/$slug"];
     }
     if (!$isWordPress) {
         // A Laravel app is one repo, mounted as the app itself.
@@ -91,7 +94,7 @@ function env_settings(string $ws, array $config): array
         if ($app === null) {
             stop('"app" in "env" names ' . json_encode($env['app'] ?? null) . ', which is not a repo of this project. Repos: ' . implode(', ', array_column($config['repos'] ?? [], 'name')), 2);
         }
-        $mounts = [['from' => "$ws/{$app['path']}", 'to' => '/app']];
+        $mounts = [['repo' => $app['name'], 'from' => task_checkout($ws, $config, (string) $app['name'], $run), 'to' => '/app']];
     }
     $dockerfile = null;
     if (isset($env['dockerfile'])) {
@@ -462,6 +465,25 @@ function env_mail(array $site, array $settings, string $ws): void
     write_json("$ws/runs/env/mail.json", ['port' => $port, 'address' => "http://127.0.0.1:$port"]);
 }
 
+/**
+ * One line per mount: the folder a site runs a repo from, and the commit it is at. With $compose (the
+ * file a running site was started from), a mount whose folder is not in it is called out: the site still
+ * runs the folder it was started with.
+ */
+function env_mount_lines(string $ws, array $settings, string $slug, ?string $compose = null): array
+{
+    $lines = [];
+    foreach ($settings['mounts'] as $mount) {
+        $rel = str_starts_with($mount['from'], "$ws/") ? substr($mount['from'], strlen($ws) + 1) : $mount['from'];
+        $head = is_dir($mount['from']) ? head_state($mount['from']) : null;
+        $lines[] = "mount    {$mount['repo']}: $rel" . ($head === null ? ' (the folder is not there)' : " @ {$head['short']}" . ($head['dirty'] ? ', with uncommitted changes' : ''));
+        if ($compose !== null && !str_contains($compose, "- {$mount['from']}:{$mount['to']}\n")) {
+            $lines[] = "         NOT what the running site uses: it was started from another folder, before this task had its own checkout of {$mount['repo']}. A result from this site says nothing about the task's change. Start it again: muster env down $slug, then muster env up $slug";
+        }
+    }
+    return $lines;
+}
+
 function env_sites_of_run(string $ws, string $runDir, array $settings, ?string $onlyPhp): array
 {
     $recorded = read_json("$runDir/run.json")['env']['sites'] ?? [];
@@ -510,7 +532,7 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
             }
         }
     }
-    $settings = env_settings($ws, $config);
+    $settings = env_settings($ws, $config, $ownRun !== null ? read_json("$ownRun/run.json") : null);
     if ($action === 'snapshots') {
         return cmd_env_snapshots($ws, $config, $settings);
     }
@@ -608,6 +630,9 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
                 $site = env_site($ws, $runDir, $settings, $php, (int) $recorded[$php]['port']);
                 docker('start', $site['project']);
                 out("PHP $php  {$site['address']}  (already running)");
+                foreach (env_mount_lines($ws, $settings, (string) $slug, (string) @file_get_contents("{$site['dir']}/compose.yml")) as $line) {
+                    out($line);
+                }
                 continue;
             }
             $port = null;
@@ -638,6 +663,9 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
             write_file("{$site['dir']}/compose.yml", env_compose($site, $settings));
             if ($dry) {
                 out("PHP $php  {$site['address']}  " . $rel("{$site['dir']}/compose.yml"));
+                foreach (env_mount_lines($ws, $settings, (string) $slug) as $line) {
+                    out($line);
+                }
                 continue;
             }
             env_up_one($site, $settings);
@@ -645,6 +673,9 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
             $run['env']['sites'][$php] = ['port' => $site['port'], 'address' => $site['address'], 'started' => date('c')];
             write_json($runFile, $run);
             out("PHP $php  {$site['address']}");
+            foreach (env_mount_lines($ws, $settings, (string) $slug) as $line) {
+                out($line);
+            }
             if (isset($snapName)) {
                 foreach (env_restore($ws, $config, $site, $settings, $runDir, $snapName) as $line) {
                     out($line);

@@ -28,6 +28,10 @@ the change do what it says, what can go wrong for us, should it merge.
 1. **Look first**, with a few commands: title, base, head commit, size, files, the description, the state
    of the hosted checks. Say in one line what the pull request claims and which repo card applies. If its
    base is not the repo's working branch (`project/muster.json`, `"base"`), say that before anything else.
+   Then read what others already did on it: every review and comment (`gh pr view <n> --comments`, and
+   the reviews), and the author of each commit (`gh pr view <n> --json commits`). A teammate may have
+   tested it, pushed a commit to the branch or asked a question. Use their results with the source named,
+   credit each commit to the person who made it, and answer what was asked of the reviewer.
 2. **Size it** like any task. A change in a risky area (sign-in, permissions, payments, licensing, data
    changes, privileged actions), or one that changes what a user is charged, is judged with full care.
 3. **Judge**, by the `review` role when the project has one, with the link, the head commit, the file
@@ -43,11 +47,47 @@ the change do what it says, what can go wrong for us, should it merge.
 4. **Run something only when the verdict depends on it** and the developer agrees. Build the checkout
    from the head commit itself, never by branch name (a fork's branch is not on `origin`, and you would
    quietly test the working branch): `git fetch origin pull/<n>/head:judge-pr-<n>`,
-   `muster work judge-pr-<n> <repo> --branch judge-pr-<n>`, check that its `HEAD` equals the head commit,
-   then `muster check <repo> --run judge-pr-<n>`. Remove the checkout and the local branch afterwards.
-5. **Report:** the verdict first, one of *merge as is*, *merge after these fixes*, *do not merge yet*,
+   `muster run judge-pr-<n> --repo <repo>`, `muster work judge-pr-<n> <repo> --branch judge-pr-<n>`, check
+   that its `HEAD` equals the head commit, then `muster check --task judge-pr-<n>`. Read the `RESULT`
+   line: it names the commit and the checkout that were checked, and both must be the pull request's.
+   A new checkout has no test environment of its own. Packages the lock file does not let Muster clone
+   are installed with `muster prepare <repo> --dir-repo <the checkout>`; a gate that needs a running site
+   or database gets one with `muster env up judge-pr-<n>`. A gate that says `SETUP`, or fails in a second
+   or two, did not test the change: start what it needs and run it again before using its result.
+   Remove the checkout and the local branch afterwards.
+5. **Prove what the verdict rests on.**
+   - **A blocker read from code is reproduced before it is called a blocker**, at the head and on the base.
+     Failing at the head and passing on the base is the change's fault; failing on both is an older
+     fault and goes under its own heading. One that could not be run is written "read, not run", with the
+     run that would settle it.
+   - **Say which call a test makes before its pass is used as proof.** A test that calls the changed unit
+     directly proves the unit. It proves nothing about the chain that reaches the unit in the product: how
+     it is hooked, who calls it, with which arguments. When the change alters how something is reached,
+     only a run through the real chain, on a real site, counts.
+   - **A suite in a mode the hosted checks do not run** (another database, a network, an extra flag) is
+     run on the base first. Only what fails at the head and passes on the base belongs to the change.
+   - **A suite run by hand takes the gates' lock**, so it never shares a test database with a
+     `muster check` that is running: `muster check hold <lock> -- <command>`, with the `"lock"` name of
+     the gates in `project/muster.json`.
+   - **A cost read from a loop is "read, not measured"** until it has a number. State it as a question
+     for the author, or measure it; never as a risk.
+   - **A class of bug is looked for everywhere.** When the change fixes one, or you find one, follow the
+     `side-effects` skill's "class of bug" step over every repo of the project before saying a repo is
+     not affected.
+6. **Report:** the verdict first, one of *merge as is*, *merge after these fixes*, *do not merge yet*,
    *not for us*; then the must-fix items in one line each, the top risks, what was not verified, and the
    path of the review.
+
+## Before the verdict is given
+
+A pull request moves while it is judged. Just before you give the verdict, and again before anything is
+posted where a project's own rules have a person or a role post it:
+
+- Read the head commit again (`gh pr view <n> --json headRefOid,commits,reviews,comments`). If it is not
+  the commit you judged, read the new commits and say which commit the verdict is for.
+- Read the reviews and comments again: a question may have been answered, a finding fixed.
+- After a comment is posted, open each reference in it (a file and line, a commit, another pull request)
+  and check that it points where the text says.
 
 ## The report is written for a person
 

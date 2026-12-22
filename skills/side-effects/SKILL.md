@@ -38,6 +38,10 @@ a default written here differ, the project wins.
    does with it. The same for how a value is stored, not only its name: a reader can still find the name
    and read it the old way. And for a fixed list one repo keeps of another's things (fields to hide, codes
    it knows): it goes stale when the owner of those things adds one.
+   **How a callback is hooked crosses too**: its accepted arguments, its priority, the name it is
+   registered under. Another repo may run that hook's callbacks by hand and choose them by one of those,
+   so a change that only alters the registration can switch a callback off somewhere else while every
+   test that calls the callback directly stays green.
 5. **Run the other side, do not only read.** Run the dependent repo's full check set against the changed
    commit (`muster check --task <slug>` does it for every repo named under `"depends_on"`), whether or
    not a user was found. Then remember what that proves: **the other repo's tests are not a detector
@@ -48,6 +52,19 @@ a default written here differ, the project wins.
    repo's answer through a filter or a mock proves what the fake does. Without the real other side the
    finding is written as "read on both sides, not run end to end", and its status stays open for a
    verifier.
+
+## A class of bug is run over every repo
+
+A fix for one repo names a class: "a listener of this lifecycle hook that assumes X". "Does this change
+break repo B" and "does repo B have the same bug" are two questions, and a review that answers the first
+has not answered the second.
+
+1. Name the class in one sentence, by what the code assumes, not by where it was found.
+2. One search for its members, run over every repo of the project, not only the one that was fixed.
+3. One table across the repos: each member (file and line), what it does in the case that was fixed, and
+   what it does in the opposite case (the event not fired, the value empty, the order reversed).
+4. A member that fails either case is a finding in its own repo, with its own verdict. "Not affected" is
+   written per member, with the line that shows it.
 
 ## A hunt: several merged changes, or a release
 

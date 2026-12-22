@@ -97,7 +97,10 @@ In `project/muster.json`:
 - `php` is one version or a list. The first in the list is the one a plain `env up` starts.
 - Every version is written out. No `latest`. `muster env doctor` reports a version that no longer exists.
 - `mount` puts a repo's folder into the site as a plugin, theme or must-use plugin. The folder is the
-  task's worktree when the task has one, otherwise the clone under `repos/`.
+  task's worktree when the task has one, otherwise the clone under `repos/`. `env up` prints one `mount`
+  line per repo with the folder and its commit, so the code under test is visible. A site that was started
+  before the task got its checkout keeps the folder it was started with; `env up` says so, and
+  `env down` then `env up` starts it from the checkout.
 - `plugins` are installed from the public plugin directory at the version given.
 - `after_install` lines are WP-CLI commands.
 - A project with its own setup keeps `"env": {"up": "...", "down": "..."}`; that form wins when present.
