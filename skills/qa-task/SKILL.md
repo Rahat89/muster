@@ -80,6 +80,10 @@ Write `runs/<run>/reports/<your role name>.json` in the same format the review r
 `verdict`, `summary`, `checked`, `not_checked`, `findings` with `severity`, `title`, `file`, `line`,
 `evidence`, `status`).
 
+Test what is inside the task's edge (`muster run <run>` prints it), every case of it. Something broken that
+you meet outside the edge is recorded with `muster outside <run> "<what>" --where <screen or file>`, or as
+a finding with `"outside": true`: it is on the report page and does not reopen the task.
+
 Screenshots go in the run folder (`shots/`) and are named in the report file, or nobody sees them:
 a finding's own in its `"shots"`, and the ones a pass rests on in the report's top-level `"shots"`. Each is
 `{"file": "shots/<name>.png", "caption": "<width, kind of user, what it shows>", "when": "before" | "after"}`.

@@ -309,7 +309,9 @@ function panel_data(string $ws, array $config, array $opts): array
             'step_at' => $run['step']['at'] ?? null, 'step_age' => $at === null ? null : max(0, time() - $at), 'tool' => $sessionTool ?? ($run['step']['tool'] ?? null),
             'checklist' => $list, 'done' => count(array_filter($list, fn ($item) => ($item['state'] ?? '') === 'done')), 'total' => count($list), 'decision' => $run['decision'] ?? null,
             'built_by' => array_values((array) ($run['built_by'] ?? [])),
+            'budget' => isset($run['budget']) ? (int) $run['budget'] : null, 'minutes' => run_minutes($run), 'edge' => $run['edge'] ?? null, 'rounds' => run_rounds($run),
         ];
+        $current['over_budget'] = $current['budget'] !== null && $current['minutes'] !== null && $current['minutes'] > $current['budget'];
         [$reviewed, $line] = review_state($currentDir, $run, $config);
         $current['review'] = ['ok' => $reviewed, 'text' => $line];
         $current['merged'] = task_merged($ws, $config, $run);
@@ -437,6 +439,10 @@ function panel_text(array $p, bool $color): string
         foreach ($cur['checklist'] as $item) {
             $state = $item['state'] ?? 'todo';
             $lines[] = '    ' . ($state === 'done' ? $c('32', '[x] ') . $dim($item['label']) : ($state === 'now' ? $c('33', '[>] ') . $item['label'] : $dim('[ ] ' . $item['label'])));
+        }
+        if ($cur['minutes'] !== null && $cur['budget'] !== null) {
+            $lines[] = '  ' . ($cur['over_budget'] ? $c('1;31', "past its budget: {$cur['minutes']} of {$cur['budget']} min") : $dim("{$cur['minutes']} of {$cur['budget']} min"))
+                . ($cur['rounds']['review'] + $cur['rounds']['fix'] > 0 ? $dim('  ' . rounds_words($cur['rounds'])) : '');
         }
         if ($cur['decision'] !== null) {
             $lines[] = '  report: ' . $cur['decision'];
