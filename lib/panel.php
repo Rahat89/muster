@@ -79,11 +79,11 @@ function note_session(string $ws, string $run, ?string $tool): void
 function cmd_step(array $opts): int
 {
     $ws = workspace_dir($opts);
-    $usage = 'usage: muster step <slug> "<what is happening now>" [--item "<label>"]... [--at <n>] [--done] [--waiting "<what waits on the developer>"]... [--no-waiting] [--built-by <role|main>] [--tool <tool>]';
+    $usage = 'usage: muster step <slug> "<what is happening now>" [--item "<label>"]... [--at <n>] [--done] [--waiting "<what waits on the developer>"]... [--answered "<waiting line or its number>"]... [--no-waiting] [--built-by <role|main>] [--tool <tool>]';
     $slug = (string) ($opts['_'][0] ?? stop($usage, 2));
     $dir = find_run($ws, $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
     $text = isset($opts['_'][1]) ? trim((string) $opts['_'][1]) : null;
-    $changes = $text !== null || isset($opts['item']) || isset($opts['at']) || !empty($opts['done']) || isset($opts['waiting']) || !empty($opts['no-waiting']) || isset($opts['built-by']);
+    $changes = $text !== null || isset($opts['item']) || isset($opts['at']) || !empty($opts['done']) || isset($opts['waiting']) || isset($opts['answered']) || !empty($opts['no-waiting']) || isset($opts['built-by']);
     if (!$changes || $text === '') {
         stop("nothing to record. $usage", 2);
     }
@@ -107,8 +107,20 @@ function cmd_step(array $opts): int
         $list = array_map(fn ($item) => ['label' => $item['label'], 'state' => 'done'], $list);
         $text ??= 'Done';
     }
-    $waiting = !empty($opts['no-waiting']) ? [] : array_values((array) ($run['waiting'] ?? []));
-    foreach ((array) ($opts['waiting'] ?? []) as $line) {
+    $waiting = array_values((array) ($run['waiting'] ?? []));
+    // One line is closed when the developer answered it. The lines are numbered as they stand before this call.
+    $closed = [];
+    foreach ((array) ($opts['answered'] ?? []) as $which) {
+        $which = trim((string) $which);
+        $at = ctype_digit($which) ? (int) $which - 1 : array_search($which, (array) ($run['waiting'] ?? []), true);
+        if ($at === false || !isset($run['waiting'][$at])) {
+            stop("--answered \"$which\" names no waiting line of this task. Waiting now:" . ($waiting ? "\n  " . implode("\n  ", array_map(fn ($i, $line) => ($i + 1) . ". $line", array_keys($waiting), $waiting)) : ' nothing'), 2);
+        }
+        $closed[] = $run['waiting'][$at];
+    }
+    $waiting = array_values(array_diff($waiting, $closed));
+    $cleared = !empty($opts['no-waiting']) ? $waiting : [];
+    $waiting = !empty($opts['no-waiting']) ? [] : $waiting;    foreach ((array) ($opts['waiting'] ?? []) as $line) {
         if (trim((string) $line) !== '' && !in_array(trim((string) $line), $waiting, true)) {
             $waiting[] = trim((string) $line);
         }
@@ -143,6 +155,16 @@ function cmd_step(array $opts): int
     out('step     ' . basename($dir) . ': ' . ($run['step']['text'] ?? 'no step text yet') . ($list ? " ($done/" . count($list) . ')' : ''));
     if (!empty($run['built_by'])) {
         out('built by ' . implode(', ', $run['built_by']));
+    }
+    foreach ($closed as $line) {
+        out("answered $line");
+    }
+    if ($cleared) {
+        // Said out loud: a question the developer has not answered must not vanish from the panel unseen.
+        out('cleared ' . count($cleared) . ' waiting line' . (count($cleared) === 1 ? '' : 's') . ' (--no-waiting). If one of them is still open, record it again with --waiting:');
+        foreach ($cleared as $line) {
+            out("  $line");
+        }
     }
     foreach ($waiting as $line) {
         out("waiting  $line");
@@ -642,7 +664,7 @@ function cmd_hook(array $opts): int
             $slug = $run['slug'] ?? $session['task'];
             $block = "Muster: {$session['calls']} tool calls since the step of task $slug was last recorded" . ($stepAt ? ' (' . age(time() - $stepAt) . ')' : ' (never)')
                 . ", so the developer's panel is behind. Before you end the turn, run: muster step $slug \"<what is happening now>\""
-                . ' with --at <n> for the checklist item in work, --waiting "<what waits on the developer>" for anything that needs their word, --no-waiting when nothing does, --done when the task is finished. Then finish your reply.';
+                . ' with --at <n> for the checklist item in work, --waiting "<what waits on the developer>" for anything that needs their word, --answered "<line or its number>" for one they answered, --done when the task is finished. Then finish your reply.';
             $session['calls'] = 0;
         }
         $session['at'] = date('c');

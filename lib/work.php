@@ -983,7 +983,7 @@ function cmd_finding(array $opts): int
     $ws = workspace_dir($opts);
     [$slug, $role, $number, $status] = ($opts['_'] ?? []) + [null, null, null, null];
     if ($slug === null || $role === null || $number === null || $status === null) {
-        stop('usage: muster finding <slug> <role> <number> <' . implode('|', STATUSES) . '> [--reason "<why>"] [--by <who>]', 2);
+        stop('usage: muster finding <slug> <role or report file> <number> <' . implode('|', STATUSES) . '> [--reason "<why>"] [--by <who>]', 2);
     }
     $isVerdict = in_array($status, FINDING_VERDICTS, true);
     $words = report_words(read_json("$ws/project/muster.json"));
@@ -1005,9 +1005,18 @@ function cmd_finding(array $opts): int
         stop("a finding marked $status needs a reason: --reason \"<why it will not be fixed here>\"", 2);
     }
     $dir = find_run($ws, (string) $slug) ?? stop("no run called $slug under runs/", 2);
-    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
+    // The report is named by its file (with or without .json), or by its role when one file has that role.
+    // Two rounds of one reviewer share a role: a role that fits two files is refused, never guessed.
+    $files = glob("$dir/reports/*.json") ?: [];
+    sort($files);
+    $byRole = array_values(array_filter($files, fn ($f) => (json_decode((string) file_get_contents($f), true)['role'] ?? null) === $role));
+    $named = array_values(array_filter($files, fn ($f) => basename($f) === $role));
+    if (!$named && count($byRole) > 1) {
+        stop(count($byRole) . " report files have the role \"$role\": " . implode(', ', array_map('basename', $byRole)) . ". Name the file instead of the role: muster finding $slug " . basename($byRole[0]) . " $number $status", 2);
+    }
+    foreach ($named ?: ($byRole ?: array_values(array_filter($files, fn ($f) => basename($f, '.json') === $role))) as $file) {
         $report = json_decode((string) file_get_contents($file), true);
-        if (!is_array($report) || ($report['role'] ?? null) !== $role) {
+        if (!is_array($report)) {
             continue;
         }
         $index = (int) $number - 1;
@@ -1026,7 +1035,7 @@ function cmd_finding(array $opts): int
         out("finding  $role #$number is now $status: " . $report['findings'][$index]['title']);
         return cmd_report(['_' => [$slug], 'dir' => $ws]);
     }
-    stop("no report with role \"$role\" in " . substr($dir, strlen($ws) + 1) . '/reports/', 2);
+    stop("no report file or role called \"$role\" in " . substr($dir, strlen($ws) + 1) . '/reports/', 2);
 }
 
 /**
