@@ -27,6 +27,9 @@ const COMMANDS = [
     'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check (what would change, nothing written), --diff (the same with each file\'s difference; for a file edited by hand, how it differs from the core\'s copy), --force (also write files edited by hand), update <path or pattern>... (only those files), --dir. A path under "keep" in project/muster.json is never written, forced or not. A hook is switched off under "hooks": false for every tool, {"claude": false} for one tool, {"claude": {"stop": false}} for one hook (pre, tool, stop); update takes it out and does not write it back',
     'judge' => 'judging someone else\'s pull request, as a run of its own: muster run <slug> --type judge --pr <repo>#<number> [--group <group slug>] makes a run with a test plan (test-plan.md) and no brief; judge ready <slug> says what still stands before the verdict (a must-check with no result or no evidence file, a row not decided, a reader the project always sends that filed nothing: "judge": {"checks": [{"check": "...", "need": "must|should|judge"}], "readers": ["<name>"]} in project/muster.json) and exits 1 until nothing does; judge verdict <slug> <merge-as-is|merge-after-fixes|not-yet|not-for-us> [--head <commit>] records it, and is refused while the run is not ready; judge group <group slug> (a run made with --type judge-group) writes one overview page with a line per pull request',
+    'session' => 'session close <slug> writes one row for the run in lessons/numbers.md, counted from the run folder (size and budget, time, review rounds, fix passes, bugs by severity, things seen outside the edge, full checks, questions asked, builds sent back), good runs too, and says when a lesson is due: past the budget, more than three review rounds, a build sent back',
+    'lesson' => 'lessons, written when something went wrong and read with the developer: lesson add <slug> "<a few words>" writes lessons/<run>/<date>-<title>.md with the run\'s numbers; lesson list [--unread]; lesson read <file>... --changed "<what changed, or nothing>" [--rule <id>]... records the reading in lessons/read-up-to.md and gives each rule the lesson it came from. The tasks after it say whether the rule helped: muster rule confirm',
+    'memory' => 'memory review [--tool claude] reads Claude Code\'s own memory for this workspace beside the project\'s rules: each entry is COVERED by a rule, has NO RULE (with the command that records it where every tool and role reads it), or is PERSONAL and belongs there. It changes nothing',
     'started' => 'what a run started on this machine and has not taken away yet: started add <slug> process|container|image|database|site|checkout|other "<name or id>" [--note "<what for>"]; started list [<slug>] also shows the checkouts and sites Muster started for the run; started remove <slug> <kind> <id> once the thing is gone',
     'cleanup' => 'remove run folders that are closed and older than 7 days (--days <n>, or "retention_days" in project/muster.json): cleanup says what it would remove and removes nothing; cleanup --yes does it and lists them in runs/cleanup-log.md. A run with uncommitted work, with commits that are on no remote, or with something still on its started list is kept and named. An old run that was never closed is named (--stale removes those too), and so is a folder under runs/ that is not a run',
     'backlog' => 'what a task saw and did not do, kept in project/backlog.json and committed with the workspace: backlog add "<what>" [--kind bug|idea|lead|note|security] [--where <file>:<line>] [--from <slug>]; backlog import <slug> takes what a run recorded outside its edge (muster outside); backlog list [--all]; backlog done <id> --reason "<why>"',
@@ -35,7 +38,7 @@ const COMMANDS = [
     'handover' => 'what a builder hands to review, and the gate looks for: handover <slug> writes runs/<run>/handover.md (used on the running product, with proof in the run folder or "not possible: <why>"; the test seen failing without the code; the builder\'s own read of the diff; the checks) and says what is still missing; handover <slug> --back "<why>" records a build the reviewer sent back unreviewed. muster gate --task stays closed above a trivial task until it is complete ("handover": "off" in project/muster.json switches it off)',
     'round' => 'count a task\'s review rounds and fix passes: round <slug> review|fix. After the first fix pass only blockers and majors go back to the builder; a fix pass past the limit (2; "fix_passes" in project/muster.json) is refused until the developer said so: --allowed "<their word>". The panel and the report show the count',
     'outside' => 'record something seen while working on a task that is not part of it: outside <slug> "<what>" [--where <file>:<line>] [--by <role>] writes it to runs/<run>/outside.md; with no text it lists them. It does not change the task\'s decision, and neither does a finding a report marks "outside": true; the report page lists both under "Outside this task"',
-    'rule' => 'the project\'s rules, one home for a correction: rule add "<the rule, one sentence>" --for all|role:<name>|skill:<name>|repo:<name> (repeat --for) --source "<developer, date | a lesson file | file:line>" records it in project/rules.json and writes it only into what that reader loads (the Muster block of AGENTS.md for all, the role\'s file, the skill, the files of a repo\'s roles); rule list [--for <reader>] [--retired]; rule retire <id> --reason "<why>" takes it out and keeps the reason; rule check names a reader whose rules pass the limit ("rules": {"max_words": <n>} in project/muster.json, 400 by default), two rules that say nearly the same, a path that is gone, and a rule that is also written out by hand in project/rules.md or AGENTS.md',
+    'rule' => 'the project\'s rules, one home for a correction: rule add "<the rule, one sentence>" --for all|role:<name>|skill:<name>|repo:<name> (repeat --for) --source "<developer, date | a lesson file | file:line>" records it in project/rules.json and writes it only into what that reader loads (the Muster block of AGENTS.md for all, the role\'s file, the skill, the files of a repo\'s roles); rule list [--for <reader>] [--retired]; rule retire <id> --reason "<why>" takes it out and keeps the reason; rule merge <id> <id>... --into "<one rule>" makes one rule for everyone the others were for and retires them; rule confirm <id> --task <slug> yes|no [--note "<what was seen>"] records whether a later task showed the rule helped, and rule check names a rule that two later tasks did not confirm; rule check names a reader whose rules pass the limit ("rules": {"max_words": <n>} in project/muster.json, 400 by default), two rules that say nearly the same, a path that is gone, and a rule that is also written out by hand in project/rules.md or AGENTS.md',
     'keep' => 'the generated files this project made its own, which update never writes: keep lists them, keep <path or pattern> adds one, keep <path> --remove gives it back',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
@@ -108,6 +111,7 @@ require_once __DIR__ . '/loop.php';
 require_once __DIR__ . '/judge.php';
 require_once __DIR__ . '/bench.php';
 require_once __DIR__ . '/house.php';
+require_once __DIR__ . '/lessons.php';
 
 class Stop extends \Exception
 {
@@ -175,8 +179,8 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'answered', 'for', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff', 'retired', 'stale'];
+    $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'answered', 'for', 'rule', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff', 'retired', 'stale', 'unread'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -833,6 +837,10 @@ function cmd_status(array $opts): int
     if ($lines > 200 || strlen($agents) > 32 * 1024) {
         out('WARN      AGENTS.md is past ' . ($lines > 200 ? '200 lines' : '32 KB') . ': coding tools load it whole in every session and follow a long file less well, and one stops reading at 32 KB. Move procedures into skills and repo facts into the cards.');
     }
+    $memories = count(claude_memories($ws));
+    if ($memories > 10 && in_array('claude', $config['tools'] ?? [], true)) {
+        out("WARN      Claude Code's own memory holds $memories entries about this workspace. No other tool or role reads them, and they are not in git: muster memory review");
+    }
     // A skill replaced whole stops receiving the core's changes; an addendum does not.
     $replaced = array_filter(all_skills($ws), fn ($skill, $name) => $skill['source'] === 'project' && core_skill_mark((string) $name) !== null, ARRAY_FILTER_USE_BOTH);
     $behind = count(array_filter(skill_overrides($ws, false), fn ($line) => str_starts_with($line, 'BEHIND')));
@@ -887,7 +895,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep', 'rule', 'round', 'outside', 'judge', 'handover', 'bench', 'started', 'cleanup', 'backlog', 'known'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep', 'rule', 'round', 'outside', 'judge', 'handover', 'bench', 'started', 'cleanup', 'backlog', 'known', 'session', 'lesson', 'memory'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -914,6 +922,12 @@ function main(array $argv): int
                 return cmd_rule($opts);
             case 'judge':
                 return cmd_judge($opts);
+            case 'session':
+                return cmd_session($opts);
+            case 'lesson':
+                return cmd_lesson($opts);
+            case 'memory':
+                return cmd_memory($opts);
             case 'started':
                 return cmd_started($opts);
             case 'cleanup':

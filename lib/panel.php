@@ -124,6 +124,8 @@ function cmd_step(array $opts): int
     $waiting = !empty($opts['no-waiting']) ? [] : $waiting;    foreach ((array) ($opts['waiting'] ?? []) as $line) {
         if (trim((string) $line) !== '' && !in_array(trim((string) $line), $waiting, true)) {
             $waiting[] = trim((string) $line);
+            // Counted for the session's row: how many questions a task put to the developer.
+            $run['asked'] = (int) ($run['asked'] ?? 0) + 1;
         }
     }
     $named = (array) ($opts['tool'] ?? []);

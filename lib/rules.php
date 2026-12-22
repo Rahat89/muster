@@ -95,6 +95,14 @@ function rule_problems(string $ws, array $config): array
             $problems[] = "$who reads $words words of rules, past the limit of $limit: retire or merge some (muster rule list --for ...), or give a rule to the one role or skill it is for";
         }
     }
+    foreach ($rules as $rule) {
+        // The tasks after a rule say whether it helped. One that did not, twice, is text every reader pays for.
+        $said = (array) ($rule['confirmed'] ?? []);
+        $no = count(array_filter($said, fn ($one) => empty($one['held'])));
+        if ($no >= 2 && $no === count($said)) {
+            $problems[] = "{$rule['id']} was not confirmed by $no later tasks: retire it or write it again (muster rule retire {$rule['id']} --reason \"it did not help\")";
+        }
+    }
     foreach ($rules as $i => $a) {
         foreach (array_slice($rules, $i + 1) as $b) {
             $wa = rule_words($a['text']);
@@ -174,6 +182,50 @@ function cmd_rule(array $opts): int
         return 0;
     }
 
+    if ($action === 'confirm') {
+        $id = (string) ($args[1] ?? stop('usage: muster rule confirm <id> --task <slug> yes|no [--note "<what was seen>"]', 2));
+        $answer = (string) ($args[2] ?? '');
+        $at = array_search($id, array_column($rules, 'id'), true);
+        if ($at === false || !in_array($answer, ['yes', 'no'], true) || empty($opts['task'])) {
+            stop('usage: muster rule confirm <id> --task <slug> yes|no [--note "<what was seen>"]: did that task show the rule helped?' . ($at === false ? " There is no rule called $id." : ''), 2);
+        }
+        $task = find_run($ws, (string) $opts['task']) ?? stop("no run called {$opts['task']} under runs/", 2);
+        $rules[$at]['confirmed'][] = ['task' => basename($task), 'held' => $answer === 'yes', 'date' => date('Y-m-d')] + (!empty($opts['note']) ? ['note' => (string) $opts['note']] : []);
+        write_json("$ws/" . RULES_FILE, ['rules' => array_values($rules)]);
+        out("confirm  $id: " . ($answer === 'yes' ? 'it helped' : 'it did not help') . ' on ' . basename($task));
+        return 0;
+    }
+
+    if ($action === 'merge') {
+        $ids = array_slice($args, 1);
+        $text = trim((string) ($opts['into'] ?? ''));
+        if (count($ids) < 2 || $text === '') {
+            stop('usage: muster rule merge <id> <id>... --into "<the one rule>" [--source "<...>"]', 2);
+        }
+        $scopes = [];
+        foreach ($ids as $id) {
+            $at = array_search($id, array_column($rules, 'id'), true);
+            if ($at === false || !empty($rules[$at]['retired'])) {
+                stop("$id is not a rule in force. See: muster rule list", 2);
+            }
+            $scopes = array_merge($scopes, (array) $rules[$at]['for']);
+        }
+        // A rule for all covers every narrower reader of the same thing.
+        $scopes = array_values(array_unique($scopes));
+        sort($scopes);
+        $numbers = array_map(fn ($rule) => (int) substr((string) $rule['id'], 1), $rules);
+        $new = ['id' => 'R' . (max($numbers) + 1), 'text' => $text, 'for' => $scopes, 'source' => (string) ($opts['source'] ?? 'merged from ' . implode(', ', $ids)), 'date' => date('Y-m-d')];
+        foreach ($rules as $i => $rule) {
+            if (in_array($rule['id'], $ids, true)) {
+                $rules[$i]['retired'] = ['date' => date('Y-m-d'), 'reason' => "merged into {$new['id']}"];
+            }
+        }
+        $rules[] = $new;
+        out("rule     {$new['id']} for " . implode(', ', $scopes) . ": $text  (it replaces " . implode(', ', $ids) . ')');
+        $save($rules);
+        return 0;
+    }
+
     if ($action === 'check') {
         $problems = rule_problems($ws, $config);
         foreach ($problems as $problem) {
@@ -185,7 +237,7 @@ function cmd_rule(array $opts): int
     }
 
     if ($action !== 'list') {
-        stop('usage: muster rule add|list|retire|check', 2);
+        stop('usage: muster rule add|list|retire|merge|confirm|check', 2);
     }
     $shown = !empty($opts['retired']) ? array_filter($rules, fn ($rule) => !empty($rule['retired'])) : array_filter($rules, fn ($rule) => empty($rule['retired']));
     if (isset($opts['for'])) {
@@ -198,7 +250,11 @@ function cmd_rule(array $opts): int
         out(!empty($opts['retired']) ? 'No rule was retired.' : 'No rules yet. Record a correction: muster rule add "<the rule>" --for all|role:<name>|skill:<name>|repo:<name> --source "<developer, date>"');
     }
     foreach ($shown as $rule) {
-        out(sprintf('%-4s %-24s %s  (%s, %s)%s', $rule['id'], implode(',', (array) $rule['for']), $rule['text'], $rule['source'], $rule['date'] ?? '', !empty($rule['retired']) ? "  retired {$rule['retired']['date']}: {$rule['retired']['reason']}" : ''));
+        $held = count(array_filter((array) ($rule['confirmed'] ?? []), fn ($one) => !empty($one['held'])));
+        out(sprintf('%-4s %-24s %s  (%s, %s)%s%s%s', $rule['id'], implode(',', (array) $rule['for']), $rule['text'], $rule['source'], $rule['date'] ?? '',
+            isset($rule['lesson']) ? "  from the lesson {$rule['lesson']}" : '',
+            !empty($rule['confirmed']) ? "  helped on $held of " . count($rule['confirmed']) . ' later task(s)' : '',
+            !empty($rule['retired']) ? "  retired {$rule['retired']['date']}: {$rule['retired']['reason']}" : ''));
     }
     return 0;
 }

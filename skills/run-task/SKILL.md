@@ -99,6 +99,12 @@ reviewer sends the build back without a review round.
 
 ## When the session ends
 
+- `muster session close <slug>` writes the run's row in `lessons/numbers.md`, counted from the run folder,
+  for a good run too. When it says a lesson is due (past the budget, more than three review rounds, a build
+  sent back), write it then: `muster lesson add <slug> "<a few words>"`, from the run folder and not from
+  memory. A lesson changes no rule on its own; the developer reads it (`muster lesson list --unread`).
+- When a task ran under a rule that came from a lesson, say whether it helped: `muster rule confirm <id>
+  --task <slug> yes|no`.
 - `muster started list` shows what its runs still have on this machine. Anything you started by hand for a
   run (a container, a database, a process) is recorded when you start it: `muster started add <slug> <kind>
   "<name>"`, and taken off when it is gone. Leave nothing running that nobody asked to keep.
