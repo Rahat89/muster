@@ -3646,6 +3646,128 @@ check('a lock name that is not a name is refused', $code === 2, $out);
 [$code, $out] = muster($core, $hws, 'check', 'hold', 'testdb');
 check('check hold with no command is refused with its usage', $code === 2 && str_contains($out, 'check hold'), $out);
 
+echo "issue 82: a remote test server per developer: heavy gates run there when it answers, here when it does not\n";
+$rws = "$tmp/ws-remote";
+mkdir($rws);
+muster($core, $rws, 'init', '--name', 'remoteproj', '--repo', $repoA);
+$rrepo = "$rws/repos/acme-booking";
+$rreal = (string) realpath($rrepo);
+$rset = function (array $gates, array $more = []) use ($rws) {
+    $cfg = json_decode((string) file_get_contents("$rws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$rws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$rlog = fn (string $name): string => (string) @file_get_contents("$rws/runs/checks/acme-booking/$name.log");
+$rgates = [
+    ['name' => 'lint', 'run' => 'echo lint-in $(pwd)'],
+    ['name' => 'suite', 'run' => 'echo suite-in $(pwd); echo slot=$MUSTER_REMOTE_SLOT; echo db=$TEST_DB; echo token=${SECRET_TOKEN:-none}; ls -a', 'heavy' => true],
+];
+$rset($rgates, ['setup' => ['acme-booking' => ['echo prepared > .prepared']]]);
+put("$rws/.env", "SECRET_TOKEN=abc123\n");
+put("$rrepo/.env", "DB_PASSWORD=never-sent\n");
+put("$rrepo/certs/key.pem", "never-sent\n");
+put("$rrepo/.gitignore", ".env\ncerts/\n");
+git($rrepo, 'add', '.gitignore');
+git($rrepo, 'commit', '-q', '--no-verify', '-m', 'ignore local files');
+[, $rsha] = git($rrepo, 'rev-parse', '--short', 'HEAD');
+$rsha = trim($rsha);
+
+// With no local config, every command behaves as before.
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('with no local config, a heavy gate runs here and nothing speaks of a server', $code === 0 && str_contains($rlog('suite'), "suite-in $rreal") && !preg_match('/build-box|test server/i', $out), $out);
+[$code, $out] = muster($core, $rws, 'remote', 'status');
+check('remote status with no config says none is configured, and how to make one', $code === 0 && (bool) preg_match('/no remote test server/i', $out) && str_contains($out, 'muster remote init'), $out);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking', '--on', 'remote');
+check('--on remote with no config is refused', $code === 2 && str_contains($out, 'remote-test.local.json'), $out);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking', '--on', 'moon');
+check('--on takes auto, remote or local', $code === 2 && str_contains($out, 'auto') && str_contains($out, 'local'), $out);
+[$code, $out] = muster($core, $rws, 'remote', 'init');
+$example = (string) @file_get_contents("$rws/project/remote-test.example.json");
+check('remote init writes an example file with no address in it', $code === 0 && is_array(json_decode($example, true)) && !preg_match('/\d+\.\d+\.\d+\.\d+|[a-z0-9-]+\.(com|net|org|io|dev)\b/i', $example) && !is_file("$rws/project/remote-test.local.json"), $out . $example);
+check('and has the developer\'s own file ignored by git', (bool) preg_match('~^project/remote-test\.local\.json$~m', (string) file_get_contents("$rws/.gitignore")), (string) file_get_contents("$rws/.gitignore"));
+
+// A stand-in for ssh: it runs the command on this machine, in a home folder of its own.
+$rhome = "$tmp/remote-home";
+mkdir($rhome);
+put("$tmp/fakessh/ssh", "#!/bin/sh\nwhile [ \$# -gt 0 ]; do case \"\$1\" in -o|-p|-i|-F) shift 2;; -*) shift;; *) break;; esac; done\nhost=\"\$1\"; shift\necho \"\$host \$*\" >> " . escapeshellarg("$tmp/fakessh/calls.txt") . "\n[ -f " . escapeshellarg("$tmp/fakessh/down") . " ] && { echo 'ssh: connect to host: Operation timed out' >&2; exit 255; }\ncd " . escapeshellarg($rhome) . " && HOME=" . escapeshellarg($rhome) . " exec sh -c \"\$*\"\n");
+chmod("$tmp/fakessh/ssh", 0755);
+$rlocal = function (array $more = []) use ($rws, $tmp) {
+    put("$rws/project/remote-test.local.json", json_encode($more + ['enabled' => true, 'host' => 'tester@build-box', 'ssh' => "$tmp/fakessh/ssh", 'timeout' => 3, 'work_dir' => 'muster-remote',
+        'environment' => ['TEST_DB' => 'tests_{slot}']], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$rlocal();
+
+// The server does not answer: the run happens here and says so.
+touch("$tmp/fakessh/down");
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('when the server does not answer in time, the heavy gate runs here and the output says so', $code === 0 && (bool) preg_match('/build-box does not answer.*runs here/i', $out) && str_contains($rlog('suite'), "suite-in $rreal") && (bool) preg_match('/^PASS\s+suite/m', $out), $out);
+check('and the result line names no machine', (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+pass/m', $out) && !preg_match('/^RESULT.*build-box/m', $out), $out);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking', '--on', 'remote');
+check('--on remote with a server that does not answer fails and runs nothing here', $code === 1 && (bool) preg_match('/^SETUP\s+lint/m', $out) && !preg_match('/^PASS/m', $out), $out);
+[$code, $out] = muster($core, $rws, 'remote', 'status');
+check('remote status says the server does not answer and exits 1', $code === 1 && (bool) preg_match('/does not answer/i', $out), $out);
+unlink("$tmp/fakessh/down");
+
+// The server answers: the heavy gate runs there, at the commit, and its log comes back.
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+$slog = $rlog('suite');
+check('when the server answers, the heavy gate runs there and its log lands in the usual place', $code === 0 && (bool) preg_match('/^PASS\s+suite/m', $out) && str_contains($slog, "suite-in $rhome/muster-remote/slot-1/acme-booking"), $out . $slog);
+check('a gate that is not heavy stays on this machine', str_contains($rlog('lint'), "lint-in $rreal"), $rlog('lint'));
+check('the result line names the commit and the machine', (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+pass.*\bat ' . $rsha . '\b.*1 gate on build-box/m', $out), $out);
+$rrec = json_decode((string) (array_slice(file("$rws/runs/checks/acme-booking/records.jsonl"), -1)[0] ?? ''), true);
+check('the record says per gate where it ran and how long it took', array_column($rrec['gates'] ?? [], 'on', 'name') === ['lint' => 'local', 'suite' => 'build-box'] && isset($rrec['gates'][1]['seconds']), json_encode($rrec));
+check('the repo\'s setup lines ran on the server before the gate', is_file("$rhome/muster-remote/slot-1/acme-booking/.prepared"));
+check('the run gets a slot of its own and the project\'s settings for it', str_contains($slog, 'slot=1') && str_contains($slog, 'db=tests_1'), $slog);
+$sent = trim((string) shell_exec('find ' . escapeshellarg($rhome) . ' \( -name .env -o -name "*.pem" -o -name certs \) -print'));
+check('no .env file, certificate folder or key is ever sent', $sent === '' && !preg_match('/^\.env$|^certs$/m', $slog), $sent . $slog);
+check('and the workspace\'s own .env does not reach the server', str_contains($slog, 'token=none') && !str_contains((string) file_get_contents("$tmp/fakessh/calls.txt"), 'abc123'), $slog);
+[$code, $out] = muster($core, $rws, 'check', 'status', 'acme-booking', '--level', 'full');
+check('a pass with a gate run on the server counts as the pass at that commit', $code === 0, $out);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking', '--on', 'local');
+check('--on local keeps everything here', $code === 0 && str_contains($rlog('suite'), "suite-in $rreal") && !preg_match('/build-box/', $out), $out);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking', '--on', 'remote');
+check('--on remote sends every gate', $code === 0 && str_contains($rlog('lint'), "lint-in $rhome/") && (bool) preg_match('/2 gates on build-box/', $out), $out . $rlog('lint'));
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking', '--dry-run');
+check('a dry run says which gate would go to the server', $code === 0 && (bool) preg_match('/^PLAN\s+suite\b.*build-box/m', $out) && !preg_match('/^PLAN\s+lint\b.*build-box/m', $out), $out);
+
+// Only a commit is sent: a tree with uncommitted changes runs here.
+put("$rrepo/acme-booking.php", "<?php\n// changed, not committed\n");
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('with uncommitted changes the heavy gate runs here, and the output says only a commit is sent', (bool) preg_match('/uncommitted.*runs here/i', $out) && str_contains($rlog('suite'), "suite-in $rreal"), $out);
+git($rrepo, 'checkout', '-q', '--', 'acme-booking.php');
+
+// The limit: no more runs than the server has room for.
+$rlocal(['max_parallel' => 1]);
+put("$rhome/muster-remote/slot-1.busy/pid", (string) getmypid());
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('a server at its limit starts nothing more: the gate runs here and the output says why', $code === 0 && (bool) preg_match('/limit of 1.*runs here/i', $out) && str_contains($rlog('suite'), "suite-in $rreal"), $out);
+put("$rhome/muster-remote/slot-1.busy/pid", '999999');
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('a slot left behind by a run that died is taken again', $code === 0 && str_contains($rlog('suite'), "suite-in $rhome/") && !is_dir("$rhome/muster-remote/slot-1.busy"), $out . $rlog('suite'));
+
+// A failing gate on the server is a failure, with the end of its log.
+$rset([['name' => 'suite', 'run' => 'echo 2 tests failed; exit 1', 'heavy' => true]]);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('a gate that fails on the server fails the run and shows the end of its log', $code === 1 && (bool) preg_match('/^FAIL\s+suite/m', $out) && str_contains($out, '2 tests failed'), $out);
+$rset($rgates);
+
+[$code, $out] = muster($core, $rws, 'remote', 'status');
+check('remote status says what the server is and how much room it has', $code === 0 && (bool) preg_match('/build-box answers/i', $out) && (bool) preg_match('/user\s+\S+/i', $out) && (bool) preg_match('/cores\s+\d+/i', $out) && (bool) preg_match('/git\s+\S+/i', $out), $out);
+$rlocal(['packages' => ['git', 'docker.io'], 'package_manager' => 'apt-get']);
+@unlink("$tmp/fakessh/calls.txt");
+[$code, $out] = muster($core, $rws, 'remote', 'setup');
+check('remote setup prints the packages and the exact command first, and installs nothing without a yes', $code === 0 && (bool) preg_match('/sudo apt-get install -y git docker\.io/', $out) && (bool) preg_match('/--yes/', $out) && !preg_match('/apt-get install/', (string) @file_get_contents("$tmp/fakessh/calls.txt")), $out . @file_get_contents("$tmp/fakessh/calls.txt"));
+$rlocal(['host' => 'root@build-box']);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('a server signed in to as root is refused: runs are made as a plain user', $code === 2 && (bool) preg_match('/root/', $out), $out);
+$rlocal(['enabled' => false]);
+[$code, $out] = muster($core, $rws, 'check', 'acme-booking');
+check('"enabled": false means local, with no word about a server', $code === 0 && !preg_match('/build-box/', $out) && str_contains($rlog('suite'), "suite-in $rreal"), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
