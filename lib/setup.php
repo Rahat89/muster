@@ -328,12 +328,12 @@ function ask_init(string $ws, array $opts): int
         }
         $entries[$repo] = ['name' => $repo, 'url' => $url, 'path' => "repos/$repo"];
     }
+    // The list of written files is not shown here; the clones are, as they happen.
     ob_start();
-    create_workspace($ws, (string) ($opts['name'] ?? basename($ws)), $entries, ['website' => null, 'blog' => null, 'docs' => null], array_keys(TOOLS), 'setup', true);
-    $lines = array_filter(explode("\n", (string) ob_get_clean()), fn ($l) => preg_match('/^(cloned|exists|FAILED)/', $l));
-    foreach ($lines as $line) {
-        out($line);
-    }
+    create_workspace($ws, (string) ($opts['name'] ?? basename($ws)), $entries, ['website' => null, 'blog' => null, 'docs' => null], array_keys(TOOLS), 'setup', false);
+    ob_end_clean();
+    out('Workspace files written.');
+    clone_repos($ws, $entries);
     $config = read_json("$ws/project/muster.json");
     $config['setup_project'] = ['state' => 'pending', 'started' => date('c')];
     save_config($ws, $config);
