@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace Muster;
 
-const TASK_TYPES = ['fix', 'change', 'feature', 'refactor'];
+const TASK_TYPES = ['fix', 'change', 'feature', 'refactor', 'judge', 'judge-group'];
 const VERIFY_RESULTS = ['confirmed', 'narrower', 'not-reproduced', 'owner-call'];
 const FINDING_VERDICTS = ['confirmed', 'narrower', 'refuted', 'split', 'owner-call'];
 const RECORD_PARTS = [

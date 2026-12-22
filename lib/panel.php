@@ -309,10 +309,16 @@ function panel_data(string $ws, array $config, array $opts): array
             'step_at' => $run['step']['at'] ?? null, 'step_age' => $at === null ? null : max(0, time() - $at), 'tool' => $sessionTool ?? ($run['step']['tool'] ?? null),
             'checklist' => $list, 'done' => count(array_filter($list, fn ($item) => ($item['state'] ?? '') === 'done')), 'total' => count($list), 'decision' => $run['decision'] ?? null,
             'built_by' => array_values((array) ($run['built_by'] ?? [])),
+            'pr' => isset($run['pr']) ? "{$run['pr']['repo']} #{$run['pr']['number']}" : null, 'verdict' => $run['verdict']['verdict'] ?? null,
             'budget' => isset($run['budget']) ? (int) $run['budget'] : null, 'minutes' => run_minutes($run), 'edge' => $run['edge'] ?? null, 'rounds' => run_rounds($run),
         ];
         $current['over_budget'] = $current['budget'] !== null && $current['minutes'] !== null && $current['minutes'] > $current['budget'];
         [$reviewed, $line] = review_state($currentDir, $run, $config);
+        if (($run['type'] ?? null) === 'judge') {
+            // A judge run has no review of our own work: what stands before its verdict is its test plan.
+            $stillOpen = judge_open($ws, $config, $currentDir);
+            [$reviewed, $line] = [!$stillOpen, isset($run['verdict']) ? 'verdict: ' . str_replace('-', ' ', $run['verdict']['verdict']) : ($stillOpen ? count($stillOpen) . ' open before the verdict: muster judge ready ' . ($run['slug'] ?? '') : 'ready for the verdict')];
+        }
         $current['review'] = ['ok' => $reviewed, 'text' => $line];
         $current['merged'] = task_merged($ws, $config, $run);
         $connected = connected_state($config, $run);
@@ -430,7 +436,7 @@ function panel_text(array $p, bool $color): string
             ? '  No task in this session yet. Start one with: muster run <slug>, or record a step of an open one: muster step <slug> "<what is happening now>"'
             : '  No open task. Start one with: muster run <slug>');
     } else {
-        $facts = implode(', ', array_filter([$cur['type'], $cur['size'], $cur['risky'] ? 'risky' : null, $cur['tool'] ? "by {$cur['tool']}" : null]));
+        $facts = implode(', ', array_filter([$cur['pr'] ?? null, $cur['type'], $cur['size'], $cur['risky'] ? 'risky' : null, $cur['tool'] ? "by {$cur['tool']}" : null]));
         $lines[] = '  ' . $c('1', $cur['slug']) . ($facts !== '' ? $dim("  $facts") : '');
         $stale = $cur['step_age'] !== null && $cur['step_age'] > 900;
         $lines[] = $cur['step'] === null

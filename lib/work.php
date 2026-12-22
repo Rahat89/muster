@@ -502,6 +502,18 @@ function cmd_run(array $opts): int
         }
         $facts['type'] = $opts['type'];
     }
+    if (isset($opts['pr'])) {
+        // A judge run names the pull request it judges: <repo>#<number>.
+        if (!preg_match('/^([^#:]+)[#:](\d+)$/', (string) $opts['pr'], $pr) || repo_entry($config, $pr[1]) === null) {
+            stop('--pr is <repo>#<number>, for a repo of this project (' . implode(', ', array_column($config['repos'] ?? [], 'name')) . '); got ' . (string) $opts['pr'], 2);
+        }
+        $facts['pr'] = ['repo' => $pr[1], 'number' => (int) $pr[2]];
+        $facts['repos'] = array_values(array_unique(array_merge($facts['repos'] ?? [], [$pr[1]])));
+    }
+    if (isset($opts['group'])) {
+        $group = find_run($ws, (string) $opts['group']) ?? stop("no run called {$opts['group']} to group this one under. Make it first: muster run {$opts['group']} --type judge-group", 2);
+        $facts['group'] = basename($group);
+    }
     if (cleanup_mode($config) === 'auto') {
         // Before a new task starts, the ones whose branch is merged give their checkouts back.
         foreach (array_filter(sweep_tasks($ws, $config), fn ($l) => !str_starts_with($l, 'Nothing')) as $line) {
@@ -552,6 +564,24 @@ function cmd_run(array $opts): int
     $build = who_builds($config, $facts['size'] ?? null);
     $date = date('Y-m-d');
     $dir = "$ws/runs/$date-$slug";
+    if (in_array($facts['type'] ?? null, ['judge', 'judge-group'], true)) {
+        // Nothing is built in a judge run: no brief, no builder. It starts with what the change needs tested.
+        if ($facts['type'] === 'judge' && !isset($facts['pr'])) {
+            stop('a judge run names its pull request: muster run ' . $slug . ' --type judge --pr <repo>#<number>', 2);
+        }
+        mkdir("$dir/reports", 0777, true);
+        write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'started' => date('c'), 'decision' => null] + $facts);
+        out('created  ' . substr($dir, strlen($ws) + 1));
+        if ($facts['type'] === 'judge-group') {
+            out("A group of pull requests judged in one sitting. Add each: muster run <slug> --type judge --pr <repo>#<number> --group $slug. One page for all of them: muster judge group $slug");
+            return 0;
+        }
+        write_file("$dir/test-plan.md", judge_plan($config, $facts['pr']['repo'], $facts['pr']['number']));
+        out("Judging: {$facts['pr']['repo']} #{$facts['pr']['number']}" . (isset($facts['group']) ? " (group {$facts['group']})" : ''));
+        out('Next: fill in ' . substr($dir, strlen($ws) + 1) . '/test-plan.md before anything is run: what this change needs tested, each row a must, a should or not needed.');
+        out("No verdict before `muster judge ready $slug` passes. The judge-pr skill has the procedure.");
+        return 0;
+    }
     mkdir("$dir/reports", 0777, true);
     $brief = (string) file_get_contents(core_dir() . '/templates/run/brief.md');
     write_file("$dir/brief.md", strtr($brief, ['{{slug}}' => $slug, '{{date}}' => $date]));

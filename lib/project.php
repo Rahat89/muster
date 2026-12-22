@@ -169,6 +169,17 @@ function cmd_gate(array $opts): int
     // For one task: a rule in prose is not enough, so the pass is looked up, per repo, at the commit.
     $dir = find_run($ws, (string) $opts['task']) ?? stop("no run called {$opts['task']} under runs/", 2);
     $run = read_json("$dir/run.json");
+    if (($run['type'] ?? null) === 'judge') {
+        // Someone else's pull request: not ours to merge. What stands before its verdict is its test plan.
+        out('');
+        out(basename($dir) . " judges {$run['pr']['repo']} #{$run['pr']['number']}: it is not ours to merge. Before its verdict:");
+        $open = judge_open($ws, $config, $dir);
+        foreach ($open as $line) {
+            out('- ' . preg_replace('/\s{2,}/', ': ', $line));
+        }
+        out($open ? 'No verdict until every line above is met.' : '- nothing is open: muster judge verdict ' . ($run['slug'] ?? $opts['task']) . ' <verdict>');
+        return $open ? 1 : 0;
+    }
     if (empty($run['repos'])) {
         stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo>", 2);
     }
