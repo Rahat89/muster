@@ -43,8 +43,14 @@ the change do what it says, what can go wrong for us, should it merge.
 4. **Run something only when the verdict depends on it** and the developer agrees. Build the checkout
    from the head commit itself, never by branch name (a fork's branch is not on `origin`, and you would
    quietly test the working branch): `git fetch origin pull/<n>/head:judge-pr-<n>`,
-   `muster work judge-pr-<n> <repo> --branch judge-pr-<n>`, check that its `HEAD` equals the head commit,
-   then `muster check <repo> --run judge-pr-<n>`. Remove the checkout and the local branch afterwards.
+   `muster run judge-pr-<n> --repo <repo>`, `muster work judge-pr-<n> <repo> --branch judge-pr-<n>`, check
+   that its `HEAD` equals the head commit, then `muster check --task judge-pr-<n>`. Read the `RESULT`
+   line: it names the commit and the checkout that were checked, and both must be the pull request's.
+   A new checkout has no test environment of its own. Packages the lock file does not let Muster clone
+   are installed with `muster prepare <repo> --dir-repo <the checkout>`; a gate that needs a running site
+   or database gets one with `muster env up judge-pr-<n>`. A gate that says `SETUP`, or fails in a second
+   or two, did not test the change: start what it needs and run it again before using its result.
+   Remove the checkout and the local branch afterwards.
 5. **Report:** the verdict first, one of *merge as is*, *merge after these fixes*, *do not merge yet*,
    *not for us*; then the must-fix items in one line each, the top risks, what was not verified, and the
    path of the review.

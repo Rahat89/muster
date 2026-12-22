@@ -246,8 +246,15 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             // A gate that is already red on the base branch: it fails only when it finds more than before.
             $found = preg_match_all('~' . str_replace('~', '\~', (string) $gate['baseline']['match']) . '~m', (string) file_get_contents($log));
             $allowed = (int) ($gate['baseline']['count'] ?? 0);
-            $outcome = $found <= $allowed ? 'pass' : 'fail';
-            $note = "  ($found finding" . ($found === 1 ? '' : 's') . ", baseline $allowed)";
+            if ($found === 0 && $code !== 0) {
+                // The command broke before it counted anything (no environment, a missing tool): a baseline
+                // excuses the counted failures of a run that completed, never a run that did not happen.
+                $outcome = 'fail';
+                $note = "  (exit $code and no finding matched, baseline $allowed: the command did not get far enough to count, so the baseline excuses nothing)";
+            } else {
+                $outcome = $found <= $allowed ? 'pass' : 'fail';
+                $note = "  ($found finding" . ($found === 1 ? '' : 's') . ", baseline $allowed)";
+            }
         } else {
             $outcome = $code === 0 ? 'pass' : 'fail';
         }
@@ -280,7 +287,11 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
         }
     }
     $word = $result === 'pass' && $hostedOnly ? 'local pass' : $result;
-    out(sprintf('RESULT %s %s: %s  (%s)  at %s%s', $repo, $level . ($php !== null ? " on PHP $php" : ''), $word, implode(', ', $parts) ?: 'no gates ran', $head['short'], $head['dirty'] ? ', with uncommitted changes' : ''));
+    // A check that ran somewhere other than the repo's main checkout names the folder: the commit alone is easy to miss.
+    $main = (string) realpath("$ws/" . (repo_entry($config, $repo)['path'] ?? ''));
+    $real = (string) realpath($cwd);
+    $where = $real === '' || $real === $main ? '' : ' in ' . (str_starts_with($real, (string) realpath($ws) . '/') ? substr($real, strlen((string) realpath($ws)) + 1) : $real);
+    out(sprintf('RESULT %s %s: %s  (%s)  at %s%s%s', $repo, $level . ($php !== null ? " on PHP $php" : ''), $word, implode(', ', $parts) ?: 'no gates ran', $head['short'], $where, $head['dirty'] ? ', with uncommitted changes' : ''));
     if ($hostedOnly) {
         out('       Not covered locally, they run only in the hosted checks: ' . implode(', ', $hostedOnly) . '. This is not a complete pass until they pass there.');
     }
@@ -467,6 +478,7 @@ function cmd_check(array $opts): int
         }
     } elseif (isset($opts['run'])) {
         $runDir = find_run($ws, (string) $opts['run']) ?? stop("no run called {$opts['run']}. Create it with: muster run {$opts['run']}", 2);
+        $ofRun = read_json("$runDir/run.json");
     }
 
     $only = $task === null ? ($args[0] ?? null) : null;
@@ -505,6 +517,12 @@ function cmd_check(array $opts): int
         foreach ($phpVersions as $php) {
             // A task works in its own checkout when it has one, and its checks get its site's scratch database.
             $forTask = $task !== null ? ['dir-repo' => task_checkout($ws, $config, $repo, $task), '__env' => task_site_env($ws, $config, $task)] : [];
+            // --run names where the logs go. When that run has its own checkout of the repo, the checkout is
+            // what is checked: a pass at the main checkout's commit says nothing about the run's change.
+            if ($task === null && isset($ofRun) && !isset($opts['dir-repo']) && isset($ofRun['worktrees'][$repo]) && is_dir("$ws/{$ofRun['worktrees'][$repo]}")) {
+                $forTask = ['dir-repo' => "$ws/{$ofRun['worktrees'][$repo]}"];
+                out("checkout $repo: {$ofRun['worktrees'][$repo]}, this run's own checkout (the main one: --dir-repo " . repo_entry($config, $repo)['path'] . ')');
+            }
             $repoLevel = isset($also[$repo]) && empty($opts['quick']) && !isset($opts['level']) ? 'full' : $level;
             $record = run_gates($ws, $config, $repo, $repoLevel, $forTask + $opts + ['__php' => $php, '__many_php' => count($phpVersions) > 1], $runDir, count($repos) > 1);
             $failed = $failed || $record['result'] !== 'pass';
