@@ -66,7 +66,7 @@ const COMMANDS = [
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks and marks the ones whose branch is merged; task close <slug> stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task ("cleanup": "auto" in project/muster.json does that whenever a task starts or the list is shown)',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect|correction], pattern check <key> --guard "<test or gate>" --failing "<line>" (a correction given twice needs a check), pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
-    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used; skill compared <name> records that a project skill which replaces a core skill was compared with the core\'s copy as it is now (update says BEHIND until then)',
+    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used; skill compared <name> records that a project skill which replaces a core skill was compared with the core\'s copy as it is now (update says BEHIND until then). To add a project\'s own steps to a core skill without replacing it, write them in project/skills/<name>.add.md: update appends the file to that skill for every tool, under "In this project", and the core\'s copy keeps updating',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture; audit record <slug> "<title>": a private finding file in the run folder; audit records <slug>: which records have a part unfilled',
     'self-update' => 'update the installed Muster core',
@@ -297,9 +297,12 @@ function desired_files(string $ws, array $tools): array
 {
     $desired = [];
     foreach ($tools as $tool) {
+        $addenda = skill_addenda($ws);
         foreach (skill_sources($ws) as $name => $dir) {
             foreach (files_in($dir) as $rel => $abs) {
-                $desired[TOOLS[$tool] . "/$name/$rel"] = (string) file_get_contents($abs);
+                $content = (string) file_get_contents($abs);
+                // What the project adds to this skill goes after the skill's own text, for every tool.
+                $desired[TOOLS[$tool] . "/$name/$rel"] = $rel === 'SKILL.md' && isset($addenda[$name]) ? with_addendum($content, $name, $addenda[$name]) : $content;
             }
         }
         $desired += role_files($ws, $tool);
@@ -562,6 +565,9 @@ function cmd_update(array $opts): int
     foreach (skill_overrides($ws, !$check) as $line) {
         out($line);
     }
+    foreach (array_diff(array_keys(skill_addenda($ws)), array_keys(skill_sources($ws))) as $name) {
+        out("unused   project/skills/$name.add.md: there is no skill called $name handed to the tools, so nothing carries it. See: muster skill list");
+    }
     // A project set up with an older Muster: say what setup asks for now, so nobody has to start again.
     $behind = ($config['setup_project']['state'] ?? null) === 'done' ? setup_missing($ws, $config) : [];
     if ($behind) {
@@ -680,6 +686,11 @@ function cmd_status(array $opts): int
     if ($lines > 200 || strlen($agents) > 32 * 1024) {
         out('WARN      AGENTS.md is past ' . ($lines > 200 ? '200 lines' : '32 KB') . ': coding tools load it whole in every session and follow a long file less well, and one stops reading at 32 KB. Move procedures into skills and repo facts into the cards.');
     }
+    // A skill replaced whole stops receiving the core's changes; an addendum does not.
+    $replaced = array_filter(all_skills($ws), fn ($skill, $name) => $skill['source'] === 'project' && core_skill_mark((string) $name) !== null, ARRAY_FILTER_USE_BOTH);
+    $behind = count(array_filter(skill_overrides($ws, false), fn ($line) => str_starts_with($line, 'BEHIND')));
+    $added = count(array_intersect_key(skill_addenda($ws), skill_sources($ws)));
+    out('Skills:    ' . count(skill_sources($ws)) . ' handed to the tools; ' . count($replaced) . ' replaced whole' . ($behind ? " ($behind behind the core: muster update --check)" : '') . ", $added with a project addendum");
     foreach ($config['repos'] ?? [] as $repo) {
         out("Repo:      {$repo['name']} " . (is_dir("$ws/{$repo['path']}") ? "({$repo['path']})" : '(not cloned)'));
     }

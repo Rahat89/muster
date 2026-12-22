@@ -15,7 +15,8 @@ This folder is a Muster workspace: the top level of one project. The project's r
 - `project/features.md`: every feature as its user meets it, with where it is and how to check it.
 - `project/done.md`: what every task must meet. `project/handoff.md`: the current state, kept current.
 - `project/rules.md`: this project's own rules. They add to the rules below and win where they differ.
-- `project/skills/`: this project's own skills. One with the same name as a Muster skill replaces it.
+- `project/skills/`: this project's own skills. `<name>.add.md` there adds this project's steps to the Muster
+  skill of that name, and is the way to change one; a folder with the same name replaces the skill whole.
 - `project/scan/<repo>.json`: facts a program read from each repo (`muster scan`).
 - `runs/<date>-<slug>/`: one folder per task: its brief, logs, report files and report page. Not committed.
 - Roles (`muster role list`): the agents this project uses, named role first, such as `build-<repo>`,

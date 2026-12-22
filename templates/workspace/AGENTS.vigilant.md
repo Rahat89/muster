@@ -50,6 +50,8 @@ workflow, rules and process.
   change needs tested and gives one verdict, and `qa-task` does the testing; `research` prepares a
   decision; `find-bug` finds the cause of something that is not working and stops at a report;
   `judge-pr` judges someone else's pull request for the developer only.
+- What this project adds to one of them is in `project/skills/<name>.add.md`, and is the way to change a
+  skill: `muster update` appends it to that skill, where it wins. A folder of that name replaces the skill whole.
 - `side-effects`: what a change in one repo breaks in the others, on a task, a pull request or a range of merged
   commits; `project/seams.md` is its table (`muster seams`), `muster consumers <slug> propose` its first cuts,
   `muster hunt` its run folder for a release or a day of merges.

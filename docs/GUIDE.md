@@ -168,6 +168,12 @@ A value is refused without a source that can be checked: a file and line that ex
 gets one answer. Do not copy a core skill into `project/skills/` to change one of these: a copy stops
 receiving Muster's updates.
 
+**What this project adds to a skill** goes in `project/skills/<name>.add.md`: a rule for one step, the
+project's own must-checks, what to read first. `muster update` appends it to that skill for every tool, under
+"In this project", where it wins over the text above it. The core skill keeps updating and the file stays
+yours. `muster skill list` shows which skills carry one. Replacing a skill whole
+(`project/skills/<name>/SKILL.md`) is the last resort, for a procedure that really differs: `muster status`
+counts the replaced ones and says how many are behind the core.
 `muster read` does the reading alone, in the background and without questions, and leaves a list to
 confirm (`muster read status`). Use it to read a project again after it changed a lot.
 
