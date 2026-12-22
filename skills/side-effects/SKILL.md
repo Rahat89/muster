@@ -53,6 +53,13 @@ a default written here differ, the project wins.
    finding is written as "read on both sides, not run end to end", and its status stays open for a
    verifier.
 
+## Known before "bug"
+
+Before a candidate becomes a finding, check that it is not already known: `muster known check "<the candidate,
+one line>"` reads what the project recorded as decided, settled in an issue or not a bug, and the decision
+ledger; then search the tracker. A candidate that an entry covers is reported as known, with the entry, never
+as a new bug.
+
 ## A class of bug is run over every repo
 
 A fix for one repo names a class: "a listener of this lifecycle hook that assumes X". "Does this change

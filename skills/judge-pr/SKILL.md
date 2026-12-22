@@ -103,6 +103,13 @@ request, and that page's address goes to the developer with the verdicts.
    *not for us*; then the must-fix items in one line each, the top risks, what was not verified, and the
    path of the review.
 
+## Known before "bug"
+
+Before a candidate becomes a finding, check that it is not already known: `muster known check "<the candidate,
+one line>"` reads what the project recorded as decided, settled in an issue or not a bug, and the decision
+ledger; then search the tracker. A candidate that an entry covers is reported as known, with the entry, never
+as a new bug.
+
 ## Before the verdict is given
 
 A pull request moves while it is judged. Just before you give the verdict, and again before anything is

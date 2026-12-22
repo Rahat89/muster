@@ -4264,6 +4264,92 @@ check('nor does the task list', !preg_match('/^\S*bench\b/m', $out), $out);
 [$code, $out] = $km('bench', 'fly');
 check('bench takes up, reset, status or down', $code === 2 && str_contains($out, 'reset'), $out);
 
+echo "issue 102: what a run started, a cleanup that keeps unpushed work, a backlog, and what is already known\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$ows = "$tmp/ws-house";
+mkdir($ows);
+muster($core, $ows, 'init', '--name', 'house', '--repo', $repoA);
+$om = fn (string ...$a) => muster($core, $ows, ...$a);
+$om('run', 'with-things', '--repo', 'acme-booking');
+$odir = glob("$ows/runs/*-with-things")[0];
+[$code, $out] = $om('started', 'add', 'with-things', 'container', 'house-mysql-test', '--note', 'the suite\'s database');
+check('started add records something a run started', $code === 0 && (json_decode((string) file_get_contents("$odir/run.json"), true)['started_things'][0]['id'] ?? null) === 'house-mysql-test', $out);
+$om('work', 'with-things', 'acme-booking', '--branch', 'task/with-things');
+[$code, $out] = $om('started', 'list', 'with-things');
+check('started list shows what was recorded and what Muster started itself for the run', $code === 0 && (bool) preg_match('/container\s+house-mysql-test.*the suite\'s database/', $out) && (bool) preg_match('~checkout\s+runs/\S+/work/acme-booking~', $out), $out);
+[$code, $out] = $om('started', 'list');
+check('with no run it lists every open run that still has something', (bool) preg_match('/with-things/', $out) && str_contains($out, 'house-mysql-test'), $out);
+[$code, $out] = $om('started', 'add', 'with-things', 'spaceship', 'x');
+check('a kind is one of a known few', $code === 2 && str_contains($out, 'container'), $out);
+[$code, $out] = $om('started', 'remove', 'with-things', 'container', 'house-mysql-test');
+check('started remove takes an entry off once the thing is gone', $code === 0 && empty(json_decode((string) file_get_contents("$odir/run.json"), true)['started_things']), $out);
+
+// Cleanup: old and closed run folders go, unpushed work is kept and named.
+$old = function (string $slug, array $more = []) use ($ows) {
+    $dir = "$ows/runs/2026-01-05-$slug";
+    put("$dir/run.json", json_encode(['slug' => $slug, 'created' => '2026-01-05', 'started' => '2026-01-05T10:00:00+00:00', 'decision' => null] + $more));
+    put("$dir/brief.md", "x\n");
+    touch("$dir/run.json", time() - 30 * 86400);
+    return $dir;
+};
+$oldClosed = $old('old-closed', ['closed' => '2026-01-06']);
+$oldOpen = $old('old-open');
+put("$ows/runs/2026-01-07-stray/notes.txt", "no run.json here\n");
+$om('run', 'fresh-one', '--repo', 'acme-booking');
+put("$odir/work/acme-booking/unpushed.php", "<?php\n");
+git("$odir/work/acme-booking", 'add', 'unpushed.php');
+git("$odir/work/acme-booking", 'commit', '-q', '--no-verify', '-m', 'work that is nowhere else');
+$or = json_decode((string) file_get_contents("$odir/run.json"), true);
+$or['closed'] = '2026-01-06';
+file_put_contents("$odir/run.json", json_encode($or));
+touch("$odir/run.json", time() - 30 * 86400);
+[$code, $out] = $om('cleanup');
+check('cleanup with no yes removes nothing and says what it would do', $code === 0 && is_dir($oldClosed) && (bool) preg_match('/^remove\s+runs\/2026-01-05-old-closed/m', $out) && str_contains($out, 'Nothing was removed'), $out);
+check('a run with work that is on no remote is kept and named', (bool) preg_match('/^keep\s+runs\/\S+with-things.*(unpushed|on no remote)/m', $out), $out);
+check('an old run that was never closed is named, not removed', (bool) preg_match('/^stale\s+runs\/2026-01-05-old-open.*never closed/m', $out), $out);
+check('a folder under runs/ that is not a run is named', (bool) preg_match('/^stray\s+runs\/2026-01-07-stray/m', $out), $out);
+check('a fresh run is left alone and not mentioned', !preg_match('/fresh-one/', $out), $out);
+[$code, $out] = $om('cleanup', '--yes');
+check('cleanup --yes removes the closed old run and keeps the one with unpushed work', $code === 0 && !is_dir($oldClosed) && is_dir($odir) && is_dir($oldOpen) && is_file("$odir/work/acme-booking/unpushed.php"), $out);
+check('and writes what it removed to a log', str_contains((string) @file_get_contents("$ows/runs/cleanup-log.md"), 'old-closed'), '');
+[$code, $out] = $om('cleanup', '--yes', '--days', '1', '--stale');
+check('--stale also removes old runs that were never closed, on the developer\'s word', !is_dir($oldOpen) && is_dir($odir), $out);
+[$code, $out] = $om('task', 'list');
+check('task list names a folder that is not a run', (bool) preg_match('/2026-01-07-stray.*no run\.json/', $out), $out);
+
+// A backlog, committed with the workspace.
+[$code, $out] = $om('backlog', 'add', 'The export screen shows the old label', '--kind', 'bug', '--where', 'src/export.php:12');
+check('backlog add records an item with an id in the project folder', $code === 0 && (json_decode((string) @file_get_contents("$ows/project/backlog.json"), true)['items'][0]['id'] ?? null) === 'B1' && str_contains($out, 'B1'), $out);
+$om('run', 'saw-things', '--repo', 'acme-booking');
+$om('outside', 'saw-things', 'The import screen crashes on an empty file', '--where', 'src/import.php:3');
+$om('outside', 'saw-things', 'A typo on the help tab');
+[$code, $out] = $om('backlog', 'import', 'saw-things');
+check('backlog import takes what a run saw outside its edge', $code === 0 && (bool) preg_match('/2 item/', $out) && count(json_decode((string) file_get_contents("$ows/project/backlog.json"), true)['items']) === 3, $out);
+[$code, $out] = $om('backlog', 'import', 'saw-things');
+check('and does not take the same line twice', (bool) preg_match('/nothing new|0 item/i', $out) && count(json_decode((string) file_get_contents("$ows/project/backlog.json"), true)['items']) === 3, $out);
+[$code, $out] = $om('backlog', 'done', 'B2', '--reason', 'fixed in the import task');
+[$code2, $out2] = $om('backlog', 'list');
+check('backlog done closes one with its reason, and list shows what is open', $code === 0 && !preg_match('/^B2\s/m', $out2) && (bool) preg_match('/^B1\s+bug\s/m', $out2) && (bool) preg_match('/^B3\s/m', $out2), $out . $out2);
+
+// What is already known is checked before anything is called a bug.
+[$code, $out] = $om('known', 'add', 'Two-factor codes are not asked for on the staging domain, by design', '--kind', 'decided', '--source', 'issue 412');
+check('known add records a thing that is decided, settled or not a bug, with its source', $code === 0 && (json_decode((string) @file_get_contents("$ows/project/known.json"), true)['entries'][0]['kind'] ?? null) === 'decided', $out);
+[$code, $out] = $om('known', 'add', 'x', '--kind', 'decided');
+check('a known entry needs its source', $code === 2 && str_contains($out, '--source'), $out);
+[$code, $out] = $om('known', 'check', 'The staging domain does not ask for two-factor codes');
+check('known check finds a candidate that is already known and exits 1, with the entry and its source', $code === 1 && str_contains($out, 'issue 412') && (bool) preg_match('/KNOWN/', $out), $out);
+[$code, $out] = $om('known', 'check', 'The export button downloads an empty file');
+check('and exits 0 for one that nothing covers', $code === 0 && (bool) preg_match('/nothing known/i', $out), $out);
+put("$ows/project/decisions.md", "| ID | Date | Status | By | Decision | Notes |\n|---|---|---|---|---|---|\n| D1 | 2026-01-01 | locked | dev | Guests may not export bookings | |\n");
+[$code, $out] = $om('known', 'check', 'Guests cannot export bookings');
+check('the decision ledger is read too', $code === 1 && str_contains($out, 'D1'), $out);
+foreach (['side-effects', 'review-task', 'judge-pr', 'qa-task'] as $skill) {
+    $has[$skill] = str_contains((string) file_get_contents("$core/skills/$skill/SKILL.md"), 'muster known check');
+}
+check('the skills that file findings check what is known first', !in_array(false, $has, true), json_encode($has));
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

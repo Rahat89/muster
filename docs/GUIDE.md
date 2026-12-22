@@ -511,7 +511,10 @@ What you look at instead of asking "where are we": `muster panel`.
 | You corrected the tool on the same thing again | The tool logs it (`--kind correction`); the second time it must write a check that fails on it |
 | An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |
 | A feature that is a journey needs showing | "record the journey" (the `record-journey` skill), then `muster video <slug>`; the film is `runs/<run>/video/film.mp4` and on the report page |
-| What is still open | `muster task list`, `muster env list` |
+| What is still open | `muster task list`, `muster env list`, `muster started list` (what runs still have on this machine) |
+| Run folders pile up | `muster cleanup` says what it would remove (closed, older than 7 days) and what it keeps (work on no remote, something still running); `--yes` does it |
+| A task saw something it did not do | `muster outside <slug> "<what>"` during the task, `muster backlog import <slug>` after; `muster backlog list` |
+| A reviewer reported something everyone knew | `muster known add "<what>" --kind decided\|settled\|not-a-bug --source "<where>"`. The skills run `muster known check` before a candidate becomes a finding |
 
 ## 14. Limits today
 
