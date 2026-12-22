@@ -212,6 +212,13 @@ The commands the tool runs:
 | 8. Gate | Whether the task may go to the shared branch | `muster gate --task <slug>` |
 | 9. Close | Stop the site, close the run | `muster env down <slug>`, `muster task close <slug>` |
 
+**Judging someone else's pull request** is a run of its own: `muster run judge-41 --type judge --pr api#41`
+makes a test plan in place of a brief. The plan is filled first (each check a must, a should or not
+needed), `muster judge ready judge-41` says what still stands before the verdict, and `muster judge verdict`
+is refused until nothing does. The checks a project always asks about and the readers it always sends are
+`"judge": {"checks": [...], "readers": [...]}` in `project/muster.json`. Several pull requests judged together
+share a group (`--type judge-group`, then `--group`) and one overview page: `muster judge group <group>`.
+
 **A task has a budget and an edge.** `muster run` gives it a budget in minutes from its size (20, 45, 150,
 240; `"budgets"` in `project/muster.json`, or `--budget`) and takes `--edge "<what is inside it>"`. The panel
 and `muster report` show the minutes against the budget and the count of review rounds and fix passes

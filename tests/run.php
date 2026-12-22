@@ -4068,6 +4068,66 @@ $rt = (string) file_get_contents("$core/skills/run-task/SKILL.md");
 check('run-task: size, budget and edge first; one bounded fix pass; a full check once at the final commit; outside sightings', (bool) preg_match('/edge/i', $rt) && str_contains($rt, 'muster round') && str_contains($rt, 'muster outside') && (bool) preg_match('/final commit/i', $rt), '');
 check('review-task and qa-task keep to the edge', str_contains((string) file_get_contents("$core/skills/review-task/SKILL.md"), '"outside": true') && (bool) preg_match('/muster outside|"outside": true/', (string) file_get_contents("$core/skills/qa-task/SKILL.md")), '');
 
+echo "issue 97: judging a pull request is a run of its own: a test plan first, no verdict with a must-check open, one page for a group\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$jws = "$tmp/ws-judge";
+mkdir($jws);
+muster($core, $jws, 'init', '--name', 'judge', '--repo', $repoA);
+$jm = fn (string ...$a) => muster($core, $jws, ...$a);
+$jc = json_decode((string) file_get_contents("$jws/project/muster.json"), true);
+$jc['judge'] = ['checks' => [['check' => 'PHP 8.1 and 8.4', 'need' => 'must'], ['check' => 'Multisite', 'need' => 'judge']], 'readers' => ['contract']];
+$jc['roles'] = new stdClass();
+file_put_contents("$jws/project/muster.json", json_encode($jc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $jm('run', 'judge-41', '--type', 'judge', '--pr', 'acme-booking#41');
+$jdir = glob("$jws/runs/*-judge-41")[0] ?? '';
+$jrun = fn () => json_decode((string) file_get_contents("$jdir/run.json"), true);
+check('a judge run records the pull request and has a test plan, not a brief', $code === 0 && ($jrun()['type'] ?? null) === 'judge' && ($jrun()['pr'] ?? null) === ['repo' => 'acme-booking', 'number' => 41] && is_file("$jdir/test-plan.md") && !is_file("$jdir/brief.md"), $out);
+$plan = (string) @file_get_contents("$jdir/test-plan.md");
+check('the test plan starts with the checks the project always asks for, each a must or to be judged', (bool) preg_match('/^\| PHP 8\.1 and 8\.4 \| must \|/m', $plan) && (bool) preg_match('/^\| Multisite \| judge \|/m', $plan), $plan);
+check('and the run says what comes first', (bool) preg_match('/test-plan\.md/', $out) && (bool) preg_match('/before anything is run/i', $out), $out);
+[$code, $out] = $jm('run', 'judge-x', '--type', 'judge');
+check('a judge run needs its pull request', $code === 2 && str_contains($out, '--pr'), $out);
+[$code, $out] = $jm('run', 'judge-y', '--type', 'judge', '--pr', 'nope#3');
+check('of a repo of the project', $code === 2 && str_contains($out, 'nope'), $out);
+
+[$code, $out] = $jm('judge', 'ready', 'judge-41');
+check('judge ready is closed while a must-check has no result, and names each', $code === 1 && (bool) preg_match('/^OPEN\s+PHP 8\.1 and 8\.4/m', $out) && (bool) preg_match('/^OPEN\s+Multisite.*must, should or not needed/m', $out), $out);
+check('and while a reader the project always sends has filed nothing', (bool) preg_match('/^OPEN\s+contract.*reports\/contract/m', $out), $out);
+[$code, $out] = $jm('judge', 'verdict', 'judge-41', 'merge-as-is');
+check('a verdict is refused while the run is not ready', $code === 1 && ($jrun()['verdict'] ?? null) === null && str_contains($out, 'PHP 8.1 and 8.4'), $out);
+put("$jdir/logs/php.log", "OK (120 tests)\n");
+put("$jdir/test-plan.md", str_replace(['| PHP 8.1 and 8.4 | must |  |  |', '| Multisite | judge |  |  |'], ['| PHP 8.1 and 8.4 | must | pass | logs/php.log |', '| Multisite | not needed | the change touches no network code |  |'], $plan));
+put("$jdir/reports/contract.md", "# Contract reader\n\nNothing crosses.\n");
+[$code, $out] = $jm('judge', 'ready', 'judge-41');
+check('with every must-check answered with evidence that exists, and the reader\'s report, it is ready', $code === 0 && (bool) preg_match('/ready/i', $out), $out);
+put("$jdir/test-plan.md", str_replace('logs/php.log', 'logs/gone.log', (string) file_get_contents("$jdir/test-plan.md")));
+[$code, $out] = $jm('judge', 'ready', 'judge-41');
+check('evidence that names a file which is not there does not count', $code === 1 && str_contains($out, 'logs/gone.log'), $out);
+put("$jdir/test-plan.md", str_replace('logs/gone.log', 'logs/php.log', (string) file_get_contents("$jdir/test-plan.md")));
+[$code, $out] = $jm('judge', 'verdict', 'judge-41', 'ship-it');
+check('a verdict is one of the four', $code === 2 && str_contains($out, 'merge-after-fixes'), $out);
+[$code, $out] = $jm('judge', 'verdict', 'judge-41', 'merge-after-fixes', '--head', 'abc1234');
+check('a verdict on a ready run is recorded with the commit it is for', $code === 0 && ($jrun()['verdict']['verdict'] ?? null) === 'merge-after-fixes' && ($jrun()['verdict']['head'] ?? null) === 'abc1234', $out);
+[$code, $out] = $jm('gate', '--task', 'judge-41');
+check('the merge gate does not ask a judge run for a build, a brief or a review of our own', !preg_match('/brief|built by/i', $out), $out);
+
+// A group: several pull requests judged in one sitting.
+$jm('run', 'judge-week', '--type', 'judge-group');
+$jm('run', 'judge-42', '--type', 'judge', '--pr', 'acme-booking#42', '--group', 'judge-week');
+$jm('run', 'judge-41', '--group', 'judge-week');
+[$code, $out] = $jm('judge', 'group', 'judge-week');
+$gdir2 = glob("$jws/runs/*-judge-week")[0];
+$over = (string) @file_get_contents("$gdir2/overview.html");
+check('judge group writes one overview page with a line per pull request: its verdict, or what is still open', $code === 0 && (bool) preg_match('~acme-booking #41.*merge after fixes~s', $over) && (bool) preg_match('~acme-booking #42.*not ready~is', $over), $out . $over);
+check('and prints the same, with the page\'s address', (bool) preg_match('/^acme-booking #41\s+merge-after-fixes/m', $out) && (bool) preg_match('/^acme-booking #42\s+not ready/m', $out) && str_contains($out, 'overview.html'), $out);
+[$code, $out] = $jm('panel', '--json', '--task', 'judge-42');
+$jp = json_decode($out, true)['current'] ?? [];
+check('the panel shows a judge run with its pull request and no review-of-our-own line', ($jp['type'] ?? null) === 'judge' && ($jp['pr'] ?? null) === 'acme-booking #42', $out);
+$js = (string) file_get_contents("$core/skills/judge-pr/SKILL.md");
+check('the judge-pr skill opens a judge run, fills the test plan first, and gives the verdict through the gate', str_contains($js, '--type judge') && str_contains($js, 'test-plan.md') && str_contains($js, 'muster judge ready') && str_contains($js, 'muster judge verdict') && str_contains($js, 'muster judge group'), '');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

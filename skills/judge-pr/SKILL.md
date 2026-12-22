@@ -23,6 +23,31 @@ the change do what it says, what can go wrong for us, should it merge.
 - **The one who judges is not a collector.** A verdict needs a model fit to judge: the `review` role, or
   the session the developer talks to.
 
+## The run and its test plan
+
+A judged pull request is a run of its own, with no brief: nothing is built.
+
+- `muster run judge-<n> --type judge --pr <repo>#<n>` makes it, with `runs/<run>/test-plan.md`.
+- **Fill the test plan before anything is run.** Say what kind of change it is (a fix, a new behaviour, a
+  refactor, docs only) and which parts it touches; that decides the rows. Each row is a `must`, a `should`
+  or `not needed` with its reason. The rows the project always asks about are already there, to be decided
+  for this change. A docs-only change needs the tests that read the changed file, not the whole suite; a
+  change to a screen needs a browser check; a change to something another repo uses needs that repo run.
+- Start the long checks as soon as the plan says they are a must, at the same time as the reading, not
+  after it.
+- **No verdict while a must is open.** `muster judge ready judge-<n>` names every must with no result or
+  no evidence file, every row not decided, and every reader the project always sends that has filed
+  nothing. A must that could not be run is written `not run: <what stopped it>` and stays open: it is
+  never reported as passing.
+- The verdict is recorded with `muster judge verdict judge-<n> <merge-as-is|merge-after-fixes|not-yet|
+  not-for-us> --head <the commit judged>`, which is refused while the run is not ready.
+
+**Several pull requests in one sitting** share a group: `muster run <group> --type judge-group`, then each
+with `--group <group>`. Read them all first and write every test plan before the first suite starts, so
+the suites can be ordered once. Give each verdict as soon as its own must-checks are in; do not hold it for
+another pull request's suite. `muster judge group <group>` writes one overview page with a line per pull
+request, and that page's address goes to the developer with the verdicts.
+
 ## Steps
 
 1. **Look first**, with a few commands: title, base, head commit, size, files, the description, the state
