@@ -3615,6 +3615,37 @@ putenv("PATH=$oldPath");
 $setupSkill = (string) file_get_contents("$core/skills/setup-project/SKILL.md");
 check('the setup skill says: a high port of the workspace\'s own, never the default, checked free first', (bool) preg_match('/never .{0,40}default port/i', $setupSkill) && (bool) preg_match('/free/i', $setupSkill) && (bool) preg_match('/not the repo/i', $setupSkill), '');
 
+echo "issue 79: judging a pull request: the other reviews, the head again before posting, blockers reproduced, a class of bug over every repo\n";
+$jskill = (string) file_get_contents("$core/skills/judge-pr/SKILL.md");
+$rskill = (string) file_get_contents("$core/skills/review-task/SKILL.md");
+$sskill = (string) file_get_contents("$core/skills/side-effects/SKILL.md");
+check('judge-pr reads every review and comment and the author of each commit first', (bool) preg_match('/every review and comment/i', $jskill) && (bool) preg_match('/author of each commit/i', $jskill), '');
+check('judge-pr reads the head again before the verdict leaves the workspace', (bool) preg_match('/## Before the verdict is given/', $jskill) && (bool) preg_match('/head commit again/i', $jskill), '');
+check('judge-pr: a blocker read from code is reproduced at the head and on the base', (bool) preg_match('/at the head and on the base/i', $jskill), '');
+check('judge-pr: a passing test proves only the call it makes', (bool) preg_match('/which call (a|the) test makes/i', $jskill), '');
+check('judge-pr and review-task: a cost that was read is "read, not measured" until it has a number', str_contains($jskill, 'read, not measured') && str_contains($rskill, 'read, not measured'), '');
+check('review-task: a failure in a mode the hosted checks do not run is tried on the base first', (bool) preg_match('/base branch first/i', $rskill), '');
+check('side-effects: a class of bug is run over every repo, with the opposite case of each member', (bool) preg_match('/class of bug/i', $sskill) && (bool) preg_match('/opposite case/i', $sskill) && (bool) preg_match('/one table/i', $sskill), '');
+check('side-effects and the seams template: how a callback is hooked crosses between repos', (bool) preg_match('/accepted arguments/i', $sskill) && (bool) preg_match('/accepted arguments/i', (string) file_get_contents("$core/templates/workspace/project/seams.md")), '');
+
+// A suite run by hand takes the same lock as the gates that share its database.
+$hws = "$tmp/ws-hold";
+mkdir($hws);
+muster($core, $hws, 'init', '--name', 'hold', '--repo', $repoA);
+$hcfg = json_decode((string) file_get_contents("$hws/project/muster.json"), true);
+$hcfg['checks'] = ['acme-booking' => [['name' => 'suite', 'run' => 'echo suite-ran', 'lock' => 'testdb']]];
+$hcfg['roles'] = new stdClass();
+file_put_contents("$hws/project/muster.json", json_encode($hcfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = muster($core, $hws, 'check', 'hold', 'testdb', '--', 'sh', '-c', 'echo by-hand; exit 3');
+check('check hold <lock> -- <command> runs the command and gives its exit code', $code === 3 && str_contains($out, 'by-hand'), $out);
+$m = escapeshellarg("$core/bin/muster");
+[$code, $out] = run(['sh', '-c', "php $m check hold testdb -- sh -c 'sleep 3' >/dev/null 2>&1 & sleep 1; php $m check acme-booking; wait"], $hws);
+check('a gate with that lock waits for the hand-run command and says who holds it', $code === 0 && (bool) preg_match('/waiting: .*"testdb".*sleep 3/', $out) && (bool) preg_match('/^PASS\s+suite/m', $out), $out);
+[$code, $out] = muster($core, $hws, 'check', 'hold', 'bad name!', '--', 'true');
+check('a lock name that is not a name is refused', $code === 2, $out);
+[$code, $out] = muster($core, $hws, 'check', 'hold', 'testdb');
+check('check hold with no command is refused with its usage', $code === 2 && str_contains($out, 'check hold'), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
