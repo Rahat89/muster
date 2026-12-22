@@ -538,6 +538,11 @@ function cmd_task(array $opts): int
 
     if ($action === 'list') {
         $shown = 0;
+        foreach (glob("$ws/runs/[0-9][0-9][0-9][0-9]-*", GLOB_ONLYDIR) ?: [] as $stray) {
+            if (!is_file("$stray/run.json")) {
+                out(sprintf('%-40s %s', basename($stray), 'no run.json: not a run (muster cleanup names these too)'));
+            }
+        }
         $files = glob("$ws/runs/*/run.json") ?: [];
         sort($files);
         foreach ($files as $file) {

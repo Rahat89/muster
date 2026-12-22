@@ -97,6 +97,15 @@ dispatch: the build role uses its change on the running product before it hands 
 role after it. The hand-over is `muster handover <slug>`: until it is complete the gate stays closed, and the
 reviewer sends the build back without a review round.
 
+## When the session ends
+
+- `muster started list` shows what its runs still have on this machine. Anything you started by hand for a
+  run (a container, a database, a process) is recorded when you start it: `muster started add <slug> <kind>
+  "<name>"`, and taken off when it is gone. Leave nothing running that nobody asked to keep.
+- What the task saw outside its edge goes to the backlog: `muster backlog import <slug>`.
+- `muster task close <slug>` when the developer says the task is done. `muster cleanup` says which old run
+  folders can go; it removes nothing without their yes and keeps any work that is on no remote.
+
 ## Rules for the loop
 - **Never two builders in one repo for the same task.** One role per repo, each on the task's branch.
 - **Give every dispatch a brief path and a time.** Say how long it should take. When that time has passed,

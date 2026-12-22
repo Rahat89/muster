@@ -65,6 +65,13 @@ differ, the project wins. This skill names a practice key and no value of its ow
 14. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
 
+## Known before "bug"
+
+Before a candidate becomes a finding, check that it is not already known: `muster known check "<the candidate,
+one line>"` reads what the project recorded as decided, settled in an issue or not a bug, and the decision
+ledger; then search the tracker. A candidate that an entry covers is reported as known, with the entry, never
+as a new bug.
+
 ## Who may review
 
 The builder does not review its own work. `run.json` in the run folder names who built (`built_by`). If

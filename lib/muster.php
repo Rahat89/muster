@@ -27,6 +27,10 @@ const COMMANDS = [
     'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check (what would change, nothing written), --diff (the same with each file\'s difference; for a file edited by hand, how it differs from the core\'s copy), --force (also write files edited by hand), update <path or pattern>... (only those files), --dir. A path under "keep" in project/muster.json is never written, forced or not. A hook is switched off under "hooks": false for every tool, {"claude": false} for one tool, {"claude": {"stop": false}} for one hook (pre, tool, stop); update takes it out and does not write it back',
     'judge' => 'judging someone else\'s pull request, as a run of its own: muster run <slug> --type judge --pr <repo>#<number> [--group <group slug>] makes a run with a test plan (test-plan.md) and no brief; judge ready <slug> says what still stands before the verdict (a must-check with no result or no evidence file, a row not decided, a reader the project always sends that filed nothing: "judge": {"checks": [{"check": "...", "need": "must|should|judge"}], "readers": ["<name>"]} in project/muster.json) and exits 1 until nothing does; judge verdict <slug> <merge-as-is|merge-after-fixes|not-yet|not-for-us> [--head <commit>] records it, and is refused while the run is not ready; judge group <group slug> (a run made with --type judge-group) writes one overview page with a line per pull request',
+    'started' => 'what a run started on this machine and has not taken away yet: started add <slug> process|container|image|database|site|checkout|other "<name or id>" [--note "<what for>"]; started list [<slug>] also shows the checkouts and sites Muster started for the run; started remove <slug> <kind> <id> once the thing is gone',
+    'cleanup' => 'remove run folders that are closed and older than 7 days (--days <n>, or "retention_days" in project/muster.json): cleanup says what it would remove and removes nothing; cleanup --yes does it and lists them in runs/cleanup-log.md. A run with uncommitted work, with commits that are on no remote, or with something still on its started list is kept and named. An old run that was never closed is named (--stale removes those too), and so is a folder under runs/ that is not a run',
+    'backlog' => 'what a task saw and did not do, kept in project/backlog.json and committed with the workspace: backlog add "<what>" [--kind bug|idea|lead|note|security] [--where <file>:<line>] [--from <slug>]; backlog import <slug> takes what a run recorded outside its edge (muster outside); backlog list [--all]; backlog done <id> --reason "<why>"',
+    'known' => 'what is already decided, settled in an issue or not a bug, read before a finding is filed: known add "<what>" --kind decided|settled|not-a-bug|not-filed --source "<where>"; known check "<the candidate, one line>" looks through project/known.json and the decision ledger and exits 1 when an entry covers it; known list',
     'bench' => 'the standing test site of the workspace, not tied to a task, for a builder, a reviewer or a tester who needs a running product now: bench up [--php 8.3] [--from <snapshot>] starts it (the settings are "env" in project/muster.json), bench reset brings it back to the snapshot it was started from in seconds (or installs it fresh), bench status says whether it runs, since when, from which snapshot, and what it cannot do ("env": {"bench": {"cannot": ["..."]}}), bench down removes it',
     'handover' => 'what a builder hands to review, and the gate looks for: handover <slug> writes runs/<run>/handover.md (used on the running product, with proof in the run folder or "not possible: <why>"; the test seen failing without the code; the builder\'s own read of the diff; the checks) and says what is still missing; handover <slug> --back "<why>" records a build the reviewer sent back unreviewed. muster gate --task stays closed above a trivial task until it is complete ("handover": "off" in project/muster.json switches it off)',
     'round' => 'count a task\'s review rounds and fix passes: round <slug> review|fix. After the first fix pass only blockers and majors go back to the builder; a fix pass past the limit (2; "fix_passes" in project/muster.json) is refused until the developer said so: --allowed "<their word>". The panel and the report show the count',
@@ -103,6 +107,7 @@ require_once __DIR__ . '/rules.php';
 require_once __DIR__ . '/loop.php';
 require_once __DIR__ . '/judge.php';
 require_once __DIR__ . '/bench.php';
+require_once __DIR__ . '/house.php';
 
 class Stop extends \Exception
 {
@@ -171,7 +176,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'answered', 'for', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff', 'retired'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff', 'retired', 'stale'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -882,7 +887,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep', 'rule', 'round', 'outside', 'judge', 'handover', 'bench'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep', 'rule', 'round', 'outside', 'judge', 'handover', 'bench', 'started', 'cleanup', 'backlog', 'known'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -909,6 +914,14 @@ function main(array $argv): int
                 return cmd_rule($opts);
             case 'judge':
                 return cmd_judge($opts);
+            case 'started':
+                return cmd_started($opts);
+            case 'cleanup':
+                return cmd_cleanup($opts);
+            case 'backlog':
+                return cmd_backlog($opts);
+            case 'known':
+                return cmd_known($opts);
             case 'bench':
                 return cmd_bench($opts);
             case 'handover':

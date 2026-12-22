@@ -67,6 +67,13 @@ differ, the project wins. This skill names a practice key and no value of its ow
 7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
    screenshot or the output.
 
+## Known before "bug"
+
+Before a candidate becomes a finding, check that it is not already known: `muster known check "<the candidate,
+one line>"` reads what the project recorded as decided, settled in an issue or not a bug, and the decision
+ledger; then search the tracker. A candidate that an entry covers is reported as known, with the entry, never
+as a new bug.
+
 ## The bench
 
 When the task has no site of its own and the change does not need one, use the workspace's standing bench
