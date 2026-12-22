@@ -168,6 +168,12 @@ A value is refused without a source that can be checked: a file and line that ex
 gets one answer. Do not copy a core skill into `project/skills/` to change one of these: a copy stops
 receiving Muster's updates.
 
+**What this project adds to a skill** goes in `project/skills/<name>.add.md`: a rule for one step, the
+project's own must-checks, what to read first. `muster update` appends it to that skill for every tool, under
+"In this project", where it wins over the text above it. The core skill keeps updating and the file stays
+yours. `muster skill list` shows which skills carry one. Replacing a skill whole
+(`project/skills/<name>/SKILL.md`) is the last resort, for a procedure that really differs: `muster status`
+counts the replaced ones and says how many are behind the core.
 `muster read` does the reading alone, in the background and without questions, and leaves a list to
 confirm (`muster read status`). Use it to read a project again after it changed a lot.
 
@@ -453,11 +459,17 @@ What you look at instead of asking "where are we": `muster panel`.
 | When | Command |
 |---|---|
 | After updating Muster | `muster update` in each workspace (`--check` shows what would change) |
+| Before you trust an update | `muster update --diff` shows each file's change and writes nothing. For a file you edited by hand it shows how yours differs from the core's copy |
+| A generated file is yours now (the panel, a role file) | `muster keep <path or pattern>`: no update writes it again, not even with `--force`. `muster keep` lists them |
+| You want one file from an update, not all | `muster update <path>` |
+| You do not want one of Muster's hooks | `"hooks": {"claude": {"stop": false}}` in `project/muster.json` (`pre`, `tool`, `stop`; `false` for a whole tool). Update takes it out and never writes it back. `muster doors` says when the hook that stops a one-way door is off |
 | `muster update` says BEHIND for a skill | Your `project/skills/<name>` replaces a core skill that changed. Compare the two, take over what applies, then `muster skill compared <name>` |
 | A repo changed a lot | "update the card for <repo>", then `muster scan` |
 | Before a release, or on a schedule | `muster secrets scan`, `muster audit leads <repo>`, `muster audit deps <repo>` |
 | The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
+| You corrected the tool on how this project works | `muster rule add "<the rule>" --for all\|role:<name>\|skill:<name>\|repo:<name> --source "developer, <date>"`. One sentence, one home (`project/rules.json`), written only into what that reader loads: the role's file, the skill, or the Muster block of `AGENTS.md` for `all`. Not into a tool's own memory, which no other tool or role sees |
+| The rules have grown | `muster rule check`: a reader whose rules pass the limit, two rules that say nearly the same, a path that is gone, a rule also written out by hand in `project/rules.md` or `AGENTS.md`. `muster rule retire <id> --reason "<why>"` takes one out and keeps the reason |
 | You corrected the tool on the same thing again | The tool logs it (`--kind correction`); the second time it must write a check that fails on it |
 | An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |
 | A feature that is a journey needs showing | "record the journey" (the `record-journey` skill), then `muster video <slug>`; the film is `runs/<run>/video/film.mp4` and on the report page |

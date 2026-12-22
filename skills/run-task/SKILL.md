@@ -74,8 +74,9 @@ always gets the separate review, at any size.
 - **Logs go to files.** Read the summary line and the failures, not the stream.
 - **Keep the panel current.** At the start, `muster step <slug> "<step>" --item "<label>"` for each task
   of the brief; at each step change, `muster step <slug> "<step>" --at <n>`; when something needs the
-  developer's word (a question, an open pull request), `--waiting "<line>"`, and `--no-waiting` once they
-  answered; `--done` at the end. The developer reads the panel instead of asking.
+  developer's word (a question, an open pull request), `--waiting "<line>"`, and
+  `--answered "<line or its number>"` for each one they answered (`--no-waiting` clears them all, so only
+  once all are answered); `--done` at the end. The developer reads the panel instead of asking.
 - **You plan, dispatch and read results; the build role builds.** `muster run <slug>` prints who builds a
   task of its size in this project. You build a trivial task yourself. A small one goes to the build role,
   on the model the project set for it, unless `project/muster.json` says `"main_builds": "small"`. Building

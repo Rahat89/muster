@@ -3768,6 +3768,208 @@ $rlocal(['enabled' => false]);
 [$code, $out] = muster($core, $rws, 'check', 'acme-booking');
 check('"enabled": false means local, with no word about a server', $code === 0 && !preg_match('/build-box/', $out) && str_contains($rlog('suite'), "suite-in $rreal"), $out);
 
+echo "issue 95: a project adds to a core skill without replacing it\n";
+$acore = fresh_core('core-addenda');
+$aws = "$tmp/ws-addenda";
+mkdir($aws);
+muster($acore, $aws, 'init', '--name', 'addenda', '--repo', $repoA, '--tool', 'claude', '--tool', 'codex');
+put("$aws/project/skills/shared.add.md", "Before step 1, read `project/contract.md`.\n\n## Our must-checks\n\n- PHP 8.1 and 8.4.\n");
+[$code, $out] = muster($acore, $aws, 'update');
+$gen = (string) @file_get_contents("$aws/.claude/skills/shared/SKILL.md");
+check('update writes the project\'s addendum into the generated skill, after the core text', $code === 0 && ($p1 = strpos($gen, 'the core\'s copy')) !== false && ($p2 = strpos($gen, 'Before step 1, read `project/contract.md`.')) !== false && $p2 > $p1, $out . $gen);
+check('under a heading that says it is the project\'s and that it wins', (bool) preg_match('/^## In this project\n.*project\/skills\/shared\.add\.md.*wins/ms', $gen), $gen);
+check('the skill keeps its own front matter, so the tool still finds it by name', str_starts_with($gen, "---\nname: shared\n"), $gen);
+check('every tool of the workspace gets it', str_contains((string) @file_get_contents("$aws/.agents/skills/shared/SKILL.md"), 'Before step 1, read'), '');
+check('a skill with no addendum is written as the core has it', (string) @file_get_contents("$aws/.claude/skills/core-only/SKILL.md") === (string) file_get_contents("$acore/skills/core-only/SKILL.md"), '');
+put("$acore/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe core's copy, version two\n");
+[$code, $out] = muster($acore, $aws, 'update');
+$gen = (string) @file_get_contents("$aws/.claude/skills/shared/SKILL.md");
+check('a change to the core skill reaches the workspace with the addendum still there', $code === 0 && str_contains($gen, 'version two') && str_contains($gen, 'Before step 1, read') && !str_contains($out, 'BEHIND') && !str_contains($out, 'override'), $out . $gen);
+check('the addendum file itself is never touched', (string) file_get_contents("$aws/project/skills/shared.add.md") === "Before step 1, read `project/contract.md`.\n\n## Our must-checks\n\n- PHP 8.1 and 8.4.\n");
+[$code, $out] = muster($acore, $aws, 'skill', 'list');
+check('skill list says which skills carry a project addendum, and its size', (bool) preg_match('/^shared\s+core \+ project addendum \(\d+ lines\)/m', $out) && (bool) preg_match('/^core-only\s+core\s/m', $out), $out);
+put("$aws/project/skills/no-such-skill.add.md", "x\n");
+[$code, $out] = muster($acore, $aws, 'update');
+check('an addendum for a skill that does not exist is named, not dropped in silence', (bool) preg_match('/no-such-skill\.add\.md.*no skill/i', $out), $out);
+unlink("$aws/project/skills/no-such-skill.add.md");
+put("$aws/project/skills/shared/SKILL.md", "---\nname: shared\ndescription: the project's whole copy\n---\nours\n");
+[$code, $out] = muster($acore, $aws, 'update');
+$gen = (string) @file_get_contents("$aws/.claude/skills/shared/SKILL.md");
+check('a project that replaces the skill whole still can, and its addendum is added to its own copy', str_contains($gen, "ours\n") && str_contains($gen, 'Before step 1, read') && str_contains($out, 'override'), $out . $gen);
+[$code, $out] = muster($acore, $aws, 'status');
+check('status says how many skills are replaced whole and how many carry an addendum', (bool) preg_match('/Skills:.*1 replaced whole.*1 with a project addendum/', $out), $out);
+check('the guide says an addendum comes before a whole copy', (bool) preg_match('/\.add\.md/', (string) file_get_contents("$root/docs/GUIDE.md")), '');
+
+echo "issue 96: an update a workspace can live with: kept files, hooks switched off, the difference first, one file at a time\n";
+$ucore = fresh_core('core-safe-update');
+$uws = "$tmp/ws-safe-update";
+mkdir($uws);
+muster($ucore, $uws, 'init', '--name', 'safeupdate', '--repo', $repoA, '--tool', 'claude', '--tool', 'codex');
+$um = fn (string ...$a) => muster($ucore, $uws, ...$a);
+$ucfg = fn () => json_decode((string) file_get_contents("$uws/project/muster.json"), true);
+$uset = function (callable $change) use ($uws, $ucfg) {
+    $c = $ucfg();
+    $change($c);
+    if (empty($c['roles'])) {
+        $c['roles'] = new stdClass();
+    }
+    file_put_contents("$uws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$panel = "$uws/.claude/skills/muster-panel/hooks/register.tsx";
+$shared = "$uws/.claude/skills/shared/SKILL.md";
+
+// A file the project made its own.
+[$code, $out] = $um('keep', '.claude/skills/muster-panel/*');
+check('muster keep records a path or pattern in the project file', $code === 0 && in_array('.claude/skills/muster-panel/*', $ucfg()['keep'] ?? [], true), $out);
+file_put_contents($panel, "// the project's own panel\n");
+put("$ucore/templates/panel/claude/hooks/register.tsx", "// the core's panel, changed\n");
+put("$ucore/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe core's copy, version two\n");
+[$code, $out] = $um('update', '--force');
+check('a kept file survives update --force, and the update says it was kept', $code === 0 && file_get_contents($panel) === "// the project's own panel\n" && (bool) preg_match('~^kept\s+\.claude/skills/muster-panel/hooks/register\.tsx.*"keep"~m', $out), $out);
+check('while the rest is still updated', str_contains((string) file_get_contents($shared), 'version two'), $out);
+[$code, $out] = $um('update', '--check');
+check('and a second update has nothing to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
+[$code, $out] = $um('keep');
+check('muster keep with no path lists what is kept', $code === 0 && str_contains($out, '.claude/skills/muster-panel/*'), $out);
+[$code, $out] = $um('keep', '../outside');
+check('a path outside the workspace is refused', $code === 2, $out);
+[$code, $out] = $um('keep', '.claude/skills/muster-panel/*', '--remove');
+check('muster keep --remove gives a path back to Muster', $code === 0 && !in_array('.claude/skills/muster-panel/*', $ucfg()['keep'] ?? [], true), $out);
+$um('update', '--force');
+
+// The difference, before anything is written.
+put("$ucore/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe core's copy, version three\n");
+$before = (string) file_get_contents($shared);
+[$code, $out] = $um('update', '--diff');
+check('update --diff shows each file\'s change and writes nothing', $code === 0 && (bool) preg_match('/^-the core\'s copy, version two$/m', $out) && (bool) preg_match('/^\+the core\'s copy, version three$/m', $out) && file_get_contents($shared) === $before && str_contains($out, 'Nothing was written'), $out);
+file_put_contents("$uws/.claude/skills/core-only/SKILL.md", "---\nname: core-only\ndescription: test skill\n---\nedited by hand here\n");
+[$code, $out] = $um('update', '--diff');
+check('for a file edited by hand, --diff shows how it differs from the core\'s copy', (bool) preg_match('~kept\s+\.claude/skills/core-only/SKILL\.md~', $out) && (bool) preg_match('/^[-+]edited by hand here$/m', $out) && (bool) preg_match('/^[-+]core text v1$/m', $out), $out);
+check('and says how to make the file the project\'s own for good', str_contains($out, 'muster keep .claude/skills/core-only/SKILL.md'), $out);
+
+// One file at a time.
+[$code, $out] = $um('update', '.claude/skills/shared/SKILL.md');
+check('update <path> writes only that file', $code === 0 && str_contains((string) file_get_contents($shared), 'version three') && !str_contains((string) file_get_contents("$uws/.agents/skills/shared/SKILL.md"), 'version three') && (bool) preg_match('~^updated\s+\.claude/skills/shared/SKILL\.md$~m', $out) && substr_count($out, 'updated  ') === 1, $out);
+[$code, $out] = $um('update', '--check');
+check('and the next update still knows what is left to do', (bool) preg_match('~^updated\s+\.agents/skills/shared/SKILL\.md$~m', $out), $out);
+[$code, $out] = $um('update', 'no/such/file.md');
+check('a path Muster does not generate is refused', $code === 2 && str_contains($out, 'no/such/file.md'), $out);
+$um('update');
+
+// Hooks the developer switched off stay off.
+$hookCmds = fn (string $file, string $event) => array_merge([], ...array_map(fn ($g) => array_column($g['hooks'] ?? [], 'command'), json_decode((string) @file_get_contents("$uws/$file"), true)['hooks'][$event] ?? []));
+check('before: both tools have Muster\'s three hooks', in_array('muster hook stop --tool claude', $hookCmds('.claude/settings.json', 'Stop'), true) && in_array('muster hook pre --tool codex', $hookCmds('.codex/hooks.json', 'PreToolUse'), true));
+$uset(function (&$c) { $c['hooks'] = ['claude' => ['stop' => false, 'tool' => false]]; });
+[$code, $out] = $um('update');
+check('a hook switched off for one tool is removed by update, and the others stay', $code === 0 && !in_array('muster hook stop --tool claude', $hookCmds('.claude/settings.json', 'Stop'), true) && !in_array('muster hook tool --tool claude', $hookCmds('.claude/settings.json', 'PostToolUse'), true)
+    && in_array('muster hook pre --tool claude', $hookCmds('.claude/settings.json', 'PreToolUse'), true) && in_array('muster hook stop --tool codex', $hookCmds('.codex/hooks.json', 'Stop'), true), $out . @file_get_contents("$uws/.claude/settings.json"));
+$uset(function (&$c) { $c['hooks'] = ['claude' => false]; });
+[$code, $out] = $um('update');
+[$code2, $out2] = $um('update', '--check');
+check('"hooks": {"claude": false} removes all of them for that tool, and update never writes them back', $code === 0 && $hookCmds('.claude/settings.json', 'PreToolUse') === [] && !preg_match('~settings\.json~', $out2) && in_array('muster hook pre --tool codex', $hookCmds('.codex/hooks.json', 'PreToolUse'), true), $out . $out2);
+[$code, $out] = $um('role', 'add', 'review');
+check('nor does any other command that writes the generated files', $hookCmds('.claude/settings.json', 'Stop') === [] && is_file("$uws/.claude/agents/review.md"), $out);
+[$code, $out] = $um('doors');
+check('doors says when the hook that stops a one-way door is switched off for a tool', $code === 0 && (bool) preg_match('/claude.*switched off/i', $out), $out);
+$uset(function (&$c) { $c['hooks'] = ['claude' => ['halt' => false]]; });
+[$code, $out] = $um('update');
+check('an unknown hook name in the project file is named', (bool) preg_match('/halt.*(pre, tool|not a hook)/i', $out), $out);
+
+echo "issue 103: finding names its report when two share a role; one waiting line is closed at a time\n";
+$bws = "$tmp/ws-bugs";
+mkdir($bws);
+muster($core, $bws, 'init', '--name', 'bugs', '--repo', $repoA);
+muster($core, $bws, 'run', 'two-rounds', '--repo', 'acme-booking');
+$bdir = glob("$bws/runs/*-two-rounds")[0];
+put("$bdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'findings' => [['severity' => 'major', 'title' => 'Round one, first'], ['severity' => 'minor', 'title' => 'Round one, second']]]));
+put("$bdir/reports/review-round-2.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'findings' => [['severity' => 'major', 'title' => 'Round two, first']]]));
+$bread = fn (string $file) => json_decode((string) file_get_contents("$bdir/reports/$file"), true)['findings'];
+[$code, $out] = muster($core, $bws, 'finding', 'two-rounds', 'review', '1', 'fixed');
+check('finding by a role that two report files share is refused, with the files to choose from', $code === 2 && str_contains($out, 'review.json') && str_contains($out, 'review-round-2.json') && !isset($bread('review.json')[0]['status']) && !isset($bread('review-round-2.json')[0]['status']), $out);
+[$code, $out] = muster($core, $bws, 'finding', 'two-rounds', 'review-round-2', '1', 'fixed');
+check('finding takes the report file\'s name and marks the finding in that file', $code === 0 && ($bread('review-round-2.json')[0]['status'] ?? null) === 'fixed' && !isset($bread('review.json')[0]['status']) && str_contains($out, 'Round two, first'), $out);
+[$code, $out] = muster($core, $bws, 'finding', 'two-rounds', 'review.json', '2', 'accepted', '--reason', 'cosmetic');
+check('with or without .json', $code === 0 && ($bread('review.json')[1]['status'] ?? null) === 'accepted', $out);
+put("$bdir/reports/qa.json", json_encode(['role' => 'qa-acme', 'verdict' => 'pass', 'findings' => [['severity' => 'minor', 'title' => 'From QA']]]));
+[$code, $out] = muster($core, $bws, 'finding', 'two-rounds', 'qa-acme', '1', 'fixed');
+check('a role that one file has still works by its name', $code === 0 && ($bread('qa.json')[0]['status'] ?? null) === 'fixed', $out);
+
+muster($core, $bws, 'step', 'two-rounds', 'Asking', '--waiting', 'Which wording for the notice?', '--waiting', 'May the migration drop the old column?');
+$brun = fn () => json_decode((string) file_get_contents("$bdir/run.json"), true);
+[$code, $out] = muster($core, $bws, 'step', 'two-rounds', '--answered', '1');
+check('step --answered <number> closes one waiting line and keeps the others', $code === 0 && ($brun()['waiting'] ?? null) === ['May the migration drop the old column?'], $out . json_encode($brun()['waiting'] ?? null));
+muster($core, $bws, 'step', 'two-rounds', '--waiting', 'Which wording for the notice?');
+[$code, $out] = muster($core, $bws, 'step', 'two-rounds', '--answered', 'May the migration drop the old column?');
+check('or by its text', $code === 0 && ($brun()['waiting'] ?? null) === ['Which wording for the notice?'], $out);
+[$code, $out] = muster($core, $bws, 'step', 'two-rounds', '--answered', '7');
+check('a number or text that names no waiting line is refused, with the lines that wait', $code === 2 && str_contains($out, 'Which wording for the notice?'), $out);
+muster($core, $bws, 'step', 'two-rounds', '--waiting', 'A second question');
+[$code, $out] = muster($core, $bws, 'step', 'two-rounds', 'Going on', '--no-waiting');
+check('--no-waiting says how many lines it cleared, and which', $code === 0 && ($brun()['waiting'] ?? null) === [] && (bool) preg_match('/cleared 2 waiting/i', $out) && str_contains($out, 'A second question'), $out);
+check('the instructions tell a tool to close the line that was answered', str_contains((string) file_get_contents("$bws/AGENTS.md"), '--answered'), '');
+
+echo "issue 104: a correction has one home, and reaches the role or skill it is for\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$lcore = fresh_core('core-rules');
+$lws = "$tmp/ws-rules";
+mkdir($lws);
+muster($lcore, $lws, 'init', '--name', 'rules', '--repo', $repoA, '--tool', 'claude', '--tool', 'codex');
+$lm = fn (string ...$a) => muster($lcore, $lws, ...$a);
+$lm('role', 'add', 'review');
+$lm('role', 'add', 'build', '--repo', 'acme-booking');
+$lm('role', 'add', 'qa', '--repo', 'acme-booking');
+$lfile = fn (string $rel): string => (string) @file_get_contents("$lws/$rel");
+$lrules = fn () => json_decode((string) @file_get_contents("$lws/project/rules.json"), true)['rules'] ?? [];
+
+[$code, $out] = $lm('rule', 'add', 'A verdict is given only after every must-check of the test plan has a result.', '--for', 'role:review', '--source', 'developer, 2026-12-14');
+check('rule add records a dated, sourced rule with an id', $code === 0 && ($lrules()[0]['id'] ?? null) === 'R1' && ($lrules()[0]['for'] ?? null) === ['role:review'] && ($lrules()[0]['source'] ?? null) === 'developer, 2026-12-14' && ($lrules()[0]['date'] ?? null) === date('Y-m-d') && str_contains($out, 'R1'), $out);
+check('a rule for the review role is in the review role\'s file', str_contains($lfile('.claude/agents/review.md'), 'A verdict is given only after every must-check') && str_contains($lfile('.codex/agents/review.toml'), 'A verdict is given only after every must-check'), $lfile('.claude/agents/review.md'));
+check('and in no other role file, no skill and not in the instruction file', !str_contains($lfile('.claude/agents/build-acme-booking.md'), 'must-check') && !str_contains($lfile('.claude/agents/qa-acme-booking.md'), 'must-check') && !str_contains($lfile('AGENTS.md'), 'must-check') && !str_contains($lfile('.claude/skills/shared/SKILL.md'), 'must-check'), '');
+[$code, $out] = $lm('rule', 'add', 'A service of the workspace never takes a default port.', '--for', 'all', '--source', 'developer, 2026-12-09');
+check('a rule for all is in the instruction file, inside the Muster block, with its id', $code === 0 && (bool) preg_match('/muster:begin.*R2.*never takes a default port.*muster:end/s', $lfile('AGENTS.md')), $lfile('AGENTS.md'));
+[$code, $out] = $lm('rule', 'add', 'Read `project/contract.md` before step 1.', '--for', 'skill:shared', '--source', 'lessons/2026-12-18.md');
+check('a rule for a skill is in that skill, for every tool, and in no other', $code === 0 && str_contains($lfile('.claude/skills/shared/SKILL.md'), 'Read `project/contract.md` before step 1.') && str_contains($lfile('.agents/skills/shared/SKILL.md'), 'Read `project/contract.md`') && !str_contains($lfile('.claude/skills/core-only/SKILL.md'), 'contract.md'), $lfile('.claude/skills/shared/SKILL.md'));
+[$code, $out] = $lm('rule', 'add', 'One commit holds the code and its tests.', '--for', 'repo:acme-booking', '--source', 'repos/acme-booking/CLAUDE.md:1');
+check('a rule for a repo is in the files of that repo\'s roles', $code === 0 && str_contains($lfile('.claude/agents/build-acme-booking.md'), 'One commit holds the code and its tests.') && str_contains($lfile('.claude/agents/qa-acme-booking.md'), 'One commit holds') && !str_contains($lfile('.claude/agents/review.md'), 'One commit holds'), $out);
+[$code, $out] = $lm('rule', 'add', 'x', '--for', 'role:nobody', '--source', 'developer');
+check('a rule for a role, skill or repo that does not exist is refused, with what exists', $code === 2 && str_contains($out, 'review') && count($lrules()) === 4, $out);
+[$code, $out] = $lm('rule', 'add', 'No source here.', '--for', 'all');
+check('a rule with no source is refused', $code === 2 && str_contains($out, '--source'), $out);
+[$code, $out] = $lm('rule', 'list');
+check('rule list shows each rule with its id, who it is for and its source', $code === 0 && (bool) preg_match('/^R1\s+role:review\s/m', $out) && (bool) preg_match('/^R2\s+all\s/m', $out) && str_contains($out, 'developer, 2026-12-14'), $out);
+[$code, $out] = $lm('rule', 'list', '--for', 'role:review');
+check('rule list --for names what one role reads: its own rules and the ones for all', (bool) preg_match('/^R1\s/m', $out) && (bool) preg_match('/^R2\s/m', $out) && !preg_match('/^R3\s/m', $out) && !preg_match('/^R4\s/m', $out), $out);
+
+[$code, $out] = $lm('rule', 'retire', 'R1');
+check('retiring a rule needs the reason', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = $lm('rule', 'retire', 'R1', '--reason', 'the gate now refuses a verdict with a must-check open');
+check('a retired rule leaves the role file and stays on record with the reason', $code === 0 && !str_contains($lfile('.claude/agents/review.md'), 'must-check') && ($lrules()[0]['retired']['reason'] ?? null) === 'the gate now refuses a verdict with a must-check open', $out);
+[$code, $out] = $lm('rule', 'list');
+[$code2, $out2] = $lm('rule', 'list', '--retired');
+check('rule list leaves retired rules out, and --retired shows them', !preg_match('/^R1\s/m', $out) && (bool) preg_match('/^R1\s.*retired/m', $out2), $out . $out2);
+
+put("$lws/project/contract.md", "# Contract\n");
+[$code, $out] = $lm('rule', 'check');
+check('rule check passes a small, clean rule set', $code === 0 && (bool) preg_match('/3 rules/', $out), $out);
+$lm('rule', 'add', 'A service of the workspace never takes a default port of the machine.', '--for', 'role:review', '--source', 'developer, 2026-12-20');
+$lm('rule', 'add', 'Read `project/gone/missing.md` first.', '--for', 'all', '--source', 'developer');
+put("$lws/project/rules.md", "# Project rules\n\n- A service of the workspace never takes a default port.\n");
+[$code, $out] = $lm('rule', 'check');
+check('rule check names two rules that say nearly the same', $code === 1 && (bool) preg_match('/R2 and R5 say nearly the same/', $out), $out);
+check('a path in a rule that is gone', (bool) preg_match('~R6.*project/gone/missing\.md.*not there~', $out), $out);
+check('and a rule that is also written in the rules file or the instruction file', (bool) preg_match('~R2.*also in project/rules\.md~', $out), $out);
+$lset = json_decode((string) file_get_contents("$lws/project/muster.json"), true);
+$lset['rules'] = ['max_words' => 12];
+file_put_contents("$lws/project/muster.json", json_encode($lset, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $lm('rule', 'check');
+check('and a reader whose rules pass the limit, with the count', (bool) preg_match('/every session reads \d+ words of rules, past the limit of 12/', $out), $out);
+check('the instructions say a correction is recorded in the workspace, not in a tool\'s memory', (bool) preg_match('/muster rule add/', $lfile('AGENTS.md')) && (bool) preg_match('/memory/', $lfile('AGENTS.md')), '');
+check('the instructions say to explain with a scenario, told as a story, when the developer asks for an explanation', (bool) preg_match('/asks you to explain.*scenario.*story/s', $lfile('AGENTS.md')) && (bool) preg_match('/asks you to explain.*scenario.*story/s', (string) file_get_contents("$lcore/templates/workspace/AGENTS.vigilant.md")), '');
+[$code, $out] = $lm('update', '--check');
+check('after all of it, an update has nothing left to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

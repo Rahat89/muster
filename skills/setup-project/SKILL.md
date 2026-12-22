@@ -204,6 +204,8 @@ added or turned down by the developer with a reason, so nothing is left out by s
    (`muster practice`) with each source. A value the repos do not settle is asked, once, in one question
    for all of them; what the developer keeps as Muster's default is recorded with `muster practice keep`.
    Never keep a default for them. The role files carry these values from then on.
+   What the project adds to a core skill (a rule for one step, its own must-checks, what to read first) goes
+   in `project/skills/<name>.add.md`, which `muster update` appends to that skill for every tool.
    **Never copy a core skill into `project/skills/` to change such a value**: a copy stops receiving the
    core's changes (`muster update` then reports it as an override, and as BEHIND once the core's copy
    changes). A project copy of a core skill is for a procedure that really differs, on the developer's

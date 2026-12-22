@@ -25,7 +25,9 @@ const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) 
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
     'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
-    'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
+    'update' => 'rewrite what Muster generated in this workspace from the installed core: --check (what would change, nothing written), --diff (the same with each file\'s difference; for a file edited by hand, how it differs from the core\'s copy), --force (also write files edited by hand), update <path or pattern>... (only those files), --dir. A path under "keep" in project/muster.json is never written, forced or not. A hook is switched off under "hooks": false for every tool, {"claude": false} for one tool, {"claude": {"stop": false}} for one hook (pre, tool, stop); update takes it out and does not write it back',
+    'rule' => 'the project\'s rules, one home for a correction: rule add "<the rule, one sentence>" --for all|role:<name>|skill:<name>|repo:<name> (repeat --for) --source "<developer, date | a lesson file | file:line>" records it in project/rules.json and writes it only into what that reader loads (the Muster block of AGENTS.md for all, the role\'s file, the skill, the files of a repo\'s roles); rule list [--for <reader>] [--retired]; rule retire <id> --reason "<why>" takes it out and keeps the reason; rule check names a reader whose rules pass the limit ("rules": {"max_words": <n>} in project/muster.json, 400 by default), two rules that say nearly the same, a path that is gone, and a rule that is also written out by hand in project/rules.md or AGENTS.md',
+    'keep' => 'the generated files this project made its own, which update never writes: keep lists them, keep <path or pattern> adds one, keep <path> --remove gives it back',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
@@ -34,7 +36,7 @@ const COMMANDS = [
     'check' => 'run a repo\'s check set, one line per gate and one overall line, logs in files: check [<repo>] [--level quick|fast|full] [--task <slug>] [--run <slug>] [--dir-repo <folder>] [--php 8.3|--all-php] [--on auto|remote|local] [--dry-run]; check status <repo> [--level full] says whether a pass exists at HEAD; check verify finds gates whose script is gone; check baseline <repo> <gate> --match "<pattern>" stores a count for a gate that is already red; check time <repo> [<gate>] runs each gate once and writes its "timeout" (three times the measured run, never under a minute); check baseline <repo> <gate> --match "<pattern>" [--from-log] records how many findings a gate that is already red has (--from-log counts from the last log and does not run it again); a gate with "lock": "<name>" never runs at the same time as another gate with that lock, and check hold <lock> -- <command> runs a command by hand under the same lock (a suite on the shared test database), waiting when a check holds it. --run <slug> keeps the logs in that run\'s folder and, when the run has its own checkout of the repo (muster work), checks that checkout; the RESULT line names the commit and, outside the main checkout, the folder. A gate with a baseline fails when its command exits with an error and no finding matched: the baseline excuses counted findings, not a run that never started',
     'run' => 'create the run folder for a task, with its brief, and record what the task touches: run <slug> [--repo <repo>]... [--size trivial|small|standard|large] [--type fix|change|feature|refactor] [--risky]; it prints who builds and each role with the model and effort for a task of that size; run <slug> --allow <role> records the developer\'s word for a role that asks first',
     'report' => 'build a run\'s report page from its report files and print the decision and the page\'s address: report <slug> [--plain "<what was found, in plain words>"]. Screenshots named in a report file ("shots") are shown in the page. A finding has a severity (blocker, major, minor, low, note), may have a "kind" (one short word, shown on the page and counted in the open ones), and a project adds its own words under "report" in project/muster.json: "severities" and "statuses" as [{"name": "<word>", "blocks": true|false}], "kinds" as a list. With no run: the index of every run (runs/index.html). The page server is started when it is not running',
-    'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>] (and the project\'s own closing statuses); or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
+    'finding' => 'change one finding\'s status in a run\'s report, with who decided and why: finding <slug> <role or report file> <number> <open|fixed|accepted|wontfix> --reason "<why>" [--by <who>] (and the project\'s own closing statuses); or record a verifier\'s verdict on it: finding <slug> <role> <number> <confirmed|narrower|refuted|split|owner-call> --by <another role> --reason "<proof>"',
     'env' => 'the test site for a run: env up <slug> [--php 8.3|--all-php] [--dry-run], env wp <slug> -- <wp-cli arguments>, env exec <slug> -- <command>, env login <slug> [--role editor], env mail <slug>, env reset|logs|down <slug>, env down --all, env list, env doctor. Ready sites: env snapshot <slug> <name> saves a WordPress site\'s database, uploads and access file with the commit of each repo; env restore <slug> <name> brings them back in seconds and warns when the code moved; env up <slug> --from <name> starts a new site from one; env snapshots lists them; env prepare <name> builds a site the project file defines under "prepared" (setup lines, test users, an own script) and snapshots it; env up <slug> --multisite off|subdirectory|subdomain gives one run a network. The site\'s settings are "env" in project/muster.json; every key is described in docs/ENV.md of Muster, and env doctor checks the machine and the settings before the first task',
     'kit' => 'the browser kit of this workspace: kit says whether Node, the kit and a headless browser are there; kit install puts the one package it needs (playwright-core) in runs/kit, and downloads no browser',
     'shot' => 'screenshots of a run\'s test site, headless: shot <slug> [--role <role>] [--width <pixels>]... [--wait <seconds before the sign-in is sent>] [--signed-out] <name>=<path>... A path is under wp-admin unless it starts with a slash. It signs in with the user muster env login made (the password is read from the access file and never printed), saves runs/<run>/shots/<name>-<width>.png, prints one line per screenshot (HTTP status, title, console errors) and writes the report entries to shots/shots.json. Exit 1 on a status of 400 or more. Only an address on this machine is accepted',
@@ -56,7 +58,7 @@ const COMMANDS = [
     'page' => 'turn a Markdown file of the workspace into a page beside it: page <file.md>',
     'link' => 'the address of a page, an image, a film or a Markdown file under runs/ or project/, as one line to click: link <path>',
     'serve' => 'serve the workspace\'s pages to this machine, so a page has an address to click: serve [--port N] in the foreground; serve status; serve stop (the server a report started). A Markdown file is served as a page, ?raw gives the file',
-    'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --no-waiting; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
+    'step' => 'record what a task is doing now, for the panel: step <slug> "<what is happening now>" [--item "<label>"]... sets the checklist, --at <n> marks the item in work, --done, --waiting "<what waits on the developer>", --answered "<waiting line or its number>" closes the one they answered, --no-waiting clears every waiting line and says which; --built-by <role|main> records who built, which the gate needs to tell a review from the builder\'s own',
     'panel' => 'the developer\'s overview: the current task and its step, what waits on them, checks, test sites, other tasks, repos. A live view in a terminal; panel --once prints it once; panel --json is the one source every view reads: [--task <slug>] [--session <id>] [--every <seconds>] [--merged] [--fresh]. With --session the panel shows that session\'s own task, or none when the session has not started or touched one; with no session, the task whose step was written last. Tasks marked done are counted, not listed. A polled load (--session, or the live view) reuses the repos another load read in the last seconds ("panel": {"share_seconds": <n>} in project/muster.json, 0 turns it off) and --fresh reads them again; --json says which other tasks are merged only with --merged',
     'setup' => 'the setup-project skill\'s tools, and the state of the setup: setup status; setup branches <repo> [--json] [--all] (the default first, the usual ones, then the newest); setup branch <repo> <branch> (check it out and record it as the base); setup needs [<repo>] [--json] (what each repo needs from the machine, read from its own files; it warns when a container named <project>-<service> publishes a service\'s default port on this machine, which belongs to the developer\'s other projects); setup fleet [--json] (the roles proposed for this project, each added, turned down or missing; --skip <name> --reason "<why>" turns one down); setup aim "<the first aim of the project, in the developer\'s words>" (every role file carries it); setup bench (the state of the bench: the test site, a headless browser, each repo\'s own start line); setup bench run (starts the test site once and stops it, looks for a headless browser, records both); setup bench record <part> ok|failed|not-available --note "<what was seen>"; setup done (refused while the bench was never tried, while a repo has no working branch, no card, no saved checks or no full pass of them at its commit, while a proposed role is neither added nor turned down, or a role follows a skill the workspace lacks); setup accept checks:<repo>|pass:<repo>|role:<name> --reason "<why>" (the developer goes on without that one). No task starts while the setup is pending',
     'read' => 'have a coding tool read the project in the background and write the cards into project/: read (start; --tool claude|codex, --model <id>), read status, read stop, read first-check (install and first full check, in the background too). No task starts while a reading runs, nor before one is done where the workspace asks for it',
@@ -66,7 +68,7 @@ const COMMANDS = [
     'hook' => 'called by a coding tool\'s own hooks (written by `muster update`): hook pre|tool|stop --tool <tool>',
     'task' => 'task list shows the open tasks and marks the ones whose branch is merged; task close <slug> stops its test sites, removes its checkouts that are clean and merged (--remove-work: clean, merged or not) and marks it closed; task sweep closes every merged, clean task ("cleanup": "auto" in project/muster.json does that whenever a task starts or the list is shown)',
     'pattern' => 'the log of repeated work: pattern add <key> "<what was done>" [--repo <repo>] [--kind defect|correction], pattern check <key> --guard "<test or gate>" --failing "<line>" (a correction given twice needs a check), pattern list, pattern suggest, pattern skill <key> (writes a draft skill), pattern dismiss <key> --reason "<why>"',
-    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used; skill compared <name> records that a project skill which replaces a core skill was compared with the core\'s copy as it is now (update says BEHIND until then)',
+    'skill' => 'skill used <name> records a use; skill list shows each skill with its source and how often it was used; skill compared <name> records that a project skill which replaces a core skill was compared with the core\'s copy as it is now (update says BEHIND until then). To add a project\'s own steps to a core skill without replacing it, write them in project/skills/<name>.add.md: update appends the file to that skill for every tool, under "In this project", and the core\'s copy keeps updating',
     'secrets' => 'secrets status: the scanner and each repo\'s commit guard; secrets guard [<repo>] [--yes]: install the guard (vigilant mode offers it and installs only with --yes); secrets unguard [<repo>]: remove it; secrets scan [<repo>]: scan full git history',
     'audit' => 'audit leads <repo>: places a reviewer should look, by pattern; audit deps <repo>: dependency advisories; audit score: the rules against the planted fixture; audit record <slug> "<title>": a private finding file in the run folder; audit records <slug>: which records have a part unfilled',
     'self-update' => 'update the installed Muster core',
@@ -92,6 +94,7 @@ require_once __DIR__ . '/kit.php';
 require_once __DIR__ . '/snapshot.php';
 require_once __DIR__ . '/seams.php';
 require_once __DIR__ . '/remote.php';
+require_once __DIR__ . '/rules.php';
 
 class Stop extends \Exception
 {
@@ -159,8 +162,8 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh'];
+    $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'answered', 'for', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff', 'retired'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -297,9 +300,19 @@ function desired_files(string $ws, array $tools): array
 {
     $desired = [];
     foreach ($tools as $tool) {
+        $addenda = skill_addenda($ws);
+        $rules = all_rules($ws);
         foreach (skill_sources($ws) as $name => $dir) {
             foreach (files_in($dir) as $rel => $abs) {
-                $desired[TOOLS[$tool] . "/$name/$rel"] = (string) file_get_contents($abs);
+                $content = (string) file_get_contents($abs);
+                if ($rel === 'SKILL.md') {
+                    // What the project adds to this skill goes after the skill's own text, for every tool:
+                    // its addendum, then the rules recorded for this skill and no other.
+                    $content = isset($addenda[$name]) ? with_addendum($content, $name, $addenda[$name]) : $content;
+                    $own = rules_for($rules, "skill:$name");
+                    $content = $own ? rtrim($content) . "\n\n## This project's rules for this skill\n\nRecorded with `muster rule add`. They win over the text above.\n\n" . rule_lines($own) . "\n" : $content;
+                }
+                $desired[TOOLS[$tool] . "/$name/$rel"] = $content;
             }
         }
         $desired += role_files($ws, $tool);
@@ -317,16 +330,20 @@ function desired_files(string $ws, array $tools): array
     return $desired;
 }
 
-function agents_block(string $mode = 'setup'): string
+/** $rules: the project's rules for every session, which every tool loads with the block. */
+function agents_block(string $mode = 'setup', array $rules = []): string
 {
     $body = trim((string) file_get_contents(core_dir() . '/templates/workspace/' . ($mode === 'vigilant' ? 'AGENTS.vigilant.md' : 'AGENTS.block.md')));
+    if ($rules) {
+        $body .= "\n\n## This project's rules for every session\n\nRecorded with `muster rule add` (`muster rule list` shows who each rule is for). A rule for one role or one\nskill is in that role's file or that skill, not here.\n\n" . rule_lines($rules);
+    }
     return BLOCK_BEGIN . "\n" . $body . "\n" . BLOCK_END;
 }
 
 /** AGENTS.md with the Muster block in place; everything outside the block is the developer's. */
-function agents_with_block(?string $current, string $mode = 'setup'): string
+function agents_with_block(?string $current, string $mode = 'setup', array $rules = []): string
 {
-    $block = agents_block($mode);
+    $block = agents_block($mode, $rules);
     if ($current === null) {
         return $block . "\n\n" . (string) file_get_contents(core_dir() . '/templates/workspace/AGENTS.project.md');
     }
@@ -338,18 +355,45 @@ function agents_with_block(?string $current, string $mode = 'setup'): string
     return $block . "\n\n" . $current;
 }
 
+/** True when the project made this path its own: it matches an entry of "keep" in project/muster.json. */
+function is_kept(array $config, string $rel): bool
+{
+    foreach ((array) ($config['keep'] ?? []) as $pattern) {
+        if ($rel === $pattern || fnmatch((string) $pattern, $rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** How a file on disk differs from the content Muster would write, as a unified diff ($from and $to name the two sides). */
+function file_diff(?string $path, string $content, string $rel, string $from, string $to): string
+{
+    $new = tempnam(sys_get_temp_dir(), 'muster-diff');
+    file_put_contents($new, $content);
+    [, $diff] = run(['diff', '-u', '--label', "$rel ($from)", '--label', "$rel ($to)", $path !== null && is_file($path) ? $path : '/dev/null', $new]);
+    unlink($new);
+    return $diff;
+}
+
 /**
  * Bring the generated files in line with the core. Returns the lines to report.
  * A generated file whose content no longer matches what Muster last wrote was edited by hand:
- * it is kept and reported unless $force.
+ * it is kept and reported unless $force. A path the project keeps ("keep" in project/muster.json) is never
+ * written, forced or not. $more: 'only' => the paths to act on and no others, 'diff' => true to add each
+ * file's difference to the report (the caller passes $check with it, so nothing is written).
  */
-function sync_generated(string $ws, array $tools, bool $check, bool $force): array
+function sync_generated(string $ws, array $tools, bool $check, bool $force, array $more = []): array
 {
     $lock = read_json("$ws/muster.lock");
+    $config = read_json("$ws/project/muster.json");
     $known = $lock['generated'] ?? [];
     $desired = desired_files($ws, $tools);
     $report = [];
     $generated = [];
+    $only = $more['only'] ?? null;
+    $diff = !empty($more['diff']);
+    $chosen = fn (string $rel): bool => $only === null || in_array($rel, $only, true);
 
     foreach ($desired as $rel => $content) {
         $path = "$ws/$rel";
@@ -359,14 +403,28 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
             $generated[$rel] = $want;
             continue;
         }
-        if ($have !== null && $have !== ($known[$rel] ?? null) && !$force) {
-            $report[] = "kept     $rel (edited by hand; use --force to overwrite)";
+        if (!$chosen($rel)) {
+            if (isset($known[$rel])) {
+                $generated[$rel] = $known[$rel];
+            }
+            continue;
+        }
+        $kept = is_kept($config, $rel);
+        if ($kept || ($have !== null && $have !== ($known[$rel] ?? null) && !$force)) {
+            $report[] = $kept ? "kept     $rel (the project's own: \"keep\" in project/muster.json; give it back with: muster keep $rel --remove)"
+                : "kept     $rel (edited by hand; use --force to overwrite, muster update --diff $rel to see how it differs, or make it the project's own for good: muster keep $rel)";
+            if ($diff && $have !== null) {
+                $report[] = rtrim(file_diff($path, $content, $rel, 'here', 'what Muster would write'));
+            }
             if (isset($known[$rel])) {
                 $generated[$rel] = $known[$rel];
             }
             continue;
         }
         $report[] = ($have === null ? 'added    ' : 'updated  ') . $rel;
+        if ($diff) {
+            $report[] = rtrim(file_diff($path, $content, $rel, 'now', 'after the update'));
+        }
         if (!$check) {
             write_file($path, $content);
         }
@@ -379,6 +437,13 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
         }
         $path = "$ws/$rel";
         if (!is_file($path)) {
+            continue;
+        }
+        if (!$chosen($rel) || is_kept($config, $rel)) {
+            $generated[$rel] = $hash;
+            if ($chosen($rel)) {
+                $report[] = "kept     $rel (no longer part of Muster; the project's own: \"keep\" in project/muster.json)";
+            }
             continue;
         }
         if (hash_file('sha256', $path) !== $hash && !$force) {
@@ -397,20 +462,35 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
 
     $agentsPath = "$ws/AGENTS.md";
     $current = is_file($agentsPath) ? (string) file_get_contents($agentsPath) : null;
-    $next = agents_with_block($current, mode_of(read_json("$ws/project/muster.json")));
-    if ($next !== $current) {
-        $report[] = ($current === null ? 'added    ' : 'updated  ') . 'AGENTS.md (the Muster block)';
-        if (!$check) {
-            write_file($agentsPath, $next);
+    $next = agents_with_block($current, mode_of($config), rules_for(all_rules($ws), 'all'));
+    if ($next !== $current && $chosen('AGENTS.md')) {
+        if (is_kept($config, 'AGENTS.md')) {
+            $report[] = 'kept     AGENTS.md (the Muster block is not updated: the file is the project\'s own, "keep" in project/muster.json)';
+        } else {
+            $report[] = ($current === null ? 'added    ' : 'updated  ') . 'AGENTS.md (the Muster block)';
+            if ($diff) {
+                $report[] = rtrim(file_diff($agentsPath, $next, 'AGENTS.md', 'now', 'after the update'));
+            }
+            if (!$check) {
+                write_file($agentsPath, $next);
+            }
         }
     }
+    $badHooks = [];
     foreach (array_keys(HOOK_FILES) as $tool) {
-        $line = sync_hooks($ws, $tool, in_array($tool, $tools, true), $check);
+        // A hook the project switched off is taken out and never written back; a kept hooks file is left alone.
+        if (!$chosen(HOOK_FILES[$tool]) || is_kept($config, HOOK_FILES[$tool])) {
+            continue;
+        }
+        $line = sync_hooks($ws, $tool, in_array($tool, $tools, true) ? hooks_wanted($config, $tool, $badHooks) : false, $check);
         if ($line !== null) {
             $report[] = $line;
         }
     }
-    if (in_array('claude', $tools, true) && !is_file("$ws/CLAUDE.md")) {
+    foreach (array_unique($badHooks) as $line) {
+        $report[] = "WARN     $line";
+    }
+    if (in_array('claude', $tools, true) && !is_file("$ws/CLAUDE.md") && $only === null) {
         $report[] = 'added    CLAUDE.md';
         if (!$check) {
             write_file("$ws/CLAUDE.md", "@AGENTS.md\n");
@@ -547,20 +627,80 @@ function cmd_init(array $opts): int
     return 0;
 }
 
+/** The generated files a project made its own: update never writes them. */
+function cmd_keep(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $kept = array_values(array_map('strval', (array) ($config['keep'] ?? [])));
+    $paths = $opts['_'] ?? [];
+    if (!$paths) {
+        out($kept ? 'Kept, the project\'s own: `muster update` never writes these, with --force or without.' : 'Nothing is kept: `muster update` may write every file Muster generates here (one edited by hand only with --force).');
+        foreach ($kept as $pattern) {
+            out("  $pattern");
+        }
+        out('Keep one: muster keep <path or pattern>. Give one back: muster keep <path> --remove. How a kept file differs from the core\'s copy: muster update --diff <path>');
+        return 0;
+    }
+    foreach ($paths as $path) {
+        $path = (string) preg_replace('~^(\./)+~', '', str_starts_with((string) $path, "$ws/") ? substr((string) $path, strlen($ws) + 1) : (string) $path);
+        if ($path === '' || str_contains($path, '..') || str_starts_with($path, '/')) {
+            stop("a kept path is a file or pattern inside this workspace, such as .claude/skills/muster-panel/* ; got \"$path\"", 2);
+        }
+        if (!empty($opts['remove'])) {
+            $kept = array_values(array_diff($kept, [$path]));
+            out("given back  $path (muster update writes it again; see first: muster update --diff $path)");
+        } elseif (!in_array($path, $kept, true)) {
+            $kept[] = $path;
+            out("kept     $path (muster update never writes it; it no longer receives the core's changes)");
+        }
+    }
+    $config['keep'] = $kept;
+    if (!$kept) {
+        unset($config['keep']);
+    }
+    save_config($ws, $config);
+    return 0;
+}
+
 function cmd_update(array $opts): int
 {
     $ws = workspace_dir($opts);
     $config = read_json("$ws/project/muster.json");
-    $check = !empty($opts['check']);
-    $report = sync_generated($ws, $config['tools'] ?? ['claude'], $check, !empty($opts['force']));
+    $diff = !empty($opts['diff']);
+    // --diff shows what would change and writes nothing.
+    $check = !empty($opts['check']) || $diff;
+    $only = null;
+    if (!empty($opts['_'])) {
+        // Only the named files: a path Muster generates, the instruction file, or a tool's hooks file.
+        $can = array_merge(array_keys(desired_files($ws, $config['tools'] ?? ['claude'])), array_keys(read_json("$ws/muster.lock")['generated'] ?? []), ['AGENTS.md'], array_values(HOOK_FILES));
+        $only = [];
+        foreach ($opts['_'] as $path) {
+            $path = (string) preg_replace('~^(\./)+~', '', str_starts_with((string) $path, "$ws/") ? substr((string) $path, strlen($ws) + 1) : (string) $path);
+            $match = array_values(array_filter($can, fn ($rel) => $rel === $path || fnmatch($path, $rel)));
+            if (!$match) {
+                stop("$path is not a file Muster generates in this workspace. See what an update would touch: muster update --check", 2);
+            }
+            $only = array_merge($only, $match);
+        }
+    }
+    $report = sync_generated($ws, $config['tools'] ?? ['claude'], $check, !empty($opts['force']), ['only' => $only, 'diff' => $diff]);
     foreach ($report as $line) {
         out($line);
+    }
+    if ($only !== null) {
+        out($report ? '' : 'Nothing to change in ' . implode(', ', $opts['_']) . '.');
+        out($check ? 'Nothing was written.' : 'Only the named files were looked at. The rest: muster update --check');
+        return 0;
     }
     foreach (missing_project_files($ws) as $name => $rel) {
         out("missing  $rel (yours to keep; create it with: muster template $name)");
     }
     foreach (skill_overrides($ws, !$check) as $line) {
         out($line);
+    }
+    foreach (array_diff(array_keys(skill_addenda($ws)), array_keys(skill_sources($ws))) as $name) {
+        out("unused   project/skills/$name.add.md: there is no skill called $name handed to the tools, so nothing carries it. See: muster skill list");
     }
     // A project set up with an older Muster: say what setup asks for now, so nobody has to start again.
     $behind = ($config['setup_project']['state'] ?? null) === 'done' ? setup_missing($ws, $config) : [];
@@ -680,6 +820,11 @@ function cmd_status(array $opts): int
     if ($lines > 200 || strlen($agents) > 32 * 1024) {
         out('WARN      AGENTS.md is past ' . ($lines > 200 ? '200 lines' : '32 KB') . ': coding tools load it whole in every session and follow a long file less well, and one stops reading at 32 KB. Move procedures into skills and repo facts into the cards.');
     }
+    // A skill replaced whole stops receiving the core's changes; an addendum does not.
+    $replaced = array_filter(all_skills($ws), fn ($skill, $name) => $skill['source'] === 'project' && core_skill_mark((string) $name) !== null, ARRAY_FILTER_USE_BOTH);
+    $behind = count(array_filter(skill_overrides($ws, false), fn ($line) => str_starts_with($line, 'BEHIND')));
+    $added = count(array_intersect_key(skill_addenda($ws), skill_sources($ws)));
+    out('Skills:    ' . count(skill_sources($ws)) . ' handed to the tools; ' . count($replaced) . ' replaced whole' . ($behind ? " ($behind behind the core: muster update --check)" : '') . ", $added with a project addendum");
     foreach ($config['repos'] ?? [] as $repo) {
         out("Repo:      {$repo['name']} " . (is_dir("$ws/{$repo['path']}") ? "({$repo['path']})" : '(not cloned)'));
     }
@@ -729,7 +874,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep', 'rule'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -750,6 +895,10 @@ function main(array $argv): int
                 return cmd_video($opts);
             case 'remote':
                 return cmd_remote($opts);
+            case 'keep':
+                return cmd_keep($opts);
+            case 'rule':
+                return cmd_rule($opts);
             case 'doors':
                 return cmd_doors($opts);
             case 'hook':
