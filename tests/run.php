@@ -115,6 +115,7 @@ function reviewed(string $core, string $ws, string $slug): void
     muster($core, $ws, 'step', $slug, '--built-by', 'build');
     $dir = glob("$ws/runs/*-$slug")[0];
     put("$dir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+    put("$dir/handover.md", "# Hand-over\n\n## Used on the running product\n\nnot possible: a test task with nothing to open\n\n## The test fails without the code\n\nSeen failing with the code removed.\n\n## My own read of the diff\n\nRead once more, nothing found.\n\n## Checks\n\nThe check passed at the commit.\n");
 }
 
 rm_dir($tmp);
@@ -4179,7 +4180,7 @@ unlink($hfile);
 [$code, $out] = $hm('gate', '--task', 'add-notice');
 check('a project can switch the hand-over off', $code === 0 && !preg_match('/no hand-over/i', $out), $out);
 $bs = (string) file_get_contents("$core/skills/build-task/SKILL.md");
-check('build-task ends with the hand-over, and the failing test seen with the code removed', str_contains($bs, 'muster handover') && (bool) preg_match('/remove|removed/i', $bs), '');
+check('build-task ends with the hand-over, and the failing test seen with the code removed', str_contains($bs, 'muster handover') && (bool) preg_match('/fail without the code/i', $bs), '');
 check('plan-task: a fact the brief rests on is tried, or marked "read, not run"', str_contains((string) file_get_contents("$core/skills/plan-task/SKILL.md"), 'read, not run'), '');
 $rs = (string) file_get_contents("$core/skills/review-task/SKILL.md");
 check('review-task reads the hand-over first, and asks for a fresh reviewer after two resumes', str_contains($rs, 'handover.md') && (bool) preg_match('/fresh reviewer/i', $rs), '');

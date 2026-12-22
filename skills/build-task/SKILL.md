@@ -52,8 +52,26 @@ differ, the project wins. This skill names a practice key and no value of its ow
    project's practice gives (`check_handover`): a pass counts only for the commit it ran on, with nothing
    uncommitted in the tree.
 
-## Built and generated files
+## The hand-over
 
+"Built" means the product was used, not that the tests are green. Before the work goes to review, for any
+task above trivial:
+
+1. **Use the change on the running product**, as its user or its client would: open the screen, send the
+   request. The session that sent you gives you the site (`muster env up <run>`); if there is none, say so
+   and stop, do not hand over on a reading of the code. Keep the proof in the run folder: a screenshot
+   (`muster shot`), the request and its answer, a log.
+2. **See the new test fail without the code.** Take the new code out (stash it, or comment the one call),
+   run the new test, quote the line it fails with, put the code back. A test that passes without the code
+   tests nothing.
+3. **Read your own diff once more**, top to bottom: leftovers, a behaviour the brief did not ask for.
+4. `muster handover <run>` writes `runs/<run>/handover.md` with these four parts; fill it, and run it again
+   until it says complete. The gate stays closed without it, and the reviewer sends an incomplete one back
+   without spending a review round.
+
+A change with nothing to use (a build script, a document) says so in the first part: `not possible: <why>`.
+
+## Built and generated files
 Commit a built or generated file only when the brief says to, and only the files it names. After a build:
 
 - Look at what changed besides your own change: `git status --short` and the size of each built file's

@@ -90,6 +90,13 @@ A task that is not weighed gets the process of the largest one. Before anything 
 - **Past the budget**, say so to the developer in one line, with what is still open and what each part
   would cost. Do not go on in silence. The panel and `muster report` show the time against the budget.
 
+## The build role gets a site, and hands over
+
+Start the task's site before the build role is sent (`muster env up <slug>`), and give it the address in the
+dispatch: the build role uses its change on the running product before it hands over, the same as the QA
+role after it. The hand-over is `muster handover <slug>`: until it is complete the gate stays closed, and the
+reviewer sends the build back without a review round.
+
 ## Rules for the loop
 - **Never two builders in one repo for the same task.** One role per repo, each on the task's branch.
 - **Give every dispatch a brief path and a time.** Say how long it should take. When that time has passed,

@@ -120,3 +120,97 @@ function cmd_outside(array $opts): int
     out('It stays out of the findings and out of the decision. It is on the report page, for the developer to file or drop.');
     return 0;
 }
+
+// ---------------------------------------------------------------- the hand-over
+
+const HANDOVER_PARTS = [
+    'Used on the running product' => 'What you did on a running site or against a running service, as a user or a client would, and what you saw. Name the proof in this run folder: a screenshot (shots/...), a saved answer, a log. When the change has nothing to use (a build script, a doc), write: not possible: <why>.',
+    'The test fails without the code' => 'Take the new code out, run the new test, and quote the line it fails with. A test that passes without the code tests nothing.',
+    'My own read of the diff' => 'You read your whole diff once more before handing over. What you found and removed, or "nothing".',
+    'Checks' => 'The check you ran at the level the project asks before a hand-over, and its result line with the commit.',
+];
+
+function handover_template(string $slug): string
+{
+    $text = "# Hand-over: $slug\n\nFilled by whoever built, before the work goes to review. A build without it goes back without a review round.\n";
+    foreach (HANDOVER_PARTS as $title => $what) {
+        $text .= "\n## $title\n\n<!-- $what -->\n";
+    }
+    return $text;
+}
+
+/**
+ * What a run's hand-over still lacks, as lines; empty when it is complete. $notes collects what is
+ * complete and still worth saying (a change that was not used on a running product, with its reason).
+ */
+function handover_open(string $dir, ?array &$notes = null): array
+{
+    $notes = [];
+    $file = "$dir/handover.md";
+    if (!is_file($file)) {
+        return ['no hand-over yet'];
+    }
+    $text = (string) preg_replace('/<!--.*?-->/s', '', (string) file_get_contents($file));
+    $open = [];
+    foreach (array_keys(HANDOVER_PARTS) as $title) {
+        $body = preg_match('/^## ' . preg_quote($title, '/') . '\s*\n(.*?)(?=^## |\z)/ms', $text, $m) ? trim($m[1]) : '';
+        if (str_word_count($body) < 3) {
+            $open[] = "\"$title\" is not filled in";
+            continue;
+        }
+        if ($title !== 'Used on the running product') {
+            continue;
+        }
+        if (preg_match('/^not possible:\s*(.+)/is', $body, $why)) {
+            $notes[] = 'not used on a running product: ' . trim(strtok($why[1], "\n"));
+            continue;
+        }
+        // The proof is a file of the run folder: reading the code is not using the product.
+        preg_match_all('~(?<![\w/.-])((?:shots|logs|video|proof|answers)/[\w./-]+\.\w+)~', $body, $files);
+        if (!$files[1]) {
+            $open[] = "\"$title\" names no proof in the run folder (a screenshot under shots/, a saved answer or a log), or \"not possible: <why>\"";
+        }
+        foreach (array_unique($files[1]) as $path) {
+            if (!file_exists("$dir/$path")) {
+                $open[] = "\"$title\" names $path, which is not in the run folder";
+            }
+        }
+    }
+    return $open;
+}
+
+/** Whether this project asks for a hand-over, and for this run: not for a trivial task, not for a judge run. */
+function handover_needed(array $config, array $run): bool
+{
+    return ($config['handover'] ?? 'on') !== 'off' && ($run['size'] ?? 'standard') !== 'trivial' && !in_array($run['type'] ?? null, ['judge', 'judge-group'], true);
+}
+
+function cmd_handover(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $slug = (string) ($opts['_'][0] ?? stop('usage: muster handover <slug> [--back "<why the build goes back>"]', 2));
+    $dir = find_run($ws, $slug) ?? stop("no run called $slug under runs/. Create it with: muster run $slug", 2);
+    $rel = substr($dir, strlen($ws) + 1) . '/handover.md';
+    if (isset($opts['back'])) {
+        // The reviewer's first look: a build that was not used, or has no failing test, goes back unreviewed.
+        $run = read_json("$dir/run.json");
+        $run['sent_back'][] = ['at' => date('c'), 'why' => (string) $opts['back']];
+        write_json("$dir/run.json", $run);
+        out('sent back ' . basename($dir) . ' at the hand-over (' . count($run['sent_back']) . ' so far): ' . $opts['back']);
+        out('No review round was spent on it. The builder fills what is missing and hands over again.');
+        return 0;
+    }
+    if (!is_file("$dir/handover.md")) {
+        write_file("$dir/handover.md", handover_template($slug));
+        out("added    $rel");
+    }
+    $open = handover_open($dir, $notes);
+    foreach ($open as $line) {
+        out("OPEN  $line");
+    }
+    foreach ($notes as $line) {
+        out("NOTE  $line");
+    }
+    out($open ? "The hand-over is not complete: fill $rel, then run this again. The gate stays closed and the reviewer sends the build back until it is." : "The hand-over is complete: $rel");
+    return $open ? 1 : 0;
+}
