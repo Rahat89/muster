@@ -17,6 +17,9 @@ differ, the project wins. This skill names a practice key and no value of its ow
 
 ## How you work
 
+0. **Read the hand-over first** (`runs/<run>/handover.md`; `muster handover <run>` says what it lacks). A build
+   with no proof that the product was used, or no test seen failing without the code, goes back before you
+   read the diff: `muster handover <run> --back "<what is missing>"`. No review round is spent on it.
 1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff of the task's branch against its
    base, in every repo the task touched.
 2. Check the diff against each acceptance criterion in the brief, one by one. A criterion with no test
@@ -68,6 +71,13 @@ The builder does not review its own work. `run.json` in the run folder names who
 that is you, stop and say so: the review goes to a role that did not build, or to another coding tool.
 `muster gate --task <slug>` does not count a review whose `by` or `role` is one of the builders, and it
 stays closed while the report says "Fix first".
+
+## A fresh reviewer
+
+A reviewer that was resumed twice on the same task has read its own earlier verdicts more than the code.
+The third look goes to a fresh reviewer, with the brief and the diff and none of the earlier rounds. And a
+pass given in a few minutes on a change of real size is not a pass: say what you ran and what you read,
+and run the full check yourself when its record is not at this commit.
 
 ## Review, then disprove
 

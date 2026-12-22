@@ -206,6 +206,7 @@ The commands the tool runs:
 | 2. Plan | Scope, facts, your decisions one question at a time, the brief | `plan-task`; the brief is shown as a page with `muster page runs/<run>/brief.md` |
 | 3. Build | Tests first and seen failing, then the code, small commits | `muster prepare <repo>`, `build-task` |
 | 4. Check | The repo's own lint, types, tests and builds | `muster check --task <slug>` |
+| 4b. Hand over | The builder used the change on the running product, saw the new test fail without the code, read its own diff | `muster handover <slug>`; the gate looks for it above a trivial task |
 | 5. Review | The diff against the brief, by a role that did not write it | `review-task` |
 | 6. Test | The change as a user meets it, on the task's own site | `muster env up <slug>`, `qa-task` |
 | 7. Report | One page, the decision first | `muster report <slug>` |

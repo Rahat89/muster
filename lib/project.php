@@ -227,6 +227,12 @@ function cmd_gate(array $opts): int
         out('- connected repos: ' . $connected[1]);
         $closed = $closed && $connected[0];
     }
+    if (handover_needed($config, $run)) {
+        // "Built" means the product was used: the builder's hand-over, with its proof, comes before the review.
+        $lacking = handover_open($dir, $handoverNotes);
+        out('- hand-over: ' . ($lacking ? implode('; ', $lacking) . '. The builder fills it: muster handover ' . ($run['slug'] ?? $opts['task']) : 'complete' . ($handoverNotes ? ' (' . implode('; ', $handoverNotes) . ')' : '')));
+        $closed = $closed && !$lacking;
+    }
     [$reviewed, $line] = review_state($dir, $run, $config);
     out("- review: $line");
     $closed = $closed && $reviewed;

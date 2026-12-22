@@ -1041,6 +1041,9 @@ function cmd_report(array $opts): int
     if (($time = budget_words($run)) !== null) {
         out("Time:     $time");
     }
+    if (!empty($run['sent_back'])) {
+        out('Sent back at the hand-over: ' . count($run['sent_back']));
+    }
     if ($byKind) {
         out('Open by kind: ' . implode(', ', array_map(fn ($kind, $n) => "$n $kind", array_keys($byKind), $byKind)));
     }

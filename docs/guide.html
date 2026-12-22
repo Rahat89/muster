@@ -135,6 +135,7 @@ muster setup bench              # the state, without starting anything</code></p
 <tr><td>2. Plan</td><td>Scope, facts, your decisions one question at a time, the brief</td><td><code>plan-task</code>; the brief is shown as a page with <code>muster page runs/&lt;run&gt;/brief.md</code></td></tr>
 <tr><td>3. Build</td><td>Tests first and seen failing, then the code, small commits</td><td><code>muster prepare &lt;repo&gt;</code>, <code>build-task</code></td></tr>
 <tr><td>4. Check</td><td>The repo&#039;s own lint, types, tests and builds</td><td><code>muster check --task &lt;slug&gt;</code></td></tr>
+<tr><td>4b. Hand over</td><td>The builder used the change on the running product, saw the new test fail without the code, read its own diff</td><td><code>muster handover &lt;slug&gt;</code>; the gate looks for it above a trivial task</td></tr>
 <tr><td>5. Review</td><td>The diff against the brief, by a role that did not write it</td><td><code>review-task</code></td></tr>
 <tr><td>6. Test</td><td>The change as a user meets it, on the task&#039;s own site</td><td><code>muster env up &lt;slug&gt;</code>, <code>qa-task</code></td></tr>
 <tr><td>7. Report</td><td>One page, the decision first</td><td><code>muster report &lt;slug&gt;</code></td></tr>
