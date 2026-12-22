@@ -3595,6 +3595,26 @@ $vset(['severities' => [['name' => 'major', 'blocks' => false]]]);
 check('a project cannot redefine a built-in word', $code === 2 && (bool) preg_match('/major.*built in/i', $out), $out);
 check('the review-task skill names low and kind', (bool) preg_match('/`low`/', (string) file_get_contents("$core/skills/review-task/SKILL.md")) && str_contains((string) file_get_contents("$core/skills/review-task/SKILL.md"), '"kind"'), '');
 
+echo "issue 71: a workspace service never binds a default port of the developer's machine\n";
+$dws = "$tmp/ws-ports";
+mkdir($dws);
+muster($core, $dws, 'init', '--name', 'portsproj', '--repo', $repoA);
+// A stand-in for docker: two containers of this project, one on the database's default port, and one of another project.
+put("$tmp/dockerbin/docker", "#!/bin/sh\ncase \"\$*\" in\n  *ps*) printf 'portsproj-mysql\\t127.0.0.1:3306->3306/tcp, 33060/tcp\\tmysql:8.0\\nportsproj-redis\\t127.0.0.1:26379->6379/tcp\\tredis:7\\nother-db\\t0.0.0.0:5432->5432/tcp\\tpostgres:16\\n' ;;\n  *) exit 0 ;;\nesac\n");
+chmod("$tmp/dockerbin/docker", 0755);
+$oldPath = (string) getenv('PATH');
+putenv("PATH=$tmp/dockerbin:$oldPath");
+[$code, $out] = muster($core, $dws, 'setup', 'needs');
+check('setup needs warns when a container named for the project publishes a service\'s default port', $code === 0 && (bool) preg_match('/^WARN\s+portsproj-mysql publishes port 3306\b/m', $out), $out);
+check('the warning says what to do instead', (bool) preg_match('/high port|free port/i', $out) && str_contains($out, '.env'), $out);
+check('a container on a port of its own, and another project\'s container, are not named', !str_contains($out, 'portsproj-redis') && !str_contains($out, 'other-db'), $out);
+[$code, $out] = muster($core, $dws, 'setup', 'needs', '--json');
+$dj = json_decode($out, true);
+check('setup needs --json stays JSON and carries the warning', $code === 0 && is_array($dj) && ($dj['_default_ports'][0]['container'] ?? null) === 'portsproj-mysql' && ($dj['_default_ports'][0]['port'] ?? null) === 3306, $out);
+putenv("PATH=$oldPath");
+$setupSkill = (string) file_get_contents("$core/skills/setup-project/SKILL.md");
+check('the setup skill says: a high port of the workspace\'s own, never the default, checked free first', (bool) preg_match('/never .{0,40}default port/i', $setupSkill) && (bool) preg_match('/free/i', $setupSkill) && (bool) preg_match('/not the repo/i', $setupSkill), '');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
