@@ -4350,6 +4350,105 @@ foreach (['side-effects', 'review-task', 'judge-pr', 'qa-task'] as $skill) {
 }
 check('the skills that file findings check what is known first', !in_array(false, $has, true), json_encode($has));
 
+echo "issues 105, 106 and the rest of 103 and 104: a lessons loop, a memory review, rules merged and confirmed, hosts a test site may not reach\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$ecore = fresh_core('core-lessons');
+$ews2 = "$tmp/ws-lessons";
+mkdir($ews2);
+muster($ecore, $ews2, 'init', '--name', 'lessons', '--repo', $repoA, '--tool', 'claude');
+$em = fn (string ...$a) => muster($ecore, $ews2, ...$a);
+$em('role', 'add', 'review');
+$em('run', 'slow-one', '--repo', 'acme-booking', '--size', 'small', '--budget', '30');
+$edir = glob("$ews2/runs/*-slow-one")[0];
+$er = json_decode((string) file_get_contents("$edir/run.json"), true);
+$er['started'] = date('c', time() - 95 * 60);
+file_put_contents("$edir/run.json", json_encode($er));
+foreach (['review', 'fix', 'review', 'fix', 'review', 'review'] as $i => $kind) {
+    $em('round', 'slow-one', $kind);
+}
+$em('step', 'slow-one', 'Asking', '--waiting', 'Which wording?', '--waiting', 'Drop the column?');
+$em('step', 'slow-one', '--answered', '1');
+$em('outside', 'slow-one', 'An old label on the export screen');
+put("$edir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'notes', 'findings' => [['severity' => 'major', 'title' => 'a', 'status' => 'fixed'], ['severity' => 'low', 'title' => 'b'], ['severity' => 'low', 'title' => 'c', 'status' => 'fixed']]]));
+[$code, $out] = $em('session', 'close', 'slow-one');
+$numbers = (string) @file_get_contents("$ews2/lessons/numbers.md");
+check('session close writes one row for the run, counted from the run folder', $code === 0 && (bool) preg_match('/^\| ' . date('Y-m-d') . ' \| slow-one \| small, 30 min \| 9\d min \| 4 \| 2 \| 0\/1\/0\/2 \| 1 \| \d+ \| 2 \|/m', $numbers), $out . $numbers);
+check('and says a lesson is due, with why: past the budget, more than three review rounds', (bool) preg_match('/lesson is due/i', $out) && (bool) preg_match('/past its budget/i', $out) && (bool) preg_match('/4 review rounds/', $out) && str_contains($out, 'muster lesson add slow-one'), $out);
+[$code, $out] = $em('session', 'close', 'slow-one');
+check('closing the same session twice does not write a second row', substr_count((string) file_get_contents("$ews2/lessons/numbers.md"), '| slow-one |') === 1, $out);
+$em('run', 'smooth-one', '--repo', 'acme-booking', '--size', 'small');
+$em('round', 'smooth-one', 'review');
+[$code, $out] = $em('session', 'close', 'smooth-one');
+check('a good run gets its row too, and no lesson is asked for', $code === 0 && str_contains((string) file_get_contents("$ews2/lessons/numbers.md"), '| smooth-one |') && !preg_match('/lesson is due/i', $out), $out);
+
+[$code, $out] = $em('lesson', 'add', 'slow-one', 'Four rounds for a wording change');
+$lesson = glob("$ews2/lessons/slow-one/*-four-rounds-for-a-wording-change.md")[0] ?? '';
+check('lesson add writes a lesson file for the run, with its numbers and the three questions', $code === 0 && $lesson !== '' && (bool) preg_match('/What happened.*Why the rounds found things.*What would have prevented/s', (string) file_get_contents($lesson)) && str_contains((string) file_get_contents($lesson), '4 review rounds'), $out);
+[$code, $out] = $em('lesson', 'list', '--unread');
+check('lesson list --unread names a lesson nobody has read with the developer yet', $code === 0 && str_contains($out, 'four-rounds-for-a-wording-change.md'), $out);
+$em('rule', 'add', 'A wording change is a small task: fast checks and one look.', '--for', 'all', '--source', 'developer');
+$lrel = substr($lesson, strlen($ews2) + 1);
+[$code, $out] = $em('lesson', 'read', $lrel, '--changed', 'a wording change is sized small', '--rule', 'R1');
+$readUp = (string) @file_get_contents("$ews2/lessons/read-up-to.md");
+check('lesson read records the reading: the lessons, what changed, the rule it made', $code === 0 && str_contains($readUp, 'four-rounds-for-a-wording-change.md') && str_contains($readUp, 'a wording change is sized small') && str_contains($readUp, 'R1'), $out . $readUp);
+check('and the rule now names the lesson it came from', str_contains((string) (json_decode((string) file_get_contents("$ews2/project/rules.json"), true)['rules'][0]['lesson'] ?? ''), 'four-rounds-for-a-wording-change.md'));
+[$code, $out] = $em('lesson', 'list', '--unread');
+check('after the reading the lesson is no longer unread', !str_contains($out, 'four-rounds-for-a-wording-change.md'), $out);
+[$code, $out] = $em('lesson', 'read', $lrel);
+check('a reading needs what changed, and "nothing" is an answer', $code === 2 && str_contains($out, '--changed'), $out);
+
+// A rule is confirmed, or not, by the tasks after it.
+[$code, $out] = $em('rule', 'confirm', 'R1', '--task', 'smooth-one', 'no', '--note', 'the task still took four rounds');
+$em('run', 'third-one', '--repo', 'acme-booking');
+$em('rule', 'confirm', 'R1', '--task', 'third-one', 'no');
+[$code, $out] = $em('rule', 'check');
+check('a rule that two later tasks did not confirm is named for retiring or rewriting', $code === 1 && (bool) preg_match('/R1 was not confirmed by 2 later tasks/', $out), $out);
+[$code, $out] = $em('rule', 'list');
+check('rule list shows where a rule came from and how it has held', (bool) preg_match('/R1.*lesson.*0 of 2/s', $out), $out);
+$em('rule', 'add', 'A label change is a small task.', '--for', 'role:review', '--source', 'developer');
+[$code, $out] = $em('rule', 'merge', 'R1', 'R2', '--into', 'A wording or label change is a small task: fast checks and one look.');
+$rules = json_decode((string) file_get_contents("$ews2/project/rules.json"), true)['rules'];
+check('rule merge makes one rule for everyone the two were for, and retires both with where they went', $code === 0 && ($rules[2]['for'] ?? null) === ['all', 'role:review'] && str_contains((string) ($rules[0]['retired']['reason'] ?? ''), 'R3') && str_contains((string) ($rules[1]['retired']['reason'] ?? ''), 'R3'), $out . json_encode($rules));
+
+// A coding tool's own memory, read beside the rules.
+$mem = "$tmp/claude-home/projects/" . preg_replace('/[^A-Za-z0-9]/', '-', (string) realpath($ews2)) . '/memory';
+put("$mem/MEMORY.md", "- [Small wording](small-wording.md) — x\n");
+put("$mem/small-wording.md", "---\nname: small-wording\ndescription: a wording or label change is a small task with fast checks\nmetadata:\n  type: feedback\n---\n\nA wording or label change is a small task: fast checks and one look.\n");
+put("$mem/no-default-ports.md", "---\nname: no-default-ports\ndescription: workspace services never bind a default port on the machine\nmetadata:\n  type: feedback\n---\n\nNever bind 3306 or 5432.\n");
+put("$mem/address-people.md", "---\nname: address-people\ndescription: how to address teammates in comments\nmetadata:\n  type: user\n---\n\nPlain mentions.\n");
+putenv("CLAUDE_CONFIG_DIR=$tmp/claude-home");
+$before = hash('sha256', implode('', array_map('file_get_contents', glob("$mem/*.md"))));
+[$code, $out] = $em('memory', 'review');
+check('memory review lists each entry of the tool\'s memory for this workspace beside the rule that covers it', $code === 0 && (bool) preg_match('/^COVERED\s+small-wording.*R3/m', $out) && (bool) preg_match('/^NO RULE\s+no-default-ports/m', $out), $out);
+check('a personal entry is said to belong in the tool\'s memory', (bool) preg_match('/^PERSONAL\s+address-people/m', $out), $out);
+check('it proposes the command for one with no rule, and changes nothing', str_contains($out, 'muster rule add') && $before === hash('sha256', implode('', array_map('file_get_contents', glob("$mem/*.md")))) && count(json_decode((string) file_get_contents("$ews2/project/rules.json"), true)['rules']) === 3, $out);
+for ($i = 0; $i < 12; $i++) {
+    put("$mem/extra-$i.md", "---\nname: extra-$i\ndescription: something about the project number $i\nmetadata:\n  type: project\n---\n\nx\n");
+}
+[$code, $out] = $em('status');
+check('status says when a tool\'s memory holds many entries about this workspace', (bool) preg_match('/memory.*1[0-9] entries.*muster memory review/is', $out), $out);
+putenv('CLAUDE_CONFIG_DIR');
+[$code, $out] = $em('memory', 'review', '--tool', 'codex');
+check('for a tool whose memory Muster cannot read it says so', $code === 0 && (bool) preg_match('/claude/i', $out), $out);
+
+// Hosts a test site, and the WP-CLI beside it, may not reach.
+$ecfg = json_decode((string) file_get_contents("$ews2/project/muster.json"), true);
+$ecfg['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'ports' => '18490-18499',
+    'block_hosts' => ['api.live.example'], 'hosts' => ['hub.test' => '10.0.0.5']];
+file_put_contents("$ews2/project/muster.json", json_encode($ecfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$em('run', 'site-task');
+[$code, $out] = $em('env', 'up', 'site-task', '--dry-run');
+$compose = (string) @file_get_contents(glob("$ews2/runs/*-site-task")[0] . '/env/php8.3/compose.yml');
+check('a blocked host and a mapped host are in the site\'s Compose file', $code === 0 && (bool) preg_match('/extra_hosts:\s*\n\s+- "api\.live\.example:0\.0\.0\.0"\s*\n\s+- "hub\.test:10\.0\.0\.5"/', $compose), $compose);
+[$code, $out] = run(['php', '-r', 'require $argv[1] . "/lib/muster.php"; echo implode(" ", Muster\env_wp_command(["network" => "n", "project" => "p", "cli" => "wordpress:cli", "address" => "http://127.0.0.1:1", "db" => "d", "database" => "x", "password" => "pw", "stack" => "wordpress", "hosts" => ["api.live.example" => "0.0.0.0"]], ["plugin", "list"]));', $ecore]);
+check('and the WP-CLI container gets the same hosts as the site', $code === 0 && str_contains($out, '--add-host api.live.example:0.0.0.0'), $out);
+$ecfg['env']['block_hosts'] = ['not a host!'];
+file_put_contents("$ews2/project/muster.json", json_encode($ecfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $em('env', 'up', 'site-task', '--dry-run');
+check('a host name that is not one is refused', $code === 2, $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
