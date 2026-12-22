@@ -3504,6 +3504,37 @@ putenv("PATH=$oldPath");
 $panelSrc = (string) file_get_contents("$core/templates/panel/claude/hooks/register.tsx");
 check('the docked panel loads every 30 seconds, never twice at once, and keeps the last good answer', str_contains($panelSrc, 'EVERY_MS = 30000') && str_contains($panelSrc, 'isLoading') && str_contains($panelSrc, 'Not refreshed since'), '');
 
+echo "issue 85: a role's tool list, so build and QA roles do not start with every tool of the session\n";
+$tws = "$tmp/ws-role-tools";
+mkdir($tws);
+muster($core, $tws, 'init', '--name', 'roletools', '--repo', $repoA, '--tool', 'claude', '--tool', 'gemini', '--tool', 'codex');
+$tfront = function (string $name, string $tool = '.claude/agents', string $ext = 'md') use ($tws): string {
+    $text = (string) @file_get_contents("$tws/$tool/$name.$ext");
+    return preg_match('/^---\n(.*?)\n---\n/s', $text, $m) ? $m[1] : $text;
+};
+$troles = fn () => json_decode((string) file_get_contents("$tws/project/muster.json"), true)['roles'] ?? [];
+[$code, $out] = muster($core, $tws, 'role', 'add', 'build', '--repo', 'acme-booking');
+check('a build role gets the default tool list in its Claude Code agent file', $code === 0 && (bool) preg_match('/^tools: Bash, Read, Edit, Write, Grep, Glob, Skill$/m', $tfront('build-acme-booking')), $out . $tfront('build-acme-booking'));
+muster($core, $tws, 'role', 'add', 'qa');
+check('and so does a QA role', (bool) preg_match('/^tools: Bash, Read, Edit, Write, Grep, Glob, Skill$/m', $tfront('qa')), $tfront('qa'));
+muster($core, $tws, 'role', 'add', 'qa-head');
+muster($core, $tws, 'role', 'add', 'research');
+check('a role that hands work on or reads the web keeps every tool: no list is written for it', !preg_match('/^tools:/m', $tfront('qa-head')) && !preg_match('/^tools:/m', $tfront('research')), $tfront('qa-head') . $tfront('research'));
+muster($core, $tws, 'role', 'add', 'review');
+check('a role whose template has its own list keeps it', (bool) preg_match('/^tools: Read, Grep, Glob, Bash$/m', $tfront('review')), $tfront('review'));
+[$code, $out] = muster($core, $tws, 'role', 'add', 'build', '--name', 'build-lean', '--tools', 'Bash, Read,Edit', '--tools', 'mcp__tracker__get_issue');
+check('--tools sets the list, stored with the role and written to the agent file', $code === 0 && ($troles()['build-lean']['tools'] ?? null) === ['Bash', 'Read', 'Edit', 'mcp__tracker__get_issue'] && (bool) preg_match('/^tools: Bash, Read, Edit, mcp__tracker__get_issue$/m', $tfront('build-lean')), $out . $tfront('build-lean'));
+check('the list reaches a tool with its own names for them', (bool) preg_match('/^tools: \[read_file, edit_file, run_command, manage_task\]$/m', $tfront('build-lean', '.agents/agents')), $tfront('build-lean', '.agents/agents'));
+check('a role with a list that cannot write is told so where the tool has no tool list', str_contains((string) @file_get_contents("$tws/.codex/agents/review.toml"), 'read only'));
+[$code, $out] = muster($core, $tws, 'role', 'add', 'qa', '--name', 'qa-wide', '--tools', 'all');
+check('--tools all gives the role every tool: stored, and no list is written', $code === 0 && ($troles()['qa-wide']['tools'] ?? null) === 'all' && !preg_match('/^tools:/m', $tfront('qa-wide')), $out . $tfront('qa-wide'));
+[$code, $out] = muster($core, $tws, 'role', 'add', 'build', '--name', 'build-bad', '--tools', 'Bash; rm -rf');
+check('a tool name that is not a name is refused, and nothing is saved', $code === 2 && !isset($troles()['build-bad']), $out);
+[$code, $out] = muster($core, $tws, 'update');
+check('update keeps a role\'s list', $code === 0 && (bool) preg_match('/^tools: Bash, Read, Edit, mcp__tracker__get_issue$/m', $tfront('build-lean')) && !preg_match('/^tools:/m', $tfront('qa-wide')), $out);
+[$code, $out] = muster($core, $tws, 'role', 'list');
+check('role list shows a list that is the role\'s own', (bool) preg_match('/build-lean.*tools: Bash, Read, Edit, mcp__tracker__get_issue/', $out) && (bool) preg_match('/qa-wide.*tools: all/', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
