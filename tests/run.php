@@ -3427,6 +3427,82 @@ muster($core, $mws, 'run', 'other-task');
 [$code, $out] = muster($core, $mws, 'env', 'up', 'other-task', '--dry-run');
 check('another task\'s site is not given this task\'s checkout', (bool) preg_match('~^mount\s+acme-booking: repos/acme-booking @~m', $out), $out);
 
+echo "issues 81 and 83: a session with no task shows none; a polled panel shares its work and skips what no view draws\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$sws = "$tmp/ws-sessions";
+mkdir($sws);
+muster($core, $sws, 'init', '--name', 'sessions', '--repo', $repoA, '--tool', 'claude');
+$sjson = function (string ...$args) use ($core, $sws) {
+    [$code, $out] = muster($core, $sws, 'panel', '--json', ...$args);
+    return [$code, json_decode($out, true), $out];
+};
+muster($core, $sws, 'run', 'task-a', '--repo', 'acme-booking');
+muster($core, $sws, 'step', 'task-a', 'Working in session A', '--item', 'One', '--item', 'Two', '--at', '1', '--tool', 'claude');
+$srunA = basename(glob("$sws/runs/*-task-a")[0]);
+put("$sws/runs/panel/sessions/sess-a.json", json_encode(['task' => $srunA, 'tool' => 'claude', 'calls' => 0, 'step_seen' => 0]));
+put("$sws/runs/panel/sessions/sess-b.json", json_encode(['task' => null, 'tool' => 'claude', 'calls' => 3, 'step_seen' => 0]));
+[$code, $p, $out] = $sjson('--session', 'sess-a');
+check('a session tied to a task shows that task as current', $code === 0 && ($p['current']['slug'] ?? null) === 'task-a' && ($p['session']['task'] ?? null) === $srunA, $out);
+[$code, $p, $out] = $sjson('--session', 'sess-b');
+check('a session tied to no task shows no current task, not another session\'s', $code === 0 && is_array($p) && $p['current'] === null && array_key_exists('task', $p['session'] ?? []) && $p['session']['task'] === null && $p['checks'] === [], $out);
+check('and lists the other session\'s task under the other tasks, with the tool it belongs to', count($p['tasks'] ?? []) === 1 && ($p['tasks'][0]['slug'] ?? null) === 'task-a' && ($p['tasks'][0]['tool'] ?? null) === 'claude', $out);
+[$code, $p, $out] = $sjson('--session', 'never-seen');
+check('a session with no file yet shows no current task either', $code === 0 && is_array($p) && $p['current'] === null && ($p['tasks'][0]['slug'] ?? null) === 'task-a', $out);
+[$code, $out] = muster($core, $sws, 'panel', '--once', '--session', 'sess-b');
+check('the terminal view says the session has no task yet', $code === 0 && str_contains($out, 'No task in this session yet') && !str_contains($out, 'Working in session A  '), $out);
+[$code, $p, $out] = $sjson();
+check('with no session, the current task is still the one whose step was written last', ($p['current']['slug'] ?? null) === 'task-a' && ($p['session'] ?? 'x') === null, $out);
+
+// Finished tasks do not fill the list.
+muster($core, $sws, 'run', 'task-done', '--repo', 'acme-booking');
+muster($core, $sws, 'step', 'task-done', 'All of it', '--item', 'Only', '--done');
+muster($core, $sws, 'run', 'task-open', '--repo', 'acme-booking');
+[$code, $p, $out] = $sjson('--session', 'sess-a');
+check('a task marked --done is counted as finished and leaves the list of other tasks', array_column($p['tasks'] ?? [], 'slug') === ['task-open'] && ($p['finished'] ?? null) === 1, $out);
+[$code, $out] = muster($core, $sws, 'panel', '--once', '--session', 'sess-a');
+check('the terminal view folds the finished ones into one line', (bool) preg_match('/1 finished/', $out) && !preg_match('/^\s+task-done\b/m', $out), $out);
+muster($core, $sws, 'step', 'task-done', 'Reopened: one more thing');
+[$code, $p, $out] = $sjson('--session', 'sess-a');
+check('a later step without --done brings the task back', in_array('task-done', array_column($p['tasks'] ?? [], 'slug'), true) && ($p['finished'] ?? null) === 0, $out);
+
+// What a polled load costs. A stand-in for git records every call.
+foreach (['task-a', 'task-done', 'task-open'] as $slug) {
+    muster($core, $sws, 'work', $slug, 'acme-booking', '--branch', "t/$slug");
+}
+$realGit = trim((string) shell_exec('command -v git'));
+put("$tmp/gitlog/git", "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("$tmp/gitlog/calls.txt") . "\nexec " . escapeshellarg($realGit) . " \"\$@\"\n");
+chmod("$tmp/gitlog/git", 0755);
+$oldPath = (string) getenv('PATH');
+putenv("PATH=$tmp/gitlog:$oldPath");
+$gitCalls = function () use ($tmp): array {
+    $calls = array_values(array_filter(explode("\n", (string) @file_get_contents("$tmp/gitlog/calls.txt"))));
+    @unlink("$tmp/gitlog/calls.txt");
+    return $calls;
+};
+$gitCalls();
+[$code, $p, $out] = $sjson('--session', 'sess-b');
+$first = $gitCalls();
+check('a polled load does not work out "merged" for the other tasks, which the docked panel never draws', $code === 0 && !preg_grep('/merge-base/', $first) && ($p['tasks'][0]['merged'] ?? 'x') === null, implode("\n", $first));
+check('the first polled load reads the repos', (bool) preg_grep('/status --porcelain/', $first), implode("\n", $first));
+[$code, $p2, $out] = $sjson('--session', 'sess-b');
+$second = $gitCalls();
+check('a second polled load within seconds reuses the repos another load just read: no git command at all', $code === 0 && $second === [] && ($p2['repos'] ?? null) === ($p['repos'] ?? 0), implode("\n", $second));
+[$code, $p3, $out] = $sjson('--session', 'never-seen');
+check('and so does another session: the work is shared under runs/panel/', $gitCalls() === [] && is_file("$sws/runs/panel/shared.json"), $out);
+put("$sws/repos/acme-booking/fresh.txt", "x\n");
+[$code, $p4, $out] = $sjson('--session', 'sess-b', '--fresh');
+check('--fresh reads everything again', (bool) preg_grep('/status --porcelain/', $gitCalls()) && ($p4['repos'][0]['uncommitted'] ?? null) === 1, $out);
+unlink("$sws/repos/acme-booking/fresh.txt");
+[$code, $p5, $out] = $sjson();
+check('a call with no session is never answered from the shared work', (bool) preg_grep('/status --porcelain/', $gitCalls()) && ($p5['repos'][0]['uncommitted'] ?? null) === 0, $out);
+[$code, $p6, $out] = $sjson('--session', 'sess-b', '--merged');
+check('--merged works it out for every task when a view asks', (bool) preg_grep('/merge-base|rev-parse/', $gitCalls()) && ($p6['tasks'][0]['merged'] ?? null) === false, $out);
+putenv("PATH=$oldPath");
+$panelSrc = (string) file_get_contents("$core/templates/panel/claude/hooks/register.tsx");
+check('the docked panel loads every 30 seconds, never twice at once, and keeps the last good answer', str_contains($panelSrc, 'EVERY_MS = 30000') && str_contains($panelSrc, 'isLoading') && str_contains($panelSrc, 'Not refreshed since'), '');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
