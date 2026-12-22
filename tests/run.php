@@ -3399,6 +3399,34 @@ check('--dir-repo still decides when it is given with --run', $code === 0 && (bo
 $judge = (string) file_get_contents("$core/skills/judge-pr/SKILL.md");
 check('the judge-pr skill makes the run before the checkout and says how a checkout gets a test environment', (bool) preg_match('/muster run judge-pr-<n>/', $judge) && (bool) preg_match('/muster (prepare|env up)/', $judge), '');
 
+echo "issue 77: a WordPress test site mounts the task's own checkout when it has one\n";
+$mws = "$tmp/ws-mounts";
+mkdir($mws);
+muster($core, $mws, 'init', '--name', 'mounts', '--repo', $repoA);
+$mcfg = json_decode((string) file_get_contents("$mws/project/muster.json"), true);
+$mcfg['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'ports' => '18320-18329'];
+$mcfg['roles'] = new stdClass();
+file_put_contents("$mws/project/muster.json", json_encode($mcfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+muster($core, $mws, 'run', 'own-code', '--repo', 'acme-booking');
+$mrun = glob("$mws/runs/*-own-code")[0];
+[$code, $out] = muster($core, $mws, 'env', 'up', 'own-code', '--dry-run');
+$mcompose = (string) @file_get_contents("$mrun/env/php8.3/compose.yml");
+[, $mainHead] = git("$mws/repos/acme-booking", 'rev-parse', '--short', 'HEAD');
+check('with no checkout of its own, the task\'s site mounts the main clone', $code === 0 && str_contains($mcompose, "$mws/repos/acme-booking:/var/www/html/wp-content/plugins/acme-booking"), $out . $mcompose);
+check('env up prints each mount\'s source folder and its commit', (bool) preg_match('~^mount\s+acme-booking: repos/acme-booking @ ' . trim($mainHead) . '\b~m', $out), $out);
+muster($core, $mws, 'work', 'own-code', 'acme-booking', '--branch', 'task/own-code');
+put("$mrun/work/acme-booking/task.php", "<?php\n");
+git("$mrun/work/acme-booking", 'add', 'task.php');
+git("$mrun/work/acme-booking", 'commit', '-q', '--no-verify', '-m', 'the task');
+[, $taskHead] = git("$mrun/work/acme-booking", 'rev-parse', '--short', 'HEAD');
+[$code, $out] = muster($core, $mws, 'env', 'up', 'own-code', '--dry-run');
+$mcompose = (string) @file_get_contents("$mrun/env/php8.3/compose.yml");
+check('with its own checkout at another commit, the site mounts the checkout, not the main clone', $code === 0 && trim($taskHead) !== trim($mainHead) && str_contains($mcompose, "$mrun/work/acme-booking:/var/www/html/wp-content/plugins/acme-booking") && !str_contains($mcompose, "$mws/repos/acme-booking:"), $out . $mcompose);
+check('and the mount line names the checkout and the task\'s commit', (bool) preg_match('~^mount\s+acme-booking: runs/[^ ]+/work/acme-booking @ ' . trim($taskHead) . '\b~m', $out), $out);
+muster($core, $mws, 'run', 'other-task');
+[$code, $out] = muster($core, $mws, 'env', 'up', 'other-task', '--dry-run');
+check('another task\'s site is not given this task\'s checkout', (bool) preg_match('~^mount\s+acme-booking: repos/acme-booking @~m', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
