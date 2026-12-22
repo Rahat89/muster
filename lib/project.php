@@ -169,6 +169,17 @@ function cmd_gate(array $opts): int
     // For one task: a rule in prose is not enough, so the pass is looked up, per repo, at the commit.
     $dir = find_run($ws, (string) $opts['task']) ?? stop("no run called {$opts['task']} under runs/", 2);
     $run = read_json("$dir/run.json");
+    if (($run['type'] ?? null) === 'judge') {
+        // Someone else's pull request: not ours to merge. What stands before its verdict is its test plan.
+        out('');
+        out(basename($dir) . " judges {$run['pr']['repo']} #{$run['pr']['number']}: it is not ours to merge. Before its verdict:");
+        $open = judge_open($ws, $config, $dir);
+        foreach ($open as $line) {
+            out('- ' . preg_replace('/\s{2,}/', ': ', $line));
+        }
+        out($open ? 'No verdict until every line above is met.' : '- nothing is open: muster judge verdict ' . ($run['slug'] ?? $opts['task']) . ' <verdict>');
+        return $open ? 1 : 0;
+    }
     if (empty($run['repos'])) {
         stop("the run does not say which repos the task touches. Record them with: muster run {$opts['task']} --repo <repo>", 2);
     }
@@ -215,6 +226,12 @@ function cmd_gate(array $opts): int
     if ($connected !== null) {
         out('- connected repos: ' . $connected[1]);
         $closed = $closed && $connected[0];
+    }
+    if (handover_needed($config, $run)) {
+        // "Built" means the product was used: the builder's hand-over, with its proof, comes before the review.
+        $lacking = handover_open($dir, $handoverNotes);
+        out('- hand-over: ' . ($lacking ? implode('; ', $lacking) . '. The builder fills it: muster handover ' . ($run['slug'] ?? $opts['task']) : 'complete' . ($handoverNotes ? ' (' . implode('; ', $handoverNotes) . ')' : '')));
+        $closed = $closed && !$lacking;
     }
     [$reviewed, $line] = review_state($dir, $run, $config);
     out("- review: $line");
@@ -521,11 +538,16 @@ function cmd_task(array $opts): int
 
     if ($action === 'list') {
         $shown = 0;
+        foreach (glob("$ws/runs/[0-9][0-9][0-9][0-9]-*", GLOB_ONLYDIR) ?: [] as $stray) {
+            if (!is_file("$stray/run.json")) {
+                out(sprintf('%-40s %s', basename($stray), 'no run.json: not a run (muster cleanup names these too)'));
+            }
+        }
         $files = glob("$ws/runs/*/run.json") ?: [];
         sort($files);
         foreach ($files as $file) {
             $run = read_json($file);
-            if (!empty($run['closed'])) {
+            if (!empty($run['closed']) || !empty($run['standing'])) {
                 continue;
             }
             $shown++;

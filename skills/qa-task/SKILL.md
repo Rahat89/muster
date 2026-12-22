@@ -67,6 +67,20 @@ differ, the project wins. This skill names a practice key and no value of its ow
 7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
    screenshot or the output.
 
+## Known before "bug"
+
+Before a candidate becomes a finding, check that it is not already known: `muster known check "<the candidate,
+one line>"` reads what the project recorded as decided, settled in an issue or not a bug, and the decision
+ledger; then search the tracker. A candidate that an entry covers is reported as known, with the entry, never
+as a new bug.
+
+## The bench
+
+When the task has no site of its own and the change does not need one, use the workspace's standing bench
+instead of building a site: `muster bench status`, `muster bench reset` to start from its known state,
+then `muster env login bench`. What `bench status` lists under "cannot" is reported as not tested, by
+name.
+
 ## In a vigilant workspace
 
 The project's own way of testing comes first: its test commands, its fixtures, its test site, as
@@ -79,6 +93,10 @@ stays in the run folder: nothing is added to a repo for testing's sake.
 Write `runs/<run>/reports/<your role name>.json` in the same format the review role uses (`role`, `tool`, `model`,
 `verdict`, `summary`, `checked`, `not_checked`, `findings` with `severity`, `title`, `file`, `line`,
 `evidence`, `status`).
+
+Test what is inside the task's edge (`muster run <run>` prints it), every case of it. Something broken that
+you meet outside the edge is recorded with `muster outside <run> "<what>" --where <screen or file>`, or as
+a finding with `"outside": true`: it is on the report page and does not reopen the task.
 
 Screenshots go in the run folder (`shots/`) and are named in the report file, or nobody sees them:
 a finding's own in its `"shots"`, and the ones a pass rests on in the report's top-level `"shots"`. Each is

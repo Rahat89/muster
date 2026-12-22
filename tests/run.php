@@ -115,6 +115,7 @@ function reviewed(string $core, string $ws, string $slug): void
     muster($core, $ws, 'step', $slug, '--built-by', 'build');
     $dir = glob("$ws/runs/*-$slug")[0];
     put("$dir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+    put("$dir/handover.md", "# Hand-over\n\n## Used on the running product\n\nnot possible: a test task with nothing to open\n\n## The test fails without the code\n\nSeen failing with the code removed.\n\n## My own read of the diff\n\nRead once more, nothing found.\n\n## Checks\n\nThe check passed at the commit.\n");
 }
 
 rm_dir($tmp);
@@ -1826,6 +1827,8 @@ check('report warns that a review by the builder does not count at the gate', $c
 put("$rdir/reports/review.json", json_encode(['role' => 'build-acme-booking', 'verdict' => 'pass', 'findings' => []]));
 [$code, $out] = $rgate();
 check('a report whose role is a builder is the builder\'s own too', $code === 1 && (bool) preg_match('/review:.*build-acme-booking.*built/i', $out), $out);
+// The builder handed over: what the gate asks of every task above trivial.
+put("$rdir/handover.md", "# Hand-over\n\n## Used on the running product\n\nnot possible: a test task with nothing to open\n\n## The test fails without the code\n\nSeen failing with the code removed.\n\n## My own read of the diff\n\nRead once more, nothing found.\n\n## Checks\n\nThe check passed at the commit.\n");
 put("$rdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
 [$code, $out] = $rgate();
 check('a passing review by a role that did not build opens the gate', $code === 0 && (bool) preg_match('/review:.*by review.*Ship/i', $out), $out);
@@ -2834,9 +2837,9 @@ check('practice --json gives value, source and settled per key', $code === 0 && 
 $pm('role', 'add', 'build', '--repo', 'prac-two');
 $roleFile = fn (): string => (string) @file_get_contents("$pws/.claude/agents/build-prac-two.md");
 check('a role file carries its repo\'s practice lines', str_contains($roleFile(), '## Practice in this project') && (bool) preg_match('/--level full` before handing over.*CLAUDE\.md:1/', $roleFile()) && (bool) preg_match('/together.*one commit/i', $roleFile()), $roleFile());
-check('and marks a value nobody settled as Muster\'s default', (bool) preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
+check('and names a value nobody settled as not settled, without stating a default', (bool) preg_match('/Not settled for this project:[^\n]*push/', $roleFile()), $roleFile());
 $pm('practice', 'set', 'push', 'role', '--source', 'developer');
-check('setting a value rewrites the role files at once', (bool) preg_match('/may push its own task branch/', $roleFile()) && !preg_match('/push.*not confirmed/i', $roleFile()), $roleFile());
+check('setting a value rewrites the role files at once', (bool) preg_match('/may push its own task branch/', $roleFile()) && !preg_match('/Not settled for this project:[^\n]*push/', $roleFile()), $roleFile());
 [$code, $out] = $pm('context', '--repo', 'prac-two');
 check('context prints the repo\'s practice', $code === 0 && (bool) preg_match('/Practice for prac-two/', $out) && (bool) preg_match('/commit_tests\s+together/', $out), $out);
 
@@ -3969,6 +3972,484 @@ check('the instructions say a correction is recorded in the workspace, not in a 
 check('the instructions say to explain with a scenario, told as a story, when the developer asks for an explanation', (bool) preg_match('/asks you to explain.*scenario.*story/s', $lfile('AGENTS.md')) && (bool) preg_match('/asks you to explain.*scenario.*story/s', (string) file_get_contents("$lcore/templates/workspace/AGENTS.vigilant.md")), '');
 [$code, $out] = $lm('update', '--check');
 check('after all of it, an update has nothing left to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
+
+echo "issue 101: role files carry no unconfirmed default, and a long note is not copied into every start\n";
+$zcore = fresh_core('core-slim');
+$zws = "$tmp/ws-slim";
+mkdir($zws);
+muster($zcore, $zws, 'init', '--name', 'slim', '--repo', $repoA, '--tool', 'claude');
+$zm = fn (string ...$a) => muster($zcore, $zws, ...$a);
+$zm('role', 'add', 'build', '--repo', 'acme-booking');
+$zm('role', 'add', 'review');
+$zm('role', 'add', 'qa', '--repo', 'acme-booking');
+$zrole = fn (string $name = 'build-acme-booking'): string => (string) @file_get_contents("$zws/.claude/agents/$name.md");
+check('a role file has no line that states an unconfirmed default as if it were the project\'s rule', !preg_match('/not confirmed/i', $zrole()) && !preg_match('/^- Tests are committed/mi', $zrole()), $zrole());
+check('it names the keys that are not settled and says to ask, not assume', (bool) preg_match('/Not settled for this project:[^\n]*commit_tests/', $zrole()) && (bool) preg_match('/Not settled for this project:[^\n]*push/', $zrole()) && (bool) preg_match('/do not assume/i', $zrole()), $zrole());
+$zm('practice', 'set', 'commit_tests', 'together', '--source', 'developer');
+check('a settled key is a line with its source, and leaves the unsettled list', (bool) preg_match('/^- .*one commit.*\(developer\)/mi', $zrole()) && !preg_match('/Not settled for this project: [^\n]*commit_tests/', $zrole()), $zrole());
+$zm('practice', 'keep');
+check('with everything settled or kept there is no unsettled line at all', !str_contains($zrole(), 'Not settled for this project'), $zrole());
+
+put("$zws/project/roles/build-acme-booking.md", "# Build notes\n\n## Where things are\n\nShort and to the point (`acme-booking.php:1`).\n");
+$zm('update');
+check('a short role note is carried whole in the role file', str_contains($zrole(), 'Short and to the point'), $zrole());
+$long = "# Build notes\n\n## First things\n\nRead this first (`acme-booking.php:1`).\n\n## The commit flow\n\n" . str_repeat("A long line about how this repo commits its work and why it matters here.\n", 60) . "\n## Tests here\n\n" . str_repeat("Another long line about how a test is written in this repo.\n", 40);
+put("$zws/project/roles/build-acme-booking.md", $long);
+$zm('update');
+check('a long note is not copied into the role file: its sections are listed with where to read them', !str_contains($zrole(), 'A long line about how this repo commits') && str_contains($zrole(), 'project/roles/build-acme-booking.md') && (bool) preg_match('/The commit flow.*Tests here/s', $zrole()), substr($zrole(), -900));
+check('the first section, what the role must read before anything, is still carried', str_contains($zrole(), 'Read this first'), substr($zrole(), -900));
+[$code, $out] = $zm('role', 'size');
+check('role size gives the words each role reads at its start, and what they are made of', $code === 0 && (bool) preg_match('/^build-acme-booking\s+\d+ words\b.*note \d+/m', $out) && (bool) preg_match('/AGENTS\.md\s+\d+ words/', $out), $out);
+$zc = json_decode((string) file_get_contents("$zws/project/muster.json"), true);
+$zc['role_notes'] = ['max_words' => 5000];
+file_put_contents("$zws/project/muster.json", json_encode($zc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$zm('update');
+[$code, $out] = $zm('role', 'size');
+check('a project can raise the limit, and role size then says which role file is past the size to aim for', str_contains($zrole(), 'A long line about how this repo commits') && $code === 1 && (bool) preg_match('/^build-acme-booking\s.*OVER/m', $out), $out);
+foreach (['build-acme-booking', 'review', 'qa-acme-booking'] as $n) {
+    put("$zws/project/roles/$n.md", "# Notes\n\n## A pass is checked before it is believed\n\nThe same rule, in this role's words (`acme-booking.php:1`).\n\n## Own part of $n\n\nSomething (`acme-booking.php:1`).\n");
+}
+[$code, $out] = $zm('role', 'check');
+check('role check names a heading that several role notes repeat, and where one rule for all of them goes', (bool) preg_match('/"A pass is checked before it is believed" is in 3 role notes/', $out) && str_contains($out, 'muster rule add'), $out);
+
+echo "issue 98: a task has a budget and an edge, its rounds are counted, and what is outside it does not reopen it\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$gws = "$tmp/ws-budget";
+mkdir($gws);
+muster($core, $gws, 'init', '--name', 'budget', '--repo', $repoA);
+$gm = fn (string ...$a) => muster($core, $gws, ...$a);
+[$code, $out] = $gm('run', 'small-fix', '--repo', 'acme-booking', '--size', 'small', '--edge', 'the wording of the notice on the settings screen');
+$gdir = glob("$gws/runs/*-small-fix")[0];
+$grun = fn () => json_decode((string) file_get_contents("$gdir/run.json"), true);
+check('a run records when it started, its edge, and the budget of its size', $code === 0 && strtotime((string) ($grun()['started'] ?? '')) > time() - 60 && ($grun()['edge'] ?? null) === 'the wording of the notice on the settings screen' && ($grun()['budget'] ?? null) === 45, $out . json_encode($grun()));
+check('and says both, so the session that plans it has them in front of it', (bool) preg_match('/Budget:\s+45 min/', $out) && str_contains($out, 'Edge:'), $out);
+[$code, $out] = $gm('run', 'small-fix', '--budget', '30');
+check('--budget sets the minutes for this task', $code === 0 && ($grun()['budget'] ?? null) === 30, $out);
+[$code, $out] = $gm('run', 'small-fix', '--budget', 'soon');
+check('a budget that is not a number of minutes is refused', $code === 2, $out);
+
+[$code, $out] = $gm('round', 'small-fix', 'review');
+check('round records a review round', $code === 0 && count($grun()['rounds'] ?? []) === 1 && (bool) preg_match('/1 review/', $out), $out);
+[$code, $out] = $gm('round', 'small-fix', 'fix');
+check('after the first fix pass it says what goes back to the builder from here on', $code === 0 && (bool) preg_match('/1 fix pass/', $out) && (bool) preg_match('/only blockers and majors/i', $out), $out);
+$gm('round', 'small-fix', 'review');
+$gm('round', 'small-fix', 'fix');
+[$code, $out] = $gm('round', 'small-fix', 'fix');
+check('a fix pass past the limit is refused until the developer says to go on', $code === 1 && (bool) preg_match('/limit of 2 fix passes/i', $out) && count(array_filter($grun()['rounds'], fn ($r) => $r['kind'] === 'fix')) === 2, $out);
+[$code, $out] = $gm('round', 'small-fix', 'fix', '--allowed', 'the developer asked for one more');
+check('with the developer\'s word it is recorded, word included', $code === 0 && (end($grun()['rounds'])['allowed'] ?? null) === 'the developer asked for one more', $out);
+[$code, $out] = $gm('round', 'small-fix', 'polish');
+check('a round is a review or a fix', $code === 2, $out);
+
+[$code, $out] = $gm('outside', 'small-fix', 'The export screen shows the old label too', '--where', 'src/export.php:12');
+check('outside records a sighting that is not part of the task, in the run folder', $code === 0 && str_contains((string) @file_get_contents("$gdir/outside.md"), 'The export screen shows the old label too') && str_contains((string) file_get_contents("$gdir/outside.md"), 'src/export.php:12'), $out);
+put("$gdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [
+    ['severity' => 'major', 'title' => 'The import screen crashes on an empty file', 'outside' => true, 'file' => 'src/import.php', 'line' => 3]]]));
+[$code, $out] = $gm('report', 'small-fix');
+check('a finding marked outside the task does not change the decision', $code === 0 && str_contains($out, 'Decision: Ship') && !str_contains($out, 'Fix first') && !str_contains($out, 'with notes'), $out);
+$gpage = (string) file_get_contents("$gdir/report.html");
+check('the page lists it under its own heading, with the sightings of the run', (bool) preg_match('~Outside this task.*The import screen crashes.*The export screen shows the old label~s', $gpage), $gpage);
+check('report says the rounds and the time against the budget', (bool) preg_match('/Rounds:\s+2 reviews, 3 fix passes/', $out) && (bool) preg_match('/Time:\s+\d+ min of a 30 min budget/', $out), $out);
+
+// Past its budget.
+$r = $grun();
+$r['started'] = date('c', time() - 50 * 60);
+file_put_contents("$gdir/run.json", json_encode($r));
+muster($core, $gws, 'step', 'small-fix', 'Still going');
+[$code, $out] = $gm('panel', '--json', '--task', 'small-fix');
+$gp = json_decode($out, true)['current'] ?? [];
+check('the panel carries the budget, the minutes used and that the task is past it', ($gp['budget'] ?? null) === 30 && ($gp['minutes'] ?? 0) >= 50 && ($gp['over_budget'] ?? null) === true && ($gp['rounds'] ?? null) === ['review' => 2, 'fix' => 3], $out);
+[$code, $out] = $gm('panel', '--once', '--task', 'small-fix');
+check('and the terminal view says so in words', (bool) preg_match('/past its budget/i', $out) && (bool) preg_match('/2 reviews, 3 fix passes/', $out), $out);
+[$code, $out] = $gm('report', 'small-fix');
+check('report says by how much a task is past its budget', (bool) preg_match('/Time:\s+5\d min of a 30 min budget, past it by 2\d min/', $out), $out);
+muster($core, $gws, 'run', 'big-one', '--repo', 'acme-booking', '--size', 'large');
+check('a large task gets the large budget', (json_decode((string) file_get_contents(glob("$gws/runs/*-big-one/run.json")[0]), true)['budget'] ?? null) === 240);
+$rt = (string) file_get_contents("$core/skills/run-task/SKILL.md");
+check('run-task: size, budget and edge first; one bounded fix pass; a full check once at the final commit; outside sightings', (bool) preg_match('/edge/i', $rt) && str_contains($rt, 'muster round') && str_contains($rt, 'muster outside') && (bool) preg_match('/final commit/i', $rt), '');
+check('review-task and qa-task keep to the edge', str_contains((string) file_get_contents("$core/skills/review-task/SKILL.md"), '"outside": true') && (bool) preg_match('/muster outside|"outside": true/', (string) file_get_contents("$core/skills/qa-task/SKILL.md")), '');
+
+echo "issue 97: judging a pull request is a run of its own: a test plan first, no verdict with a must-check open, one page for a group\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$jws = "$tmp/ws-judge";
+mkdir($jws);
+muster($core, $jws, 'init', '--name', 'judge', '--repo', $repoA);
+$jm = fn (string ...$a) => muster($core, $jws, ...$a);
+$jc = json_decode((string) file_get_contents("$jws/project/muster.json"), true);
+$jc['judge'] = ['checks' => [['check' => 'PHP 8.1 and 8.4', 'need' => 'must'], ['check' => 'Multisite', 'need' => 'judge']], 'readers' => ['contract']];
+$jc['roles'] = new stdClass();
+file_put_contents("$jws/project/muster.json", json_encode($jc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $jm('run', 'judge-41', '--type', 'judge', '--pr', 'acme-booking#41');
+$jdir = glob("$jws/runs/*-judge-41")[0] ?? '';
+$jrun = fn () => json_decode((string) file_get_contents("$jdir/run.json"), true);
+check('a judge run records the pull request and has a test plan, not a brief', $code === 0 && ($jrun()['type'] ?? null) === 'judge' && ($jrun()['pr'] ?? null) === ['repo' => 'acme-booking', 'number' => 41] && is_file("$jdir/test-plan.md") && !is_file("$jdir/brief.md"), $out);
+$plan = (string) @file_get_contents("$jdir/test-plan.md");
+check('the test plan starts with the checks the project always asks for, each a must or to be judged', (bool) preg_match('/^\| PHP 8\.1 and 8\.4 \| must \|/m', $plan) && (bool) preg_match('/^\| Multisite \| judge \|/m', $plan), $plan);
+check('and the run says what comes first', (bool) preg_match('/test-plan\.md/', $out) && (bool) preg_match('/before anything is run/i', $out), $out);
+[$code, $out] = $jm('run', 'judge-x', '--type', 'judge');
+check('a judge run needs its pull request', $code === 2 && str_contains($out, '--pr'), $out);
+[$code, $out] = $jm('run', 'judge-y', '--type', 'judge', '--pr', 'nope#3');
+check('of a repo of the project', $code === 2 && str_contains($out, 'nope'), $out);
+
+[$code, $out] = $jm('judge', 'ready', 'judge-41');
+check('judge ready is closed while a must-check has no result, and names each', $code === 1 && (bool) preg_match('/^OPEN\s+PHP 8\.1 and 8\.4/m', $out) && (bool) preg_match('/^OPEN\s+Multisite.*must, should or not needed/m', $out), $out);
+check('and while a reader the project always sends has filed nothing', (bool) preg_match('/^OPEN\s+contract.*reports\/contract/m', $out), $out);
+[$code, $out] = $jm('judge', 'verdict', 'judge-41', 'merge-as-is');
+check('a verdict is refused while the run is not ready', $code === 1 && ($jrun()['verdict'] ?? null) === null && str_contains($out, 'PHP 8.1 and 8.4'), $out);
+put("$jdir/logs/php.log", "OK (120 tests)\n");
+put("$jdir/test-plan.md", str_replace(['| PHP 8.1 and 8.4 | must |  |  |', '| Multisite | judge |  |  |'], ['| PHP 8.1 and 8.4 | must | pass | logs/php.log |', '| Multisite | not needed | the change touches no network code |  |'], $plan));
+put("$jdir/reports/contract.md", "# Contract reader\n\nNothing crosses.\n");
+[$code, $out] = $jm('judge', 'ready', 'judge-41');
+check('with every must-check answered with evidence that exists, and the reader\'s report, it is ready', $code === 0 && (bool) preg_match('/ready/i', $out), $out);
+put("$jdir/test-plan.md", str_replace('logs/php.log', 'logs/gone.log', (string) file_get_contents("$jdir/test-plan.md")));
+[$code, $out] = $jm('judge', 'ready', 'judge-41');
+check('evidence that names a file which is not there does not count', $code === 1 && str_contains($out, 'logs/gone.log'), $out);
+put("$jdir/test-plan.md", str_replace('logs/gone.log', 'logs/php.log', (string) file_get_contents("$jdir/test-plan.md")));
+[$code, $out] = $jm('judge', 'verdict', 'judge-41', 'ship-it');
+check('a verdict is one of the four', $code === 2 && str_contains($out, 'merge-after-fixes'), $out);
+[$code, $out] = $jm('judge', 'verdict', 'judge-41', 'merge-after-fixes', '--head', 'abc1234');
+check('a verdict on a ready run is recorded with the commit it is for', $code === 0 && ($jrun()['verdict']['verdict'] ?? null) === 'merge-after-fixes' && ($jrun()['verdict']['head'] ?? null) === 'abc1234', $out);
+[$code, $out] = $jm('gate', '--task', 'judge-41');
+check('the merge gate does not ask a judge run for a build, a brief or a review of our own', !preg_match('/brief|built by/i', $out), $out);
+
+// A group: several pull requests judged in one sitting.
+$jm('run', 'judge-week', '--type', 'judge-group');
+$jm('run', 'judge-42', '--type', 'judge', '--pr', 'acme-booking#42', '--group', 'judge-week');
+$jm('run', 'judge-41', '--group', 'judge-week');
+[$code, $out] = $jm('judge', 'group', 'judge-week');
+$gdir2 = glob("$jws/runs/*-judge-week")[0];
+$over = (string) @file_get_contents("$gdir2/overview.html");
+check('judge group writes one overview page with a line per pull request: its verdict, or what is still open', $code === 0 && (bool) preg_match('~acme-booking #41.*merge after fixes~s', $over) && (bool) preg_match('~acme-booking #42.*not ready~is', $over), $out . $over);
+check('and prints the same, with the page\'s address', (bool) preg_match('/^acme-booking #41\s+merge-after-fixes/m', $out) && (bool) preg_match('/^acme-booking #42\s+not ready/m', $out) && str_contains($out, 'overview.html'), $out);
+[$code, $out] = $jm('panel', '--json', '--task', 'judge-42');
+$jp = json_decode($out, true)['current'] ?? [];
+check('the panel shows a judge run with its pull request and no review-of-our-own line', ($jp['type'] ?? null) === 'judge' && ($jp['pr'] ?? null) === 'acme-booking #42', $out);
+$js = (string) file_get_contents("$core/skills/judge-pr/SKILL.md");
+check('the judge-pr skill opens a judge run, fills the test plan first, and gives the verdict through the gate', str_contains($js, '--type judge') && str_contains($js, 'test-plan.md') && str_contains($js, 'muster judge ready') && str_contains($js, 'muster judge verdict') && str_contains($js, 'muster judge group'), '');
+
+echo "issue 99: built means the product was used: a hand-over the gate looks for\n";
+$hws2 = "$tmp/ws-handover";
+mkdir($hws2);
+muster($core, $hws2, 'init', '--name', 'handover', '--repo', $repoA);
+$hm = fn (string ...$a) => muster($core, $hws2, ...$a);
+$hc = json_decode((string) file_get_contents("$hws2/project/muster.json"), true);
+$hc['checks'] = ['acme-booking' => [['name' => 'ok', 'run' => 'true']]];
+$hc['roles'] = new stdClass();
+file_put_contents("$hws2/project/muster.json", json_encode($hc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$hm('practice', 'keep');
+$hm('run', 'add-notice', '--repo', 'acme-booking', '--size', 'standard', '--type', 'change');
+$hdir = glob("$hws2/runs/*-add-notice")[0];
+$hm('check', 'acme-booking');
+$hm('step', 'add-notice', '--built-by', 'build');
+put("$hdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
+$hm('consumers', 'add-notice', 'none', '--reason', 'nothing leaves the repo');
+[$code, $out] = $hm('gate', '--task', 'add-notice');
+check('the gate stays closed for a task above trivial with no hand-over', $code === 1 && (bool) preg_match('/^- hand-over: .*no hand-over/mi', $out) && str_contains($out, 'muster handover add-notice'), $out);
+[$code, $out] = $hm('handover', 'add-notice');
+$hfile = "$hdir/handover.md";
+check('muster handover writes the hand-over file with its four parts, and says it is not filled', $code === 1 && is_file($hfile) && (bool) preg_match('/## Used on the running product.*## The test fails without the code.*## My own read of the diff.*## Checks/s', (string) file_get_contents($hfile)), $out);
+[$code, $out] = $hm('gate', '--task', 'add-notice');
+check('an unfilled hand-over keeps the gate closed, part by part', $code === 1 && (bool) preg_match('/hand-over:.*Used on the running product/s', $out), $out);
+put("$hdir/shots/notice.png", 'png');
+$filled = "# Hand-over: add-notice\n\n## Used on the running product\n\nOpened Settings as an editor on the task's site, saw the notice (shots/notice.png).\n\n## The test fails without the code\n\nWith the new method removed: `1) NoticeTest::test_shown Failed asserting that false is true`.\n\n## My own read of the diff\n\nRead it top to bottom; one leftover debug line removed.\n\n## Checks\n\n`muster check acme-booking`: pass at the task's commit.\n";
+put($hfile, str_replace('shots/notice.png', 'shots/missing.png', $filled));
+[$code, $out] = $hm('handover', 'add-notice');
+check('proof that names a file which is not in the run folder does not count', $code === 1 && str_contains($out, 'shots/missing.png'), $out);
+put($hfile, $filled);
+[$code, $out] = $hm('handover', 'add-notice');
+check('a filled hand-over with its proof in the run folder is complete', $code === 0 && (bool) preg_match('/complete/i', $out), $out);
+[$code, $out] = $hm('gate', '--task', 'add-notice');
+check('and the gate opens', $code === 0 && (bool) preg_match('/^- hand-over: complete/m', $out), $out);
+put($hfile, str_replace("Opened Settings as an editor on the task's site, saw the notice (shots/notice.png).", 'not possible: the change is a build script, there is nothing to open', $filled));
+[$code, $out] = $hm('handover', 'add-notice');
+check('"not possible" with its reason is accepted for a change with nothing to use, and said out loud', $code === 0 && (bool) preg_match('/not used on a running product.*build script/i', $out), $out);
+[$code, $out] = $hm('handover', 'add-notice', '--back', 'no proof of use: the builder read the code only');
+$hrun = json_decode((string) file_get_contents("$hdir/run.json"), true);
+check('a build sent back at the hand-over is counted, with why', $code === 0 && ($hrun['sent_back'][0]['why'] ?? null) === 'no proof of use: the builder read the code only', $out);
+[$code, $out] = $hm('report', 'add-notice');
+check('and the report says how many builds were sent back there', (bool) preg_match('/Sent back at the hand-over: 1/', $out), $out);
+$hm('run', 'typo', '--repo', 'acme-booking', '--size', 'trivial');
+$hm('check', 'acme-booking');
+[$code, $out] = $hm('gate', '--task', 'typo');
+check('a trivial task is not asked for a hand-over', !preg_match('/no hand-over/i', $out), $out);
+$hc['handover'] = 'off';
+file_put_contents("$hws2/project/muster.json", json_encode($hc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+unlink($hfile);
+[$code, $out] = $hm('gate', '--task', 'add-notice');
+check('a project can switch the hand-over off', $code === 0 && !preg_match('/no hand-over/i', $out), $out);
+$bs = (string) file_get_contents("$core/skills/build-task/SKILL.md");
+check('build-task ends with the hand-over, and the failing test seen with the code removed', str_contains($bs, 'muster handover') && (bool) preg_match('/fail without the code/i', $bs), '');
+check('plan-task: a fact the brief rests on is tried, or marked "read, not run"', str_contains((string) file_get_contents("$core/skills/plan-task/SKILL.md"), 'read, not run'), '');
+$rs = (string) file_get_contents("$core/skills/review-task/SKILL.md");
+check('review-task reads the hand-over first, and asks for a fresh reviewer after two resumes', str_contains($rs, 'handover.md') && (bool) preg_match('/fresh reviewer/i', $rs), '');
+check('run-task gives the build role a site to use', (bool) preg_match('/build role.*(site|muster env up)/is', (string) file_get_contents("$core/skills/run-task/SKILL.md")) && str_contains((string) file_get_contents("$core/skills/run-task/SKILL.md"), 'muster handover'), '');
+
+echo "issue 100: checks that share nothing, shards, a flaky gate run many times, and a standing bench\n";
+$kws = "$tmp/ws-isolated";
+mkdir($kws);
+muster($core, $kws, 'init', '--name', 'isolated', '--repo', $repoA);
+$km = fn (string ...$a) => muster($core, $kws, ...$a);
+$kset = function (array $gates, array $more = []) use ($kws) {
+    $cfg = json_decode((string) file_get_contents("$kws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$kws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$klog = fn (string $name): string => (string) @file_get_contents("$kws/runs/checks/acme-booking/$name.log");
+$marks = "$tmp/isolated-marks";
+mkdir($marks);
+
+// A scratch database name and a port of its own for every run of a gate.
+$kset([['name' => 'suite', 'run' => 'echo db={run_db} port={run_port} env=$MUSTER_RUN_DB/$MUSTER_RUN_PORT; sleep 1',
+    'before' => "echo made {run_db} >> $marks/before.txt", 'after' => "echo dropped {run_db} >> $marks/after.txt"]], ['check_ports' => '18470-18479']);
+[$code, $out] = $km('check', 'acme-booking');
+check('a gate gets a database name and a port of its own, in its command and in its environment', $code === 0 && (bool) preg_match('/db=(muster_acme_booking_[0-9a-f]{8}) port=(1847\d) env=\1\/\2/', $klog('suite'), $one), $out . $klog('suite'));
+check('its "before" line runs first and its "after" line runs last, with the same names', (bool) preg_match('/^made ' . ($one[1] ?? 'x') . '$/m', (string) @file_get_contents("$marks/before.txt")) && (bool) preg_match('/^dropped ' . ($one[1] ?? 'x') . '$/m', (string) @file_get_contents("$marks/after.txt")), (string) @file_get_contents("$marks/before.txt"));
+$m = escapeshellarg("$core/bin/muster");
+[$code, $out] = run(['sh', '-c', "php $m check acme-booking > $marks/a.txt 2>&1 & php $m check acme-booking > $marks/b.txt 2>&1; wait; cat " . escapeshellarg("$kws/runs/checks/acme-booking/records.jsonl") . ' | tail -2'], $kws);
+preg_match_all('/^made (\S+)$/m', (string) file_get_contents("$marks/before.txt"), $made);
+check('two runs of the same gate side by side get different names and both pass', count(array_unique($made[1])) === 3 && substr_count($out, '"result":"pass"') === 2, $out . implode(',', $made[1]));
+$kset([['name' => 'suite', 'run' => 'echo ran', 'before' => 'echo no database here; exit 3', 'after' => "echo cleaned >> $marks/after2.txt"]]);
+[$code, $out] = $km('check', 'acme-booking');
+check('a "before" line that fails is a SETUP outcome, the gate does not run, and "after" still does', $code === 1 && (bool) preg_match('/^SETUP\s+suite/m', $out) && !str_contains($klog('suite'), "ran\n") && is_file("$marks/after2.txt"), $out . $klog('suite'));
+
+// Shards: one gate in parts, side by side, one line and one record.
+$kset([['name' => 'suite', 'run' => 'echo part {shard} of {shards} on {run_db}; sleep 1; test {shard} -ne 9', 'shards' => 3]]);
+$start = microtime(true);
+[$code, $out] = $km('check', 'acme-booking');
+$took = microtime(true) - $start;
+$log = $klog('suite');
+check('a gate with shards runs its parts side by side and gives one line', $code === 0 && substr_count($out, 'PASS  suite') === 1 && (bool) preg_match('/^PASS\s+suite\b.*3 shards/m', $out) && $took < 2.8, $out . " took $took");
+check('each part has its own number and its own database name, and one log holds them all', (bool) preg_match('/part 1 of 3/', $log) && (bool) preg_match('/part 3 of 3/', $log) && preg_match_all('/on (muster_\S+)/', $log, $dbs) === 3 && count(array_unique($dbs[1])) === 3, $log);
+$rec = json_decode((string) (array_slice(file("$kws/runs/checks/acme-booking/records.jsonl"), -1)[0] ?? ''), true);
+check('and one record, with the number of shards', count($rec['gates'] ?? []) === 1 && ($rec['gates'][0]['shards'] ?? null) === 3 && ($rec['gates'][0]['outcome'] ?? null) === 'pass', json_encode($rec));
+$kset([['name' => 'suite', 'run' => 'echo part {shard}; test {shard} -ne 2', 'shards' => 3]]);
+[$code, $out] = $km('check', 'acme-booking');
+check('one failing shard fails the gate and the line says which', $code === 1 && (bool) preg_match('/^FAIL\s+suite\b.*shard 2/m', $out), $out);
+
+// A limit on gates at once.
+$kset([['name' => 'slow', 'run' => 'sleep 2; echo done']], ['check_limit' => 1]);
+[$code, $out] = run(['sh', '-c', "php $m check acme-booking > $marks/c.txt 2>&1 & sleep 0.6; php $m check acme-booking; wait"], $kws);
+check('with a limit of one, a second check waits for the first and says so', $code === 0 && (bool) preg_match('/waiting: 1 check.* limit of 1/i', $out) && (bool) preg_match('/^PASS\s+slow/m', $out), $out);
+
+// A test that fails at random is fixed when many runs under load pass.
+$kset([['name' => 'steady', 'run' => 'echo fine'], ['name' => 'random', 'run' => "n=\$(cat $marks/n 2>/dev/null || echo 0); echo \$((n+1)) > $marks/n; test \$((n % 4)) -ne 3"]]);
+[$code, $out] = $km('check', 'flaky', 'acme-booking', 'steady', '--runs', '12', '--parallel', '4');
+check('check flaky runs a gate many times and passes when every run passes', $code === 0 && (bool) preg_match('/12 of 12 runs passed/', $out), $out);
+[$code, $out] = $km('check', 'flaky', 'acme-booking', 'random', '--runs', '8', '--parallel', '1');
+check('one failure in the runs fails it, with the count and the log of a failing run', $code === 1 && (bool) preg_match('/6 of 8 runs passed/', $out) && (bool) preg_match('~runs/checks/acme-booking/flaky/random-\d+\.log~', $out), $out);
+[$code, $out] = $km('check', 'flaky', 'acme-booking', 'nope');
+check('check flaky for a gate that does not exist is refused', $code === 2, $out);
+
+// A standing bench: one site of the workspace's own, not a task.
+$kc = json_decode((string) file_get_contents("$kws/project/muster.json"), true);
+$kc['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'ports' => '18480-18489',
+    'bench' => ['cannot' => ['send real mail', 'reach the payment provider']]];
+$kc['roles'] = new stdClass();
+file_put_contents("$kws/project/muster.json", json_encode($kc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $km('bench', 'up', '--dry-run');
+check('bench up plans a standing site of the workspace\'s own', $code === 0 && is_file("$kws/runs/bench/env/php8.3/compose.yml") && str_contains($out, 'dry run'), $out);
+[$code, $out] = $km('bench', 'status');
+check('bench status says whether it runs, and what it cannot do', $code === 0 && (bool) preg_match('/not running/i', $out) && str_contains($out, 'send real mail') && str_contains($out, 'reach the payment provider'), $out);
+[$code, $out] = $km('panel', '--json');
+$kp = json_decode($out, true);
+check('the bench is not a task: the panel does not list it as one', $kp['current'] === null && $kp['tasks'] === [], $out);
+[$code, $out] = $km('task', 'list');
+check('nor does the task list', !preg_match('/^\S*bench\b/m', $out), $out);
+[$code, $out] = $km('bench', 'fly');
+check('bench takes up, reset, status or down', $code === 2 && str_contains($out, 'reset'), $out);
+
+echo "issue 102: what a run started, a cleanup that keeps unpushed work, a backlog, and what is already known\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$ows = "$tmp/ws-house";
+mkdir($ows);
+muster($core, $ows, 'init', '--name', 'house', '--repo', $repoA);
+$om = fn (string ...$a) => muster($core, $ows, ...$a);
+$om('run', 'with-things', '--repo', 'acme-booking');
+$odir = glob("$ows/runs/*-with-things")[0];
+[$code, $out] = $om('started', 'add', 'with-things', 'container', 'house-mysql-test', '--note', 'the suite\'s database');
+check('started add records something a run started', $code === 0 && (json_decode((string) file_get_contents("$odir/run.json"), true)['started_things'][0]['id'] ?? null) === 'house-mysql-test', $out);
+$om('work', 'with-things', 'acme-booking', '--branch', 'task/with-things');
+[$code, $out] = $om('started', 'list', 'with-things');
+check('started list shows what was recorded and what Muster started itself for the run', $code === 0 && (bool) preg_match('/container\s+house-mysql-test.*the suite\'s database/', $out) && (bool) preg_match('~checkout\s+runs/\S+/work/acme-booking~', $out), $out);
+[$code, $out] = $om('started', 'list');
+check('with no run it lists every open run that still has something', (bool) preg_match('/with-things/', $out) && str_contains($out, 'house-mysql-test'), $out);
+[$code, $out] = $om('started', 'add', 'with-things', 'spaceship', 'x');
+check('a kind is one of a known few', $code === 2 && str_contains($out, 'container'), $out);
+[$code, $out] = $om('started', 'remove', 'with-things', 'container', 'house-mysql-test');
+check('started remove takes an entry off once the thing is gone', $code === 0 && empty(json_decode((string) file_get_contents("$odir/run.json"), true)['started_things']), $out);
+
+// Cleanup: old and closed run folders go, unpushed work is kept and named.
+$old = function (string $slug, array $more = []) use ($ows) {
+    $dir = "$ows/runs/2026-01-05-$slug";
+    put("$dir/run.json", json_encode(['slug' => $slug, 'created' => '2026-01-05', 'started' => '2026-01-05T10:00:00+00:00', 'decision' => null] + $more));
+    put("$dir/brief.md", "x\n");
+    touch("$dir/run.json", time() - 30 * 86400);
+    return $dir;
+};
+$oldClosed = $old('old-closed', ['closed' => '2026-01-06']);
+$oldOpen = $old('old-open');
+put("$ows/runs/2026-01-07-stray/notes.txt", "no run.json here\n");
+$om('run', 'fresh-one', '--repo', 'acme-booking');
+put("$odir/work/acme-booking/unpushed.php", "<?php\n");
+git("$odir/work/acme-booking", 'add', 'unpushed.php');
+git("$odir/work/acme-booking", 'commit', '-q', '--no-verify', '-m', 'work that is nowhere else');
+$or = json_decode((string) file_get_contents("$odir/run.json"), true);
+$or['closed'] = '2026-01-06';
+file_put_contents("$odir/run.json", json_encode($or));
+touch("$odir/run.json", time() - 30 * 86400);
+[$code, $out] = $om('cleanup');
+check('cleanup with no yes removes nothing and says what it would do', $code === 0 && is_dir($oldClosed) && (bool) preg_match('/^remove\s+runs\/2026-01-05-old-closed/m', $out) && str_contains($out, 'Nothing was removed'), $out);
+check('a run with work that is on no remote is kept and named', (bool) preg_match('/^keep\s+runs\/\S+with-things.*(unpushed|on no remote)/m', $out), $out);
+check('an old run that was never closed is named, not removed', (bool) preg_match('/^stale\s+runs\/2026-01-05-old-open.*never closed/m', $out), $out);
+check('a folder under runs/ that is not a run is named', (bool) preg_match('/^stray\s+runs\/2026-01-07-stray/m', $out), $out);
+check('a fresh run is left alone and not mentioned', !preg_match('/fresh-one/', $out), $out);
+[$code, $out] = $om('cleanup', '--yes');
+check('cleanup --yes removes the closed old run and keeps the one with unpushed work', $code === 0 && !is_dir($oldClosed) && is_dir($odir) && is_dir($oldOpen) && is_file("$odir/work/acme-booking/unpushed.php"), $out);
+check('and writes what it removed to a log', str_contains((string) @file_get_contents("$ows/runs/cleanup-log.md"), 'old-closed'), '');
+[$code, $out] = $om('cleanup', '--yes', '--days', '1', '--stale');
+check('--stale also removes old runs that were never closed, on the developer\'s word', !is_dir($oldOpen) && is_dir($odir), $out);
+[$code, $out] = $om('task', 'list');
+check('task list names a folder that is not a run', (bool) preg_match('/2026-01-07-stray.*no run\.json/', $out), $out);
+
+// A backlog, committed with the workspace.
+[$code, $out] = $om('backlog', 'add', 'The export screen shows the old label', '--kind', 'bug', '--where', 'src/export.php:12');
+check('backlog add records an item with an id in the project folder', $code === 0 && (json_decode((string) @file_get_contents("$ows/project/backlog.json"), true)['items'][0]['id'] ?? null) === 'B1' && str_contains($out, 'B1'), $out);
+$om('run', 'saw-things', '--repo', 'acme-booking');
+$om('outside', 'saw-things', 'The import screen crashes on an empty file', '--where', 'src/import.php:3');
+$om('outside', 'saw-things', 'A typo on the help tab');
+[$code, $out] = $om('backlog', 'import', 'saw-things');
+check('backlog import takes what a run saw outside its edge', $code === 0 && (bool) preg_match('/2 item/', $out) && count(json_decode((string) file_get_contents("$ows/project/backlog.json"), true)['items']) === 3, $out);
+[$code, $out] = $om('backlog', 'import', 'saw-things');
+check('and does not take the same line twice', (bool) preg_match('/nothing new|0 item/i', $out) && count(json_decode((string) file_get_contents("$ows/project/backlog.json"), true)['items']) === 3, $out);
+[$code, $out] = $om('backlog', 'done', 'B2', '--reason', 'fixed in the import task');
+[$code2, $out2] = $om('backlog', 'list');
+check('backlog done closes one with its reason, and list shows what is open', $code === 0 && !preg_match('/^B2\s/m', $out2) && (bool) preg_match('/^B1\s+bug\s/m', $out2) && (bool) preg_match('/^B3\s/m', $out2), $out . $out2);
+
+// What is already known is checked before anything is called a bug.
+[$code, $out] = $om('known', 'add', 'Two-factor codes are not asked for on the staging domain, by design', '--kind', 'decided', '--source', 'issue 412');
+check('known add records a thing that is decided, settled or not a bug, with its source', $code === 0 && (json_decode((string) @file_get_contents("$ows/project/known.json"), true)['entries'][0]['kind'] ?? null) === 'decided', $out);
+[$code, $out] = $om('known', 'add', 'x', '--kind', 'decided');
+check('a known entry needs its source', $code === 2 && str_contains($out, '--source'), $out);
+[$code, $out] = $om('known', 'check', 'The staging domain does not ask for two-factor codes');
+check('known check finds a candidate that is already known and exits 1, with the entry and its source', $code === 1 && str_contains($out, 'issue 412') && (bool) preg_match('/KNOWN/', $out), $out);
+[$code, $out] = $om('known', 'check', 'The export button downloads an empty file');
+check('and exits 0 for one that nothing covers', $code === 0 && (bool) preg_match('/nothing known/i', $out), $out);
+put("$ows/project/decisions.md", "| ID | Date | Status | By | Decision | Notes |\n|---|---|---|---|---|---|\n| D1 | 2026-01-01 | locked | dev | Guests may not export bookings | |\n");
+[$code, $out] = $om('known', 'check', 'Guests cannot export bookings');
+check('the decision ledger is read too', $code === 1 && str_contains($out, 'D1'), $out);
+foreach (['side-effects', 'review-task', 'judge-pr', 'qa-task'] as $skill) {
+    $has[$skill] = str_contains((string) file_get_contents("$core/skills/$skill/SKILL.md"), 'muster known check');
+}
+check('the skills that file findings check what is known first', !in_array(false, $has, true), json_encode($has));
+
+echo "issues 105, 106 and the rest of 103 and 104: a lessons loop, a memory review, rules merged and confirmed, hosts a test site may not reach\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$ecore = fresh_core('core-lessons');
+$ews2 = "$tmp/ws-lessons";
+mkdir($ews2);
+muster($ecore, $ews2, 'init', '--name', 'lessons', '--repo', $repoA, '--tool', 'claude');
+$em = fn (string ...$a) => muster($ecore, $ews2, ...$a);
+$em('role', 'add', 'review');
+$em('run', 'slow-one', '--repo', 'acme-booking', '--size', 'small', '--budget', '30');
+$edir = glob("$ews2/runs/*-slow-one")[0];
+$er = json_decode((string) file_get_contents("$edir/run.json"), true);
+$er['started'] = date('c', time() - 95 * 60);
+file_put_contents("$edir/run.json", json_encode($er));
+foreach (['review', 'fix', 'review', 'fix', 'review', 'review'] as $i => $kind) {
+    $em('round', 'slow-one', $kind);
+}
+$em('step', 'slow-one', 'Asking', '--waiting', 'Which wording?', '--waiting', 'Drop the column?');
+$em('step', 'slow-one', '--answered', '1');
+$em('outside', 'slow-one', 'An old label on the export screen');
+put("$edir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'notes', 'findings' => [['severity' => 'major', 'title' => 'a', 'status' => 'fixed'], ['severity' => 'low', 'title' => 'b'], ['severity' => 'low', 'title' => 'c', 'status' => 'fixed']]]));
+[$code, $out] = $em('session', 'close', 'slow-one');
+$numbers = (string) @file_get_contents("$ews2/lessons/numbers.md");
+check('session close writes one row for the run, counted from the run folder', $code === 0 && (bool) preg_match('/^\| ' . date('Y-m-d') . ' \| slow-one \| small, 30 min \| 9\d min \| 4 \| 2 \| 0\/1\/0\/2 \| 1 \| \d+ \| 2 \|/m', $numbers), $out . $numbers);
+check('and says a lesson is due, with why: past the budget, more than three review rounds', (bool) preg_match('/lesson is due/i', $out) && (bool) preg_match('/past its budget/i', $out) && (bool) preg_match('/4 review rounds/', $out) && str_contains($out, 'muster lesson add slow-one'), $out);
+[$code, $out] = $em('session', 'close', 'slow-one');
+check('closing the same session twice does not write a second row', substr_count((string) file_get_contents("$ews2/lessons/numbers.md"), '| slow-one |') === 1, $out);
+$em('run', 'smooth-one', '--repo', 'acme-booking', '--size', 'small');
+$em('round', 'smooth-one', 'review');
+[$code, $out] = $em('session', 'close', 'smooth-one');
+check('a good run gets its row too, and no lesson is asked for', $code === 0 && str_contains((string) file_get_contents("$ews2/lessons/numbers.md"), '| smooth-one |') && !preg_match('/lesson is due/i', $out), $out);
+
+[$code, $out] = $em('lesson', 'add', 'slow-one', 'Four rounds for a wording change');
+$lesson = glob("$ews2/lessons/slow-one/*-four-rounds-for-a-wording-change.md")[0] ?? '';
+check('lesson add writes a lesson file for the run, with its numbers and the three questions', $code === 0 && $lesson !== '' && (bool) preg_match('/What happened.*Why the rounds found things.*What would have prevented/s', (string) file_get_contents($lesson)) && str_contains((string) file_get_contents($lesson), '4 review rounds'), $out);
+[$code, $out] = $em('lesson', 'list', '--unread');
+check('lesson list --unread names a lesson nobody has read with the developer yet', $code === 0 && str_contains($out, 'four-rounds-for-a-wording-change.md'), $out);
+$em('rule', 'add', 'A wording change is a small task: fast checks and one look.', '--for', 'all', '--source', 'developer');
+$lrel = substr($lesson, strlen($ews2) + 1);
+[$code, $out] = $em('lesson', 'read', $lrel, '--changed', 'a wording change is sized small', '--rule', 'R1');
+$readUp = (string) @file_get_contents("$ews2/lessons/read-up-to.md");
+check('lesson read records the reading: the lessons, what changed, the rule it made', $code === 0 && str_contains($readUp, 'four-rounds-for-a-wording-change.md') && str_contains($readUp, 'a wording change is sized small') && str_contains($readUp, 'R1'), $out . $readUp);
+check('and the rule now names the lesson it came from', str_contains((string) (json_decode((string) file_get_contents("$ews2/project/rules.json"), true)['rules'][0]['lesson'] ?? ''), 'four-rounds-for-a-wording-change.md'));
+[$code, $out] = $em('lesson', 'list', '--unread');
+check('after the reading the lesson is no longer unread', !str_contains($out, 'four-rounds-for-a-wording-change.md'), $out);
+[$code, $out] = $em('lesson', 'read', $lrel);
+check('a reading needs what changed, and "nothing" is an answer', $code === 2 && str_contains($out, '--changed'), $out);
+
+// A rule is confirmed, or not, by the tasks after it.
+[$code, $out] = $em('rule', 'confirm', 'R1', '--task', 'smooth-one', 'no', '--note', 'the task still took four rounds');
+$em('run', 'third-one', '--repo', 'acme-booking');
+$em('rule', 'confirm', 'R1', '--task', 'third-one', 'no');
+[$code, $out] = $em('rule', 'check');
+check('a rule that two later tasks did not confirm is named for retiring or rewriting', $code === 1 && (bool) preg_match('/R1 was not confirmed by 2 later tasks/', $out), $out);
+[$code, $out] = $em('rule', 'list');
+check('rule list shows where a rule came from and how it has held', (bool) preg_match('/R1.*lesson.*0 of 2/s', $out), $out);
+$em('rule', 'add', 'A label change is a small task.', '--for', 'role:review', '--source', 'developer');
+[$code, $out] = $em('rule', 'merge', 'R1', 'R2', '--into', 'A wording or label change is a small task: fast checks and one look.');
+$rules = json_decode((string) file_get_contents("$ews2/project/rules.json"), true)['rules'];
+check('rule merge makes one rule for everyone the two were for, and retires both with where they went', $code === 0 && ($rules[2]['for'] ?? null) === ['all', 'role:review'] && str_contains((string) ($rules[0]['retired']['reason'] ?? ''), 'R3') && str_contains((string) ($rules[1]['retired']['reason'] ?? ''), 'R3'), $out . json_encode($rules));
+
+// A coding tool's own memory, read beside the rules.
+$mem = "$tmp/claude-home/projects/" . preg_replace('/[^A-Za-z0-9]/', '-', (string) realpath($ews2)) . '/memory';
+put("$mem/MEMORY.md", "- [Small wording](small-wording.md) — x\n");
+put("$mem/small-wording.md", "---\nname: small-wording\ndescription: a wording or label change is a small task with fast checks\nmetadata:\n  type: feedback\n---\n\nA wording or label change is a small task: fast checks and one look.\n");
+put("$mem/no-default-ports.md", "---\nname: no-default-ports\ndescription: workspace services never bind a default port on the machine\nmetadata:\n  type: feedback\n---\n\nNever bind 3306 or 5432.\n");
+put("$mem/address-people.md", "---\nname: address-people\ndescription: how to address teammates in comments\nmetadata:\n  type: user\n---\n\nPlain mentions.\n");
+putenv("CLAUDE_CONFIG_DIR=$tmp/claude-home");
+$before = hash('sha256', implode('', array_map('file_get_contents', glob("$mem/*.md"))));
+[$code, $out] = $em('memory', 'review');
+check('memory review lists each entry of the tool\'s memory for this workspace beside the rule that covers it', $code === 0 && (bool) preg_match('/^COVERED\s+small-wording.*R3/m', $out) && (bool) preg_match('/^NO RULE\s+no-default-ports/m', $out), $out);
+check('a personal entry is said to belong in the tool\'s memory', (bool) preg_match('/^PERSONAL\s+address-people/m', $out), $out);
+check('it proposes the command for one with no rule, and changes nothing', str_contains($out, 'muster rule add') && $before === hash('sha256', implode('', array_map('file_get_contents', glob("$mem/*.md")))) && count(json_decode((string) file_get_contents("$ews2/project/rules.json"), true)['rules']) === 3, $out);
+for ($i = 0; $i < 12; $i++) {
+    put("$mem/extra-$i.md", "---\nname: extra-$i\ndescription: something about the project number $i\nmetadata:\n  type: project\n---\n\nx\n");
+}
+[$code, $out] = $em('status');
+check('status says when a tool\'s memory holds many entries about this workspace', (bool) preg_match('/memory.*1[0-9] entries.*muster memory review/is', $out), $out);
+putenv('CLAUDE_CONFIG_DIR');
+[$code, $out] = $em('memory', 'review', '--tool', 'codex');
+check('for a tool whose memory Muster cannot read it says so', $code === 0 && (bool) preg_match('/claude/i', $out), $out);
+
+// Hosts a test site, and the WP-CLI beside it, may not reach.
+$ecfg = json_decode((string) file_get_contents("$ews2/project/muster.json"), true);
+$ecfg['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'ports' => '18490-18499',
+    'block_hosts' => ['api.live.example'], 'hosts' => ['hub.test' => '10.0.0.5']];
+file_put_contents("$ews2/project/muster.json", json_encode($ecfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$em('run', 'site-task');
+[$code, $out] = $em('env', 'up', 'site-task', '--dry-run');
+$compose = (string) @file_get_contents(glob("$ews2/runs/*-site-task")[0] . '/env/php8.3/compose.yml');
+check('a blocked host and a mapped host are in the site\'s Compose file', $code === 0 && (bool) preg_match('/extra_hosts:\s*\n\s+- "api\.live\.example:0\.0\.0\.0"\s*\n\s+- "hub\.test:10\.0\.0\.5"/', $compose), $compose);
+[$code, $out] = run(['php', '-r', 'require $argv[1] . "/lib/muster.php"; echo implode(" ", Muster\env_wp_command(["network" => "n", "project" => "p", "cli" => "wordpress:cli", "address" => "http://127.0.0.1:1", "db" => "d", "database" => "x", "password" => "pw", "stack" => "wordpress", "hosts" => ["api.live.example" => "0.0.0.0"]], ["plugin", "list"]));', $ecore]);
+check('and the WP-CLI container gets the same hosts as the site', $code === 0 && str_contains($out, '--add-host api.live.example:0.0.0.0'), $out);
+$ecfg['env']['block_hosts'] = ['not a host!'];
+file_put_contents("$ews2/project/muster.json", json_encode($ecfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $em('env', 'up', 'site-task', '--dry-run');
+check('a host name that is not one is refused', $code === 2, $out);
 
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";

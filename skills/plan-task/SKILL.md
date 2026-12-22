@@ -44,6 +44,11 @@ Then, before asking anything, read what can be read: the task or issue text, the
 instruction files, the code the task touches, an existing contract between the repos. Every fact the plan
 rests on goes into the brief with its source: a path and line, a link, a command and its output.
 
+**A fact the brief rests on is tried, not only read.** What a screen shows, what a call answers, what a
+setting does: try it on a running site or service (`muster env up <slug>`) before it goes into the brief.
+A fact that could not be tried is written "read, not run", with what would try it. A build must not be the
+first time anyone finds out that the brief was wrong about the product.
+
 Get facts from the place that decides them: a column's limit from the schema in effect, not from one
 migration line; "shows everywhere" by following the code paths that write it. A wrong fact costs a second
 round in every repo.

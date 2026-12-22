@@ -17,6 +17,14 @@ export type Current = {
   decision: string | null
   built_by: string[]
   review: { ok: boolean; text: string }
+  /** A judge run: the pull request it judges ("<repo> #<n>") and its verdict once given. */
+  pr?: string | null
+  verdict?: string | null
+  /** Minutes for a task of its size, minutes used since it started, and whether it is past them. */
+  budget?: number | null
+  minutes?: number | null
+  over_budget?: boolean
+  rounds?: { review: number; fix: number }
   connected: { ok: boolean; text: string } | null
 }
 

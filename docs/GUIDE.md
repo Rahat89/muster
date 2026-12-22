@@ -206,11 +206,26 @@ The commands the tool runs:
 | 2. Plan | Scope, facts, your decisions one question at a time, the brief | `plan-task`; the brief is shown as a page with `muster page runs/<run>/brief.md` |
 | 3. Build | Tests first and seen failing, then the code, small commits | `muster prepare <repo>`, `build-task` |
 | 4. Check | The repo's own lint, types, tests and builds | `muster check --task <slug>` |
+| 4b. Hand over | The builder used the change on the running product, saw the new test fail without the code, read its own diff | `muster handover <slug>`; the gate looks for it above a trivial task |
 | 5. Review | The diff against the brief, by a role that did not write it | `review-task` |
 | 6. Test | The change as a user meets it, on the task's own site | `muster env up <slug>`, `qa-task` |
 | 7. Report | One page, the decision first | `muster report <slug>` |
 | 8. Gate | Whether the task may go to the shared branch | `muster gate --task <slug>` |
 | 9. Close | Stop the site, close the run | `muster env down <slug>`, `muster task close <slug>` |
+
+**Judging someone else's pull request** is a run of its own: `muster run judge-41 --type judge --pr api#41`
+makes a test plan in place of a brief. The plan is filled first (each check a must, a should or not
+needed), `muster judge ready judge-41` says what still stands before the verdict, and `muster judge verdict`
+is refused until nothing does. The checks a project always asks about and the readers it always sends are
+`"judge": {"checks": [...], "readers": [...]}` in `project/muster.json`. Several pull requests judged together
+share a group (`--type judge-group`, then `--group`) and one overview page: `muster judge group <group>`.
+
+**A task has a budget and an edge.** `muster run` gives it a budget in minutes from its size (20, 45, 150,
+240; `"budgets"` in `project/muster.json`, or `--budget`) and takes `--edge "<what is inside it>"`. The panel
+and `muster report` show the minutes against the budget and the count of review rounds and fix passes
+(`muster round <slug> review|fix`). A fix pass past the limit (`"fix_passes"`, 2) is refused until you said
+so. What a reviewer or tester sees outside the edge goes to `muster outside <slug> "<what>"`, or is marked
+`"outside": true` in their report: it is listed on the page and does not change the decision.
 
 **For a bug fix**, two more lines before the code: `muster verify <slug> add "<the report>" confirmed
 --evidence "<proof>"` records that the report was checked against the code, and `muster verify <slug>
@@ -267,8 +282,23 @@ muster check status <repo> --level full
 A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted
 changes, or when the gate list changes.
 
-### A test server of your own for heavy gates
+### Checks that share nothing
 
+Two full checks side by side must not spoil each other, and a site must not share a database with a suite.
+
+- **A database and a port per run.** A gate that uses `{run_db}` or `{run_port}` gets a name and a free port
+  of its own each time it runs (`MUSTER_RUN_DB` and `MUSTER_RUN_PORT` in its environment too). Its
+  `"before"` line makes what it needs and its `"after"` line always takes it away:
+  `{"name": "suite", "run": "DB_NAME={run_db} composer test", "before": "mysql -e 'create database {run_db}'",
+  "after": "mysql -e 'drop database {run_db}'"}`.
+- **Shards.** `"shards": 4` runs four copies of the gate side by side with `{shard}` and `{shards}` filled
+  in, each with its own database name, and gives one line and one record.
+- **A limit.** `"check_limit": 2` in `project/muster.json`: at most two gates at once on this machine, in
+  every session; the rest wait and say so.
+- **A test that fails at random** is fixed when many runs pass under load:
+  `muster check flaky <repo> <gate> --runs 100 --parallel 4`.
+
+### A test server of your own for heavy gates
 One laptop that also runs the test sites, the browser checks and the roles is slow at long suites. When
 you have a server of your own, the heavy gates can run there and everything else stays here.
 
@@ -345,6 +375,14 @@ muster env down --all
 | Node | On the machine, with the installed Node | The task's own Postgres container |
 
 The settings, with examples: [ENV.md](ENV.md).
+
+### The standing bench
+
+`muster bench up --from <snapshot>` starts one test site that belongs to the workspace, not to a task, so a
+builder, a reviewer or a tester who needs a running product does not build one from nothing. `muster bench
+reset` brings it back to the snapshot in seconds, `muster bench status` says what it is and what it cannot
+do (`"env": {"bench": {"cannot": ["send real mail"]}}`), so nobody reports as tested what the bench could
+not show. Every `muster env` command works on it with the slug `bench`.
 
 ## 9. Several tasks at once
 
@@ -469,11 +507,18 @@ What you look at instead of asking "where are we": `muster panel`.
 | The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
 | You corrected the tool on how this project works | `muster rule add "<the rule>" --for all\|role:<name>\|skill:<name>\|repo:<name> --source "developer, <date>"`. One sentence, one home (`project/rules.json`), written only into what that reader loads: the role's file, the skill, or the Muster block of `AGENTS.md` for `all`. Not into a tool's own memory, which no other tool or role sees |
+| A run is finished | `muster session close <slug>`: one row in `lessons/numbers.md`, counted from the run folder. It says when a lesson is due |
+| Something went wrong on a run | `muster lesson add <slug> "<a few words>"`, filled from the run folder. `muster lesson list --unread`, then read them with your tool and record the reading: `muster lesson read <file> --changed "<what, or nothing>" --rule <id>` |
+| Did a rule help | `muster rule confirm <id> --task <slug> yes\|no` on the tasks after it. `muster rule check` names a rule two later tasks did not confirm; `muster rule merge <id> <id> --into "<one rule>"` folds two into one |
+| Your coding tool remembers things about the project | `muster memory review`: each entry of Claude Code's own memory for this workspace, beside the rule that covers it or the command that records it where every tool and role reads it. It changes nothing |
 | The rules have grown | `muster rule check`: a reader whose rules pass the limit, two rules that say nearly the same, a path that is gone, a rule also written out by hand in `project/rules.md` or `AGENTS.md`. `muster rule retire <id> --reason "<why>"` takes one out and keeps the reason |
 | You corrected the tool on the same thing again | The tool logs it (`--kind correction`); the second time it must write a check that fails on it |
 | An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |
 | A feature that is a journey needs showing | "record the journey" (the `record-journey` skill), then `muster video <slug>`; the film is `runs/<run>/video/film.mp4` and on the report page |
-| What is still open | `muster task list`, `muster env list` |
+| What is still open | `muster task list`, `muster env list`, `muster started list` (what runs still have on this machine) |
+| Run folders pile up | `muster cleanup` says what it would remove (closed, older than 7 days) and what it keeps (work on no remote, something still running); `--yes` does it |
+| A task saw something it did not do | `muster outside <slug> "<what>"` during the task, `muster backlog import <slug>` after; `muster backlog list` |
+| A reviewer reported something everyone knew | `muster known add "<what>" --kind decided\|settled\|not-a-bug --source "<where>"`. The skills run `muster known check` before a candidate becomes a finding |
 
 ## 14. Limits today
 

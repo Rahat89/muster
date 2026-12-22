@@ -41,7 +41,8 @@ function open_runs(string $ws): array
     sort($files);
     foreach ($files as $file) {
         $run = read_json($file);
-        if (empty($run['closed'])) {
+        // The standing bench is a site of the workspace's own, not a task.
+        if (empty($run['closed']) && empty($run['standing'])) {
             $runs[dirname($file)] = $run;
         }
     }
@@ -123,6 +124,8 @@ function cmd_step(array $opts): int
     $waiting = !empty($opts['no-waiting']) ? [] : $waiting;    foreach ((array) ($opts['waiting'] ?? []) as $line) {
         if (trim((string) $line) !== '' && !in_array(trim((string) $line), $waiting, true)) {
             $waiting[] = trim((string) $line);
+            // Counted for the session's row: how many questions a task put to the developer.
+            $run['asked'] = (int) ($run['asked'] ?? 0) + 1;
         }
     }
     $named = (array) ($opts['tool'] ?? []);
@@ -309,8 +312,16 @@ function panel_data(string $ws, array $config, array $opts): array
             'step_at' => $run['step']['at'] ?? null, 'step_age' => $at === null ? null : max(0, time() - $at), 'tool' => $sessionTool ?? ($run['step']['tool'] ?? null),
             'checklist' => $list, 'done' => count(array_filter($list, fn ($item) => ($item['state'] ?? '') === 'done')), 'total' => count($list), 'decision' => $run['decision'] ?? null,
             'built_by' => array_values((array) ($run['built_by'] ?? [])),
+            'pr' => isset($run['pr']) ? "{$run['pr']['repo']} #{$run['pr']['number']}" : null, 'verdict' => $run['verdict']['verdict'] ?? null,
+            'budget' => isset($run['budget']) ? (int) $run['budget'] : null, 'minutes' => run_minutes($run), 'edge' => $run['edge'] ?? null, 'rounds' => run_rounds($run),
         ];
+        $current['over_budget'] = $current['budget'] !== null && $current['minutes'] !== null && $current['minutes'] > $current['budget'];
         [$reviewed, $line] = review_state($currentDir, $run, $config);
+        if (($run['type'] ?? null) === 'judge') {
+            // A judge run has no review of our own work: what stands before its verdict is its test plan.
+            $stillOpen = judge_open($ws, $config, $currentDir);
+            [$reviewed, $line] = [!$stillOpen, isset($run['verdict']) ? 'verdict: ' . str_replace('-', ' ', $run['verdict']['verdict']) : ($stillOpen ? count($stillOpen) . ' open before the verdict: muster judge ready ' . ($run['slug'] ?? '') : 'ready for the verdict')];
+        }
         $current['review'] = ['ok' => $reviewed, 'text' => $line];
         $current['merged'] = task_merged($ws, $config, $run);
         $connected = connected_state($config, $run);
@@ -428,7 +439,7 @@ function panel_text(array $p, bool $color): string
             ? '  No task in this session yet. Start one with: muster run <slug>, or record a step of an open one: muster step <slug> "<what is happening now>"'
             : '  No open task. Start one with: muster run <slug>');
     } else {
-        $facts = implode(', ', array_filter([$cur['type'], $cur['size'], $cur['risky'] ? 'risky' : null, $cur['tool'] ? "by {$cur['tool']}" : null]));
+        $facts = implode(', ', array_filter([$cur['pr'] ?? null, $cur['type'], $cur['size'], $cur['risky'] ? 'risky' : null, $cur['tool'] ? "by {$cur['tool']}" : null]));
         $lines[] = '  ' . $c('1', $cur['slug']) . ($facts !== '' ? $dim("  $facts") : '');
         $stale = $cur['step_age'] !== null && $cur['step_age'] > 900;
         $lines[] = $cur['step'] === null
@@ -437,6 +448,10 @@ function panel_text(array $p, bool $color): string
         foreach ($cur['checklist'] as $item) {
             $state = $item['state'] ?? 'todo';
             $lines[] = '    ' . ($state === 'done' ? $c('32', '[x] ') . $dim($item['label']) : ($state === 'now' ? $c('33', '[>] ') . $item['label'] : $dim('[ ] ' . $item['label'])));
+        }
+        if ($cur['minutes'] !== null && $cur['budget'] !== null) {
+            $lines[] = '  ' . ($cur['over_budget'] ? $c('1;31', "past its budget: {$cur['minutes']} of {$cur['budget']} min") : $dim("{$cur['minutes']} of {$cur['budget']} min"))
+                . ($cur['rounds']['review'] + $cur['rounds']['fix'] > 0 ? $dim('  ' . rounds_words($cur['rounds'])) : '');
         }
         if ($cur['decision'] !== null) {
             $lines[] = '  report: ' . $cur['decision'];

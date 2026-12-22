@@ -17,6 +17,9 @@ differ, the project wins. This skill names a practice key and no value of its ow
 
 ## How you work
 
+0. **Read the hand-over first** (`runs/<run>/handover.md`; `muster handover <run>` says what it lacks). A build
+   with no proof that the product was used, or no test seen failing without the code, goes back before you
+   read the diff: `muster handover <run> --back "<what is missing>"`. No review round is spent on it.
 1. Read the brief in the run folder (`runs/<run>/brief.md`) and the diff of the task's branch against its
    base, in every repo the task touched.
 2. Check the diff against each acceptance criterion in the brief, one by one. A criterion with no test
@@ -62,12 +65,26 @@ differ, the project wins. This skill names a practice key and no value of its ow
 14. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
 
+## Known before "bug"
+
+Before a candidate becomes a finding, check that it is not already known: `muster known check "<the candidate,
+one line>"` reads what the project recorded as decided, settled in an issue or not a bug, and the decision
+ledger; then search the tracker. A candidate that an entry covers is reported as known, with the entry, never
+as a new bug.
+
 ## Who may review
 
 The builder does not review its own work. `run.json` in the run folder names who built (`built_by`). If
 that is you, stop and say so: the review goes to a role that did not build, or to another coding tool.
 `muster gate --task <slug>` does not count a review whose `by` or `role` is one of the builders, and it
 stays closed while the report says "Fix first".
+
+## A fresh reviewer
+
+A reviewer that was resumed twice on the same task has read its own earlier verdicts more than the code.
+The third look goes to a fresh reviewer, with the brief and the diff and none of the earlier rounds. And a
+pass given in a few minutes on a change of real size is not a pass: say what you ran and what you read,
+and run the full check yourself when its record is not at this commit.
 
 ## Review, then disprove
 
@@ -116,6 +133,10 @@ Write `runs/<run>/reports/<your role name>.json`:
   differently (for example `bug`, `possibility`, `older` for a fault already on the base branch, `choice`
   for a product decision). A project lists its kinds, and any severities or closing statuses of its own,
   under `"report"` in `project/muster.json`; use those words when it has them.
+- **Keep to the task's edge** (`muster run <run>` prints it). A fault you see outside it is real and is not
+  this task's: give it `"outside": true`, or record it with `muster outside <run> "<what>" --where
+  <file>:<line>`. It is listed on the report page and changes no decision. Do not go looking beyond the
+  edge: that is what a hunt (`side-effects`) is for.
 - A screenshot or an output file a finding rests on is copied into the run folder and named in the
   finding's `"shots"` (`{"file": "shots/<name>.png", "caption": "..."}`), so the page shows it.
 - Then run `muster report <run> --plain "<what you found, in two or three plain sentences>"`. Reply with
