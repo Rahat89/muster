@@ -210,6 +210,24 @@ The commands the tool runs:
 --evidence "<proof>"` records that the report was checked against the code, and `muster verify <slug>
 failing "<line>"` records the test seen failing first.
 
+**The words of a report.** A finding has a severity: `blocker` and `major` block while open; `minor`, `low`
+(a small defect, still to be fixed) and `note` (for the record) do not. It may have a `"kind"`, one short
+word such as `bug` or `choice`, which the page shows and `muster report` counts among the open ones. A
+finding is closed as `fixed`, `accepted` or `wontfix` with `muster finding`. A project that classifies
+differently adds its own words in `project/muster.json`, and says for each whether it blocks:
+
+```json
+"report": {
+  "severities": [{"name": "cosmetic", "blocks": false}],
+  "statuses": [{"name": "moved-out", "blocks": false}, {"name": "disputed", "blocks": true}],
+  "kinds": ["bug", "possibility", "older", "choice"]
+}
+```
+
+A closing status that does not block counts like `accepted` (the result is "Ship with notes", and the page
+lists it under "Decided, not fixed" with its reason); one that blocks counts like `open`. A built-in word
+keeps its meaning: the project's own words need other names.
+
 ### What each size runs
 
 | Size | Plan | Check level | Review | Test |

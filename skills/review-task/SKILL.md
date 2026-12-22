@@ -97,14 +97,18 @@ Write `runs/<run>/reports/<your role name>.json`:
   "checked": ["what you checked, and how"],
   "not_checked": ["what you did not check, and why"],
   "findings": [
-    {"severity": "blocker | major | minor | note", "title": "...", "file": "path", "line": 12,
-     "evidence": "how to see it", "status": "open"}
+    {"severity": "blocker | major | minor | low | note", "title": "...", "file": "path", "line": 12,
+     "evidence": "how to see it", "status": "open", "kind": "bug"}
   ]
 }
 ```
 
-- `blocker`: it must not ship. `major`: fix before shipping. `minor`: can ship, should be fixed. `note`: for
-  the record.
+- `blocker`: it must not ship. `major`: fix before shipping. `minor`: can ship, should be fixed. `low`: a
+  small defect, still to be fixed. `note`: for the record, nothing to fix. Do not write a defect as a note.
+- `"kind"` is optional: one short word for what the finding is, when the project handles kinds
+  differently (for example `bug`, `possibility`, `older` for a fault already on the base branch, `choice`
+  for a product decision). A project lists its kinds, and any severities or closing statuses of its own,
+  under `"report"` in `project/muster.json`; use those words when it has them.
 - A screenshot or an output file a finding rests on is copied into the run folder and named in the
   finding's `"shots"` (`{"file": "shots/<name>.png", "caption": "..."}`), so the page shows it.
 - Then run `muster report <run> --plain "<what you found, in two or three plain sentences>"`. Reply with

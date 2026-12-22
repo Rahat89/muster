@@ -142,6 +142,13 @@ muster setup bench              # the state, without starting anything</code></p
 <tr><td>9. Close</td><td>Stop the site, close the run</td><td><code>muster env down &lt;slug&gt;</code>, <code>muster task close &lt;slug&gt;</code></td></tr>
 </tbody></table>
 <p><strong>For a bug fix</strong>, two more lines before the code: <code>muster verify &lt;slug&gt; add &quot;&lt;the report&gt;&quot; confirmed --evidence &quot;&lt;proof&gt;&quot;</code> records that the report was checked against the code, and <code>muster verify &lt;slug&gt; failing &quot;&lt;line&gt;&quot;</code> records the test seen failing first.</p>
+<p><strong>The words of a report.</strong> A finding has a severity: <code>blocker</code> and <code>major</code> block while open; <code>minor</code>, <code>low</code> (a small defect, still to be fixed) and <code>note</code> (for the record) do not. It may have a <code>&quot;kind&quot;</code>, one short word such as <code>bug</code> or <code>choice</code>, which the page shows and <code>muster report</code> counts among the open ones. A finding is closed as <code>fixed</code>, <code>accepted</code> or <code>wontfix</code> with <code>muster finding</code>. A project that classifies differently adds its own words in <code>project/muster.json</code>, and says for each whether it blocks:</p>
+<pre><code>&quot;report&quot;: {
+  &quot;severities&quot;: [{&quot;name&quot;: &quot;cosmetic&quot;, &quot;blocks&quot;: false}],
+  &quot;statuses&quot;: [{&quot;name&quot;: &quot;moved-out&quot;, &quot;blocks&quot;: false}, {&quot;name&quot;: &quot;disputed&quot;, &quot;blocks&quot;: true}],
+  &quot;kinds&quot;: [&quot;bug&quot;, &quot;possibility&quot;, &quot;older&quot;, &quot;choice&quot;]
+}</code></pre>
+<p>A closing status that does not block counts like <code>accepted</code> (the result is &quot;Ship with notes&quot;, and the page lists it under &quot;Decided, not fixed&quot; with its reason); one that blocks counts like <code>open</code>. A built-in word keeps its meaning: the project&#039;s own words need other names.</p>
 <h3>What each size runs</h3>
 <table><thead><tr><th>Size</th><th>Plan</th><th>Check level</th><th>Review</th><th>Test</th></tr></thead><tbody>
 <tr><td>Trivial</td><td>One line</td><td>quick while working, fast before the gate</td><td>Your own read</td><td>Only if a user can see it</td></tr>
