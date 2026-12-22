@@ -101,6 +101,9 @@ In `project/muster.json`:
   line per repo with the folder and its commit, so the code under test is visible. A site that was started
   before the task got its checkout keeps the folder it was started with; `env up` says so, and
   `env down` then `env up` starts it from the checkout.
+- `block_hosts` lists hosts a test site must never reach (the product's live services); `hosts` maps a name
+  to an address. Both are written into the site and into every WP-CLI command run beside it, so neither
+  reaches a live host by another door.
 - `plugins` are installed from the public plugin directory at the version given.
 - `after_install` lines are WP-CLI commands.
 - A project with its own setup keeps `"env": {"up": "...", "down": "..."}`; that form wins when present.

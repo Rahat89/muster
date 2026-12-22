@@ -507,6 +507,10 @@ What you look at instead of asking "where are we": `muster panel`.
 | The same job done a third time | `muster pattern add <key> "<what was done>"`, then `muster pattern suggest` |
 | A ruling that must not be re-asked | `muster decision add "<ruling>" --status locked` |
 | You corrected the tool on how this project works | `muster rule add "<the rule>" --for all\|role:<name>\|skill:<name>\|repo:<name> --source "developer, <date>"`. One sentence, one home (`project/rules.json`), written only into what that reader loads: the role's file, the skill, or the Muster block of `AGENTS.md` for `all`. Not into a tool's own memory, which no other tool or role sees |
+| A run is finished | `muster session close <slug>`: one row in `lessons/numbers.md`, counted from the run folder. It says when a lesson is due |
+| Something went wrong on a run | `muster lesson add <slug> "<a few words>"`, filled from the run folder. `muster lesson list --unread`, then read them with your tool and record the reading: `muster lesson read <file> --changed "<what, or nothing>" --rule <id>` |
+| Did a rule help | `muster rule confirm <id> --task <slug> yes\|no` on the tasks after it. `muster rule check` names a rule two later tasks did not confirm; `muster rule merge <id> <id> --into "<one rule>"` folds two into one |
+| Your coding tool remembers things about the project | `muster memory review`: each entry of Claude Code's own memory for this workspace, beside the rule that covers it or the command that records it where every tool and role reads it. It changes nothing |
 | The rules have grown | `muster rule check`: a reader whose rules pass the limit, two rules that say nearly the same, a path that is gone, a rule also written out by hand in `project/rules.md` or `AGENTS.md`. `muster rule retire <id> --reason "<why>"` takes one out and keeps the reason |
 | You corrected the tool on the same thing again | The tool logs it (`--kind correction`); the second time it must write a check that fails on it |
 | An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |

@@ -120,6 +120,20 @@ function env_settings(string $ws, array $config, ?array $run = null): array
         }
         $extra[(string) $key] = (string) $value;
     }
+    // Hosts the site, and the WP-CLI beside it, see differently: a name mapped to an address ("hosts"), or a
+    // live host a test must never reach ("block_hosts"), which goes nowhere.
+    $hosts = [];
+    foreach ((array) ($env['block_hosts'] ?? []) as $name) {
+        $hosts[(string) $name] = '0.0.0.0';
+    }
+    foreach ((array) ($env['hosts'] ?? []) as $name => $address) {
+        $hosts[(string) $name] = (string) $address;
+    }
+    foreach ($hosts as $name => $address) {
+        if (!preg_match('/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/', (string) $name) || filter_var($address, FILTER_VALIDATE_IP) === false) {
+            stop('"hosts" in "env" maps a host name to an address, and "block_hosts" lists host names; got ' . json_encode([$name => $address]), 2);
+        }
+    }
     $wpcli = (string) ($env['wpcli'] ?? '2.12.0');
     if (!preg_match('/^\d+\.\d+\.\d+$/', $wpcli)) {
         stop('the WP-CLI version in "env" must be written out (for example 2.12.0)', 2);
@@ -130,7 +144,7 @@ function env_settings(string $ws, array $config, ?array $run = null): array
         'after_restore' => array_values((array) ($env['after_restore'] ?? [])), 'prepared' => prepared_sites($env),
         'ports' => [(int) $m[1], (int) $m[2]], 'max_sites' => max(1, (int) ($env['max_sites'] ?? 3)), 'wpcli' => $wpcli,
         'name' => (string) ($config['name'] ?? 'site'), 'stack' => $stack, 'dockerfile' => $dockerfile, 'mail' => !empty($env['mail']),
-        'environment' => $extra,
+        'environment' => $extra, 'hosts' => $hosts,
         'serve' => (string) ($env['serve'] ?? 'php artisan serve --host=0.0.0.0 --port=8000'),
     ];
 }
@@ -152,7 +166,7 @@ function env_site(string $ws, string $runDir, array $settings, string $php, int 
         'base' => "wordpress:{$settings['wordpress']}-php$php-apache", 'cli' => "wordpress:cli-{$settings['wpcli']}-php$php",
         'image' => $settings['stack'] === 'laravel' ? "muster-{$secret['workspace_id']}-laravel:$tag"
             : ($settings['dockerfile'] !== null ? "muster-{$secret['workspace_id']}-site:$tag" : "wordpress:{$settings['wordpress']}-php$php-apache"),
-        'stack' => $settings['stack'], 'mail' => 'muster-' . $secret['workspace_id'] . '-mail',
+        'stack' => $settings['stack'], 'mail' => 'muster-' . $secret['workspace_id'] . '-mail', 'hosts' => $settings['hosts'] ?? [],
     ];
 }
 
@@ -214,6 +228,7 @@ function env_compose(array $site, array $settings): string
         . "    ports:\n      - \"127.0.0.1:{$site['port']}:80\"\n"
         . "    environment:\n$environment\n"
         . "    volumes:\n$volumes"
+        . (!empty($site['hosts']) ? "    extra_hosts:\n" . implode('', array_map(fn ($name, $address) => "      - \"$name:$address\"\n", array_keys($site['hosts']), $site['hosts'])) : '')
         . "    labels:\n$siteLabels\n"
         . "    networks:\n      - muster\n"
         . "volumes:\n  html:\n    labels:\n" . $labels('      ') . "\n"
@@ -260,14 +275,24 @@ function env_running(string $id, ?string $run = null): array
     return $sites;
 }
 
-function env_wp(array $site, array $args): array
+/** The command that runs WP-CLI beside a site. It sees the same hosts as the site, so it cannot reach a host the site is kept from. */
+function env_wp_command(array $site, array $args): array
 {
     $cmd = ['docker', 'run', '--rm', '--network', $site['network'], '--volumes-from', $site['project'], '--user', WP_UID, '-e', 'HOME=/tmp'];
+    foreach ((array) ($site['hosts'] ?? []) as $name => $address) {
+        $cmd[] = '--add-host';
+        $cmd[] = "$name:$address";
+    }
     foreach (env_environment($site) as $k => $v) {
         $cmd[] = '-e';
         $cmd[] = "$k=$v";
     }
-    return run(array_merge($cmd, [$site['cli'], 'wp', '--path=/var/www/html', "--url={$site['address']}"], $args), null, 600);
+    return array_merge($cmd, [$site['cli'], 'wp', '--path=/var/www/html', "--url={$site['address']}"], $args);
+}
+
+function env_wp(array $site, array $args): array
+{
+    return run(env_wp_command($site, $args), null, 600);
 }
 
 function wait_until(callable $ready, int $seconds): bool
