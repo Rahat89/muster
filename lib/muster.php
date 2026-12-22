@@ -25,7 +25,8 @@ const CODEX_TRUST_NOTE = 'Codex reads a workspace\'s role files (.codex/agents) 
 const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/agents', 'toml'], 'gemini' => ['.agents/agents', 'md'], 'cursor' => ['.cursor/agents', 'md']];
 const COMMANDS = [
     'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
-    'update' => 'rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir',
+    'update' => 'rewrite what Muster generated in this workspace from the installed core: --check (what would change, nothing written), --diff (the same with each file\'s difference; for a file edited by hand, how it differs from the core\'s copy), --force (also write files edited by hand), update <path or pattern>... (only those files), --dir. A path under "keep" in project/muster.json is never written, forced or not. A hook is switched off under "hooks": false for every tool, {"claude": false} for one tool, {"claude": {"stop": false}} for one hook (pre, tool, stop); update takes it out and does not write it back',
+    'keep' => 'the generated files this project made its own, which update never writes: keep lists them, keep <path or pattern> adds one, keep <path> --remove gives it back',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
     'status' => 'show this workspace\'s version, tools and repos: --dir',
@@ -160,7 +161,7 @@ function version(): array
 function parse_args(array $args): array
 {
     $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -341,18 +342,45 @@ function agents_with_block(?string $current, string $mode = 'setup'): string
     return $block . "\n\n" . $current;
 }
 
+/** True when the project made this path its own: it matches an entry of "keep" in project/muster.json. */
+function is_kept(array $config, string $rel): bool
+{
+    foreach ((array) ($config['keep'] ?? []) as $pattern) {
+        if ($rel === $pattern || fnmatch((string) $pattern, $rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** How a file on disk differs from the content Muster would write, as a unified diff ($from and $to name the two sides). */
+function file_diff(?string $path, string $content, string $rel, string $from, string $to): string
+{
+    $new = tempnam(sys_get_temp_dir(), 'muster-diff');
+    file_put_contents($new, $content);
+    [, $diff] = run(['diff', '-u', '--label', "$rel ($from)", '--label', "$rel ($to)", $path !== null && is_file($path) ? $path : '/dev/null', $new]);
+    unlink($new);
+    return $diff;
+}
+
 /**
  * Bring the generated files in line with the core. Returns the lines to report.
  * A generated file whose content no longer matches what Muster last wrote was edited by hand:
- * it is kept and reported unless $force.
+ * it is kept and reported unless $force. A path the project keeps ("keep" in project/muster.json) is never
+ * written, forced or not. $more: 'only' => the paths to act on and no others, 'diff' => true to add each
+ * file's difference to the report (the caller passes $check with it, so nothing is written).
  */
-function sync_generated(string $ws, array $tools, bool $check, bool $force): array
+function sync_generated(string $ws, array $tools, bool $check, bool $force, array $more = []): array
 {
     $lock = read_json("$ws/muster.lock");
+    $config = read_json("$ws/project/muster.json");
     $known = $lock['generated'] ?? [];
     $desired = desired_files($ws, $tools);
     $report = [];
     $generated = [];
+    $only = $more['only'] ?? null;
+    $diff = !empty($more['diff']);
+    $chosen = fn (string $rel): bool => $only === null || in_array($rel, $only, true);
 
     foreach ($desired as $rel => $content) {
         $path = "$ws/$rel";
@@ -362,14 +390,28 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
             $generated[$rel] = $want;
             continue;
         }
-        if ($have !== null && $have !== ($known[$rel] ?? null) && !$force) {
-            $report[] = "kept     $rel (edited by hand; use --force to overwrite)";
+        if (!$chosen($rel)) {
+            if (isset($known[$rel])) {
+                $generated[$rel] = $known[$rel];
+            }
+            continue;
+        }
+        $kept = is_kept($config, $rel);
+        if ($kept || ($have !== null && $have !== ($known[$rel] ?? null) && !$force)) {
+            $report[] = $kept ? "kept     $rel (the project's own: \"keep\" in project/muster.json; give it back with: muster keep $rel --remove)"
+                : "kept     $rel (edited by hand; use --force to overwrite, muster update --diff $rel to see how it differs, or make it the project's own for good: muster keep $rel)";
+            if ($diff && $have !== null) {
+                $report[] = rtrim(file_diff($path, $content, $rel, 'here', 'what Muster would write'));
+            }
             if (isset($known[$rel])) {
                 $generated[$rel] = $known[$rel];
             }
             continue;
         }
         $report[] = ($have === null ? 'added    ' : 'updated  ') . $rel;
+        if ($diff) {
+            $report[] = rtrim(file_diff($path, $content, $rel, 'now', 'after the update'));
+        }
         if (!$check) {
             write_file($path, $content);
         }
@@ -382,6 +424,13 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
         }
         $path = "$ws/$rel";
         if (!is_file($path)) {
+            continue;
+        }
+        if (!$chosen($rel) || is_kept($config, $rel)) {
+            $generated[$rel] = $hash;
+            if ($chosen($rel)) {
+                $report[] = "kept     $rel (no longer part of Muster; the project's own: \"keep\" in project/muster.json)";
+            }
             continue;
         }
         if (hash_file('sha256', $path) !== $hash && !$force) {
@@ -400,20 +449,35 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force): arr
 
     $agentsPath = "$ws/AGENTS.md";
     $current = is_file($agentsPath) ? (string) file_get_contents($agentsPath) : null;
-    $next = agents_with_block($current, mode_of(read_json("$ws/project/muster.json")));
-    if ($next !== $current) {
-        $report[] = ($current === null ? 'added    ' : 'updated  ') . 'AGENTS.md (the Muster block)';
-        if (!$check) {
-            write_file($agentsPath, $next);
+    $next = agents_with_block($current, mode_of($config));
+    if ($next !== $current && $chosen('AGENTS.md')) {
+        if (is_kept($config, 'AGENTS.md')) {
+            $report[] = 'kept     AGENTS.md (the Muster block is not updated: the file is the project\'s own, "keep" in project/muster.json)';
+        } else {
+            $report[] = ($current === null ? 'added    ' : 'updated  ') . 'AGENTS.md (the Muster block)';
+            if ($diff) {
+                $report[] = rtrim(file_diff($agentsPath, $next, 'AGENTS.md', 'now', 'after the update'));
+            }
+            if (!$check) {
+                write_file($agentsPath, $next);
+            }
         }
     }
+    $badHooks = [];
     foreach (array_keys(HOOK_FILES) as $tool) {
-        $line = sync_hooks($ws, $tool, in_array($tool, $tools, true), $check);
+        // A hook the project switched off is taken out and never written back; a kept hooks file is left alone.
+        if (!$chosen(HOOK_FILES[$tool]) || is_kept($config, HOOK_FILES[$tool])) {
+            continue;
+        }
+        $line = sync_hooks($ws, $tool, in_array($tool, $tools, true) ? hooks_wanted($config, $tool, $badHooks) : false, $check);
         if ($line !== null) {
             $report[] = $line;
         }
     }
-    if (in_array('claude', $tools, true) && !is_file("$ws/CLAUDE.md")) {
+    foreach (array_unique($badHooks) as $line) {
+        $report[] = "WARN     $line";
+    }
+    if (in_array('claude', $tools, true) && !is_file("$ws/CLAUDE.md") && $only === null) {
         $report[] = 'added    CLAUDE.md';
         if (!$check) {
             write_file("$ws/CLAUDE.md", "@AGENTS.md\n");
@@ -550,14 +614,71 @@ function cmd_init(array $opts): int
     return 0;
 }
 
+/** The generated files a project made its own: update never writes them. */
+function cmd_keep(array $opts): int
+{
+    $ws = workspace_dir($opts);
+    $config = read_json("$ws/project/muster.json");
+    $kept = array_values(array_map('strval', (array) ($config['keep'] ?? [])));
+    $paths = $opts['_'] ?? [];
+    if (!$paths) {
+        out($kept ? 'Kept, the project\'s own: `muster update` never writes these, with --force or without.' : 'Nothing is kept: `muster update` may write every file Muster generates here (one edited by hand only with --force).');
+        foreach ($kept as $pattern) {
+            out("  $pattern");
+        }
+        out('Keep one: muster keep <path or pattern>. Give one back: muster keep <path> --remove. How a kept file differs from the core\'s copy: muster update --diff <path>');
+        return 0;
+    }
+    foreach ($paths as $path) {
+        $path = (string) preg_replace('~^(\./)+~', '', str_starts_with((string) $path, "$ws/") ? substr((string) $path, strlen($ws) + 1) : (string) $path);
+        if ($path === '' || str_contains($path, '..') || str_starts_with($path, '/')) {
+            stop("a kept path is a file or pattern inside this workspace, such as .claude/skills/muster-panel/* ; got \"$path\"", 2);
+        }
+        if (!empty($opts['remove'])) {
+            $kept = array_values(array_diff($kept, [$path]));
+            out("given back  $path (muster update writes it again; see first: muster update --diff $path)");
+        } elseif (!in_array($path, $kept, true)) {
+            $kept[] = $path;
+            out("kept     $path (muster update never writes it; it no longer receives the core's changes)");
+        }
+    }
+    $config['keep'] = $kept;
+    if (!$kept) {
+        unset($config['keep']);
+    }
+    save_config($ws, $config);
+    return 0;
+}
+
 function cmd_update(array $opts): int
 {
     $ws = workspace_dir($opts);
     $config = read_json("$ws/project/muster.json");
-    $check = !empty($opts['check']);
-    $report = sync_generated($ws, $config['tools'] ?? ['claude'], $check, !empty($opts['force']));
+    $diff = !empty($opts['diff']);
+    // --diff shows what would change and writes nothing.
+    $check = !empty($opts['check']) || $diff;
+    $only = null;
+    if (!empty($opts['_'])) {
+        // Only the named files: a path Muster generates, the instruction file, or a tool's hooks file.
+        $can = array_merge(array_keys(desired_files($ws, $config['tools'] ?? ['claude'])), array_keys(read_json("$ws/muster.lock")['generated'] ?? []), ['AGENTS.md'], array_values(HOOK_FILES));
+        $only = [];
+        foreach ($opts['_'] as $path) {
+            $path = (string) preg_replace('~^(\./)+~', '', str_starts_with((string) $path, "$ws/") ? substr((string) $path, strlen($ws) + 1) : (string) $path);
+            $match = array_values(array_filter($can, fn ($rel) => $rel === $path || fnmatch($path, $rel)));
+            if (!$match) {
+                stop("$path is not a file Muster generates in this workspace. See what an update would touch: muster update --check", 2);
+            }
+            $only = array_merge($only, $match);
+        }
+    }
+    $report = sync_generated($ws, $config['tools'] ?? ['claude'], $check, !empty($opts['force']), ['only' => $only, 'diff' => $diff]);
     foreach ($report as $line) {
         out($line);
+    }
+    if ($only !== null) {
+        out($report ? '' : 'Nothing to change in ' . implode(', ', $opts['_']) . '.');
+        out($check ? 'Nothing was written.' : 'Only the named files were looked at. The rest: muster update --check');
+        return 0;
     }
     foreach (missing_project_files($ws) as $name => $rel) {
         out("missing  $rel (yours to keep; create it with: muster template $name)");
@@ -740,7 +861,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -761,6 +882,8 @@ function main(array $argv): int
                 return cmd_video($opts);
             case 'remote':
                 return cmd_remote($opts);
+            case 'keep':
+                return cmd_keep($opts);
             case 'doors':
                 return cmd_doors($opts);
             case 'hook':

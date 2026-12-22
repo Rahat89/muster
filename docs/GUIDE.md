@@ -459,6 +459,10 @@ What you look at instead of asking "where are we": `muster panel`.
 | When | Command |
 |---|---|
 | After updating Muster | `muster update` in each workspace (`--check` shows what would change) |
+| Before you trust an update | `muster update --diff` shows each file's change and writes nothing. For a file you edited by hand it shows how yours differs from the core's copy |
+| A generated file is yours now (the panel, a role file) | `muster keep <path or pattern>`: no update writes it again, not even with `--force`. `muster keep` lists them |
+| You want one file from an update, not all | `muster update <path>` |
+| You do not want one of Muster's hooks | `"hooks": {"claude": {"stop": false}}` in `project/muster.json` (`pre`, `tool`, `stop`; `false` for a whole tool). Update takes it out and never writes it back. `muster doors` says when the hook that stops a one-way door is off |
 | `muster update` says BEHIND for a skill | Your `project/skills/<name>` replaces a core skill that changed. Compare the two, take over what applies, then `muster skill compared <name>` |
 | A repo changed a lot | "update the card for <repo>", then `muster scan` |
 | Before a release, or on a schedule | `muster secrets scan`, `muster audit leads <repo>`, `muster audit deps <repo>` |
