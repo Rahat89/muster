@@ -1827,6 +1827,8 @@ check('report warns that a review by the builder does not count at the gate', $c
 put("$rdir/reports/review.json", json_encode(['role' => 'build-acme-booking', 'verdict' => 'pass', 'findings' => []]));
 [$code, $out] = $rgate();
 check('a report whose role is a builder is the builder\'s own too', $code === 1 && (bool) preg_match('/review:.*build-acme-booking.*built/i', $out), $out);
+// The builder handed over: what the gate asks of every task above trivial.
+put("$rdir/handover.md", "# Hand-over\n\n## Used on the running product\n\nnot possible: a test task with nothing to open\n\n## The test fails without the code\n\nSeen failing with the code removed.\n\n## My own read of the diff\n\nRead once more, nothing found.\n\n## Checks\n\nThe check passed at the commit.\n");
 put("$rdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'findings' => []]));
 [$code, $out] = $rgate();
 check('a passing review by a role that did not build opens the gate', $code === 0 && (bool) preg_match('/review:.*by review.*Ship/i', $out), $out);
