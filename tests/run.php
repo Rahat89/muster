@@ -3356,6 +3356,49 @@ put("$gdir/reports/qa-head.json", json_encode(['role' => 'qa-head', 'verdict' =>
 [$code, $out] = $xm('report', 'grade');
 check('report marks two reports that describe the same file and line differently, for a verifier', (bool) preg_match('/CHECK.*app\.php.*(review.*qa-head|qa-head.*review)/s', $out), $out);
 
+echo "issue 72: a baseline never turns a command that did not start into a pass; a run's own checkout is the one checked\n";
+$fws = "$tmp/ws-false-pass";
+mkdir($fws);
+muster($core, $fws, 'init', '--name', 'fp', '--repo', $repoA);
+$fset = function (array $gates) use ($fws) {
+    $cfg = json_decode((string) file_get_contents("$fws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$fws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$fset([['name' => 'suite', 'run' => "echo 'environment not initialized'; exit 1", 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $fws, 'check', 'acme-booking');
+check('a gate with a baseline whose command fails with no finding is a FAIL, never a pass', $code === 1 && (bool) preg_match('/^FAIL\s+suite\b/m', $out) && (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+fail/m', $out), $out);
+check('and the line says the command did not get far enough to count', (bool) preg_match('/exit 1.*no finding|did not get far enough/i', $out), $out);
+$fset([['name' => 'suite', 'run' => "printf 'ERROR a\\n'; exit 1", 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $fws, 'check', 'acme-booking');
+check('a run that completed with fewer findings than the baseline still passes', $code === 0 && (bool) preg_match('/^PASS\s+suite\b.*1 finding.*baseline 2/m', $out), $out);
+$fset([['name' => 'suite', 'run' => 'echo clean', 'baseline' => ['count' => 2, 'match' => '^ERROR']]]);
+[$code, $out] = muster($core, $fws, 'check', 'acme-booking');
+check('and so does a run that exits 0 with no finding at all', $code === 0 && (bool) preg_match('/^PASS\s+suite\b.*0 findings.*baseline 2/m', $out), $out);
+
+// A run with its own checkout: --run checks that checkout, and the result line names it.
+$fset([['name' => 'where', 'run' => 'git rev-parse --short HEAD']]);
+$frepo = "$fws/repos/acme-booking";
+git($frepo, 'branch', 'judge-pr-7');
+muster($core, $fws, 'run', 'judge-pr-7');
+[$code, $out] = muster($core, $fws, 'work', 'judge-pr-7', 'acme-booking', '--branch', 'judge-pr-7');
+$fwork = glob("$fws/runs/*-judge-pr-7")[0] . '/work/acme-booking';
+put("$fwork/pr.php", "<?php\n");
+git($fwork, 'add', 'pr.php');
+git($fwork, 'commit', '-q', '--no-verify', '-m', 'the pull request');
+[, $prSha] = git($fwork, 'rev-parse', '--short', 'HEAD');
+[, $mainSha] = git($frepo, 'rev-parse', '--short', 'HEAD');
+[$code, $out] = muster($core, $fws, 'check', 'acme-booking', '--run', 'judge-pr-7');
+check('check --run <slug> runs in the run\'s own checkout of the repo, not in the main one', $code === 0 && trim($prSha) !== trim($mainSha) && (bool) preg_match('/^RESULT\s+acme-booking\s+full:\s+pass.*\bat ' . trim($prSha) . '\b/m', $out), $out);
+check('and says which checkout it used', (bool) preg_match('~work/acme-booking~', $out), $out);
+[$code, $out] = muster($core, $fws, 'check', 'acme-booking');
+check('a plain check still runs in the main checkout', $code === 0 && (bool) preg_match('/\bat ' . trim($mainSha) . '\b/m', $out) && !str_contains($out, 'work/acme-booking'), $out);
+[$code, $out] = muster($core, $fws, 'check', 'acme-booking', '--run', 'judge-pr-7', '--dir-repo', $frepo);
+check('--dir-repo still decides when it is given with --run', $code === 0 && (bool) preg_match('/\bat ' . trim($mainSha) . '\b/m', $out), $out);
+$judge = (string) file_get_contents("$core/skills/judge-pr/SKILL.md");
+check('the judge-pr skill makes the run before the checkout and says how a checkout gets a test environment', (bool) preg_match('/muster run judge-pr-<n>/', $judge) && (bool) preg_match('/muster (prepare|env up)/', $judge), '');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
