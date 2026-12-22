@@ -41,7 +41,8 @@ function open_runs(string $ws): array
     sort($files);
     foreach ($files as $file) {
         $run = read_json($file);
-        if (empty($run['closed'])) {
+        // The standing bench is a site of the workspace's own, not a task.
+        if (empty($run['closed']) && empty($run['standing'])) {
             $runs[dirname($file)] = $run;
         }
     }

@@ -4186,6 +4186,84 @@ $rs = (string) file_get_contents("$core/skills/review-task/SKILL.md");
 check('review-task reads the hand-over first, and asks for a fresh reviewer after two resumes', str_contains($rs, 'handover.md') && (bool) preg_match('/fresh reviewer/i', $rs), '');
 check('run-task gives the build role a site to use', (bool) preg_match('/build role.*(site|muster env up)/is', (string) file_get_contents("$core/skills/run-task/SKILL.md")) && str_contains((string) file_get_contents("$core/skills/run-task/SKILL.md"), 'muster handover'), '');
 
+echo "issue 100: checks that share nothing, shards, a flaky gate run many times, and a standing bench\n";
+$kws = "$tmp/ws-isolated";
+mkdir($kws);
+muster($core, $kws, 'init', '--name', 'isolated', '--repo', $repoA);
+$km = fn (string ...$a) => muster($core, $kws, ...$a);
+$kset = function (array $gates, array $more = []) use ($kws) {
+    $cfg = json_decode((string) file_get_contents("$kws/project/muster.json"), true);
+    $cfg['checks'] = ['acme-booking' => $gates];
+    foreach ($more as $k => $v) {
+        $cfg[$k] = $v;
+    }
+    $cfg['roles'] = new stdClass();
+    file_put_contents("$kws/project/muster.json", json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$klog = fn (string $name): string => (string) @file_get_contents("$kws/runs/checks/acme-booking/$name.log");
+$marks = "$tmp/isolated-marks";
+mkdir($marks);
+
+// A scratch database name and a port of its own for every run of a gate.
+$kset([['name' => 'suite', 'run' => 'echo db={run_db} port={run_port} env=$MUSTER_RUN_DB/$MUSTER_RUN_PORT; sleep 1',
+    'before' => "echo made {run_db} >> $marks/before.txt", 'after' => "echo dropped {run_db} >> $marks/after.txt"]], ['check_ports' => '18470-18479']);
+[$code, $out] = $km('check', 'acme-booking');
+check('a gate gets a database name and a port of its own, in its command and in its environment', $code === 0 && (bool) preg_match('/db=(muster_acme_booking_[0-9a-f]{8}) port=(1847\d) env=\1\/\2/', $klog('suite'), $one), $out . $klog('suite'));
+check('its "before" line runs first and its "after" line runs last, with the same names', (bool) preg_match('/^made ' . ($one[1] ?? 'x') . '$/m', (string) @file_get_contents("$marks/before.txt")) && (bool) preg_match('/^dropped ' . ($one[1] ?? 'x') . '$/m', (string) @file_get_contents("$marks/after.txt")), (string) @file_get_contents("$marks/before.txt"));
+$m = escapeshellarg("$core/bin/muster");
+[$code, $out] = run(['sh', '-c', "php $m check acme-booking > $marks/a.txt 2>&1 & php $m check acme-booking > $marks/b.txt 2>&1; wait; cat " . escapeshellarg("$kws/runs/checks/acme-booking/records.jsonl") . ' | tail -2'], $kws);
+preg_match_all('/^made (\S+)$/m', (string) file_get_contents("$marks/before.txt"), $made);
+check('two runs of the same gate side by side get different names and both pass', count(array_unique($made[1])) === 3 && substr_count($out, '"result":"pass"') === 2, $out . implode(',', $made[1]));
+$kset([['name' => 'suite', 'run' => 'echo ran', 'before' => 'echo no database here; exit 3', 'after' => "echo cleaned >> $marks/after2.txt"]]);
+[$code, $out] = $km('check', 'acme-booking');
+check('a "before" line that fails is a SETUP outcome, the gate does not run, and "after" still does', $code === 1 && (bool) preg_match('/^SETUP\s+suite/m', $out) && !str_contains($klog('suite'), "ran\n") && is_file("$marks/after2.txt"), $out . $klog('suite'));
+
+// Shards: one gate in parts, side by side, one line and one record.
+$kset([['name' => 'suite', 'run' => 'echo part {shard} of {shards} on {run_db}; sleep 1; test {shard} -ne 9', 'shards' => 3]]);
+$start = microtime(true);
+[$code, $out] = $km('check', 'acme-booking');
+$took = microtime(true) - $start;
+$log = $klog('suite');
+check('a gate with shards runs its parts side by side and gives one line', $code === 0 && substr_count($out, 'PASS  suite') === 1 && (bool) preg_match('/^PASS\s+suite\b.*3 shards/m', $out) && $took < 2.8, $out . " took $took");
+check('each part has its own number and its own database name, and one log holds them all', (bool) preg_match('/part 1 of 3/', $log) && (bool) preg_match('/part 3 of 3/', $log) && preg_match_all('/on (muster_\S+)/', $log, $dbs) === 3 && count(array_unique($dbs[1])) === 3, $log);
+$rec = json_decode((string) (array_slice(file("$kws/runs/checks/acme-booking/records.jsonl"), -1)[0] ?? ''), true);
+check('and one record, with the number of shards', count($rec['gates'] ?? []) === 1 && ($rec['gates'][0]['shards'] ?? null) === 3 && ($rec['gates'][0]['outcome'] ?? null) === 'pass', json_encode($rec));
+$kset([['name' => 'suite', 'run' => 'echo part {shard}; test {shard} -ne 2', 'shards' => 3]]);
+[$code, $out] = $km('check', 'acme-booking');
+check('one failing shard fails the gate and the line says which', $code === 1 && (bool) preg_match('/^FAIL\s+suite\b.*shard 2/m', $out), $out);
+
+// A limit on gates at once.
+$kset([['name' => 'slow', 'run' => 'sleep 2; echo done']], ['check_limit' => 1]);
+[$code, $out] = run(['sh', '-c', "php $m check acme-booking > $marks/c.txt 2>&1 & sleep 0.6; php $m check acme-booking; wait"], $kws);
+check('with a limit of one, a second check waits for the first and says so', $code === 0 && (bool) preg_match('/waiting: 1 check.* limit of 1/i', $out) && (bool) preg_match('/^PASS\s+slow/m', $out), $out);
+
+// A test that fails at random is fixed when many runs under load pass.
+$kset([['name' => 'steady', 'run' => 'echo fine'], ['name' => 'random', 'run' => "n=\$(cat $marks/n 2>/dev/null || echo 0); echo \$((n+1)) > $marks/n; test \$((n % 4)) -ne 3"]]);
+[$code, $out] = $km('check', 'flaky', 'acme-booking', 'steady', '--runs', '12', '--parallel', '4');
+check('check flaky runs a gate many times and passes when every run passes', $code === 0 && (bool) preg_match('/12 of 12 runs passed/', $out), $out);
+[$code, $out] = $km('check', 'flaky', 'acme-booking', 'random', '--runs', '8', '--parallel', '1');
+check('one failure in the runs fails it, with the count and the log of a failing run', $code === 1 && (bool) preg_match('/6 of 8 runs passed/', $out) && (bool) preg_match('~runs/checks/acme-booking/flaky/random-\d+\.log~', $out), $out);
+[$code, $out] = $km('check', 'flaky', 'acme-booking', 'nope');
+check('check flaky for a gate that does not exist is refused', $code === 2, $out);
+
+// A standing bench: one site of the workspace's own, not a task.
+$kc = json_decode((string) file_get_contents("$kws/project/muster.json"), true);
+$kc['env'] = ['stack' => 'wordpress', 'wordpress' => '6.8.3', 'php' => ['8.3'], 'database' => 'mariadb:11.4', 'mount' => [['repo' => 'acme-booking', 'as' => 'plugin']], 'ports' => '18480-18489',
+    'bench' => ['cannot' => ['send real mail', 'reach the payment provider']]];
+$kc['roles'] = new stdClass();
+file_put_contents("$kws/project/muster.json", json_encode($kc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $km('bench', 'up', '--dry-run');
+check('bench up plans a standing site of the workspace\'s own', $code === 0 && is_file("$kws/runs/bench/env/php8.3/compose.yml") && str_contains($out, 'dry run'), $out);
+[$code, $out] = $km('bench', 'status');
+check('bench status says whether it runs, and what it cannot do', $code === 0 && (bool) preg_match('/not running/i', $out) && str_contains($out, 'send real mail') && str_contains($out, 'reach the payment provider'), $out);
+[$code, $out] = $km('panel', '--json');
+$kp = json_decode($out, true);
+check('the bench is not a task: the panel does not list it as one', $kp['current'] === null && $kp['tasks'] === [], $out);
+[$code, $out] = $km('task', 'list');
+check('nor does the task list', !preg_match('/^\S*bench\b/m', $out), $out);
+[$code, $out] = $km('bench', 'fly');
+check('bench takes up, reset, status or down', $code === 2 && str_contains($out, 'reset'), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
