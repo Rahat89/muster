@@ -3800,6 +3800,81 @@ check('a project that replaces the skill whole still can, and its addendum is ad
 check('status says how many skills are replaced whole and how many carry an addendum', (bool) preg_match('/Skills:.*1 replaced whole.*1 with a project addendum/', $out), $out);
 check('the guide says an addendum comes before a whole copy', (bool) preg_match('/\.add\.md/', (string) file_get_contents("$root/docs/GUIDE.md")), '');
 
+echo "issue 96: an update a workspace can live with: kept files, hooks switched off, the difference first, one file at a time\n";
+$ucore = fresh_core('core-safe-update');
+$uws = "$tmp/ws-safe-update";
+mkdir($uws);
+muster($ucore, $uws, 'init', '--name', 'safeupdate', '--repo', $repoA, '--tool', 'claude', '--tool', 'codex');
+$um = fn (string ...$a) => muster($ucore, $uws, ...$a);
+$ucfg = fn () => json_decode((string) file_get_contents("$uws/project/muster.json"), true);
+$uset = function (callable $change) use ($uws, $ucfg) {
+    $c = $ucfg();
+    $change($c);
+    if (empty($c['roles'])) {
+        $c['roles'] = new stdClass();
+    }
+    file_put_contents("$uws/project/muster.json", json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$panel = "$uws/.claude/skills/muster-panel/hooks/register.tsx";
+$shared = "$uws/.claude/skills/shared/SKILL.md";
+
+// A file the project made its own.
+[$code, $out] = $um('keep', '.claude/skills/muster-panel/*');
+check('muster keep records a path or pattern in the project file', $code === 0 && in_array('.claude/skills/muster-panel/*', $ucfg()['keep'] ?? [], true), $out);
+file_put_contents($panel, "// the project's own panel\n");
+put("$ucore/templates/panel/claude/hooks/register.tsx", "// the core's panel, changed\n");
+put("$ucore/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe core's copy, version two\n");
+[$code, $out] = $um('update', '--force');
+check('a kept file survives update --force, and the update says it was kept', $code === 0 && file_get_contents($panel) === "// the project's own panel\n" && (bool) preg_match('~^kept\s+\.claude/skills/muster-panel/hooks/register\.tsx.*"keep"~m', $out), $out);
+check('while the rest is still updated', str_contains((string) file_get_contents($shared), 'version two'), $out);
+[$code, $out] = $um('update', '--check');
+check('and a second update has nothing to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
+[$code, $out] = $um('keep');
+check('muster keep with no path lists what is kept', $code === 0 && str_contains($out, '.claude/skills/muster-panel/*'), $out);
+[$code, $out] = $um('keep', '../outside');
+check('a path outside the workspace is refused', $code === 2, $out);
+[$code, $out] = $um('keep', '.claude/skills/muster-panel/*', '--remove');
+check('muster keep --remove gives a path back to Muster', $code === 0 && !in_array('.claude/skills/muster-panel/*', $ucfg()['keep'] ?? [], true), $out);
+$um('update', '--force');
+
+// The difference, before anything is written.
+put("$ucore/skills/shared/SKILL.md", "---\nname: shared\ndescription: test skill\n---\nthe core's copy, version three\n");
+$before = (string) file_get_contents($shared);
+[$code, $out] = $um('update', '--diff');
+check('update --diff shows each file\'s change and writes nothing', $code === 0 && (bool) preg_match('/^-the core\'s copy, version two$/m', $out) && (bool) preg_match('/^\+the core\'s copy, version three$/m', $out) && file_get_contents($shared) === $before && str_contains($out, 'Nothing was written'), $out);
+file_put_contents("$uws/.claude/skills/core-only/SKILL.md", "---\nname: core-only\ndescription: test skill\n---\nedited by hand here\n");
+[$code, $out] = $um('update', '--diff');
+check('for a file edited by hand, --diff shows how it differs from the core\'s copy', (bool) preg_match('~kept\s+\.claude/skills/core-only/SKILL\.md~', $out) && (bool) preg_match('/^[-+]edited by hand here$/m', $out) && (bool) preg_match('/^[-+]core text v1$/m', $out), $out);
+check('and says how to make the file the project\'s own for good', str_contains($out, 'muster keep .claude/skills/core-only/SKILL.md'), $out);
+
+// One file at a time.
+[$code, $out] = $um('update', '.claude/skills/shared/SKILL.md');
+check('update <path> writes only that file', $code === 0 && str_contains((string) file_get_contents($shared), 'version three') && !str_contains((string) file_get_contents("$uws/.agents/skills/shared/SKILL.md"), 'version three') && (bool) preg_match('~^updated\s+\.claude/skills/shared/SKILL\.md$~m', $out) && substr_count($out, 'updated  ') === 1, $out);
+[$code, $out] = $um('update', '--check');
+check('and the next update still knows what is left to do', (bool) preg_match('~^updated\s+\.agents/skills/shared/SKILL\.md$~m', $out), $out);
+[$code, $out] = $um('update', 'no/such/file.md');
+check('a path Muster does not generate is refused', $code === 2 && str_contains($out, 'no/such/file.md'), $out);
+$um('update');
+
+// Hooks the developer switched off stay off.
+$hookCmds = fn (string $file, string $event) => array_merge([], ...array_map(fn ($g) => array_column($g['hooks'] ?? [], 'command'), json_decode((string) @file_get_contents("$uws/$file"), true)['hooks'][$event] ?? []));
+check('before: both tools have Muster\'s three hooks', in_array('muster hook stop --tool claude', $hookCmds('.claude/settings.json', 'Stop'), true) && in_array('muster hook pre --tool codex', $hookCmds('.codex/hooks.json', 'PreToolUse'), true));
+$uset(function (&$c) { $c['hooks'] = ['claude' => ['stop' => false, 'tool' => false]]; });
+[$code, $out] = $um('update');
+check('a hook switched off for one tool is removed by update, and the others stay', $code === 0 && !in_array('muster hook stop --tool claude', $hookCmds('.claude/settings.json', 'Stop'), true) && !in_array('muster hook tool --tool claude', $hookCmds('.claude/settings.json', 'PostToolUse'), true)
+    && in_array('muster hook pre --tool claude', $hookCmds('.claude/settings.json', 'PreToolUse'), true) && in_array('muster hook stop --tool codex', $hookCmds('.codex/hooks.json', 'Stop'), true), $out . @file_get_contents("$uws/.claude/settings.json"));
+$uset(function (&$c) { $c['hooks'] = ['claude' => false]; });
+[$code, $out] = $um('update');
+[$code2, $out2] = $um('update', '--check');
+check('"hooks": {"claude": false} removes all of them for that tool, and update never writes them back', $code === 0 && $hookCmds('.claude/settings.json', 'PreToolUse') === [] && !preg_match('~settings\.json~', $out2) && in_array('muster hook pre --tool codex', $hookCmds('.codex/hooks.json', 'PreToolUse'), true), $out . $out2);
+[$code, $out] = $um('role', 'add', 'review');
+check('nor does any other command that writes the generated files', $hookCmds('.claude/settings.json', 'Stop') === [] && is_file("$uws/.claude/agents/review.md"), $out);
+[$code, $out] = $um('doors');
+check('doors says when the hook that stops a one-way door is switched off for a tool', $code === 0 && (bool) preg_match('/claude.*switched off/i', $out), $out);
+$uset(function (&$c) { $c['hooks'] = ['claude' => ['halt' => false]]; });
+[$code, $out] = $um('update');
+check('an unknown hook name in the project file is named', (bool) preg_match('/halt.*(pre, tool|not a hook)/i', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

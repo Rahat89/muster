@@ -247,6 +247,10 @@ muster role add review --model &lt;claude model&gt; --model codex=&lt;codex mode
 <h2 id="13-keeping-it-healthy">13. Keeping it healthy</h2>
 <table><thead><tr><th>When</th><th>Command</th></tr></thead><tbody>
 <tr><td>After updating Muster</td><td><code>muster update</code> in each workspace (<code>--check</code> shows what would change)</td></tr>
+<tr><td>Before you trust an update</td><td><code>muster update --diff</code> shows each file&#039;s change and writes nothing. For a file you edited by hand it shows how yours differs from the core&#039;s copy</td></tr>
+<tr><td>A generated file is yours now (the panel, a role file)</td><td><code>muster keep &lt;path or pattern&gt;</code>: no update writes it again, not even with <code>--force</code>. <code>muster keep</code> lists them</td></tr>
+<tr><td>You want one file from an update, not all</td><td><code>muster update &lt;path&gt;</code></td></tr>
+<tr><td>You do not want one of Muster&#039;s hooks</td><td><code>&quot;hooks&quot;: {&quot;claude&quot;: {&quot;stop&quot;: false}}</code> in <code>project/muster.json</code> (<code>pre</code>, <code>tool</code>, <code>stop</code>; <code>false</code> for a whole tool). Update takes it out and never writes it back. <code>muster doors</code> says when the hook that stops a one-way door is off</td></tr>
 <tr><td><code>muster update</code> says BEHIND for a skill</td><td>Your <code>project/skills/&lt;name&gt;</code> replaces a core skill that changed. Compare the two, take over what applies, then <code>muster skill compared &lt;name&gt;</code></td></tr>
 <tr><td>A repo changed a lot</td><td>&quot;update the card for &lt;repo&gt;&quot;, then <code>muster scan</code></td></tr>
 <tr><td>Before a release, or on a schedule</td><td><code>muster secrets scan</code>, <code>muster audit leads &lt;repo&gt;</code>, <code>muster audit deps &lt;repo&gt;</code></td></tr>

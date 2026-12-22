@@ -559,6 +559,11 @@ function cmd_doors(array $opts): int
         return $door === null ? 0 : 1;
     }
     out('One-way doors: a coding tool is stopped before a command that matches one (Claude Code asks you; Codex is blocked).');
+    foreach (array_keys(HOOK_FILES) as $tool) {
+        if (in_array($tool, $config['tools'] ?? [], true) && !in_array('pre', hooks_wanted($config, $tool), true)) {
+            out("  In $tool the hook that does this is switched off for this project (\"hooks\" in project/muster.json): nothing stops $tool before a one-way door.");
+        }
+    }
     foreach ($doors as $name => $match) {
         out(sprintf('  %-28s %s%s', $name, $match, isset(ONE_WAY_DOORS[$name]) ? '' : '  (this project)'));
     }
@@ -655,9 +660,38 @@ function cmd_hook(array $opts): int
  * Keep Muster's hooks in a tool's own hooks file, beside whatever the developer has there. Returns the
  * line to report, or null when nothing changes.
  */
-function sync_hooks(string $ws, string $tool, bool $wanted, bool $check): ?string
+/**
+ * The hooks of Muster a project wants for a tool: the names among pre, tool and stop. A project switches
+ * them off under "hooks" in project/muster.json: false for all tools, {"claude": false} for one tool,
+ * {"claude": {"stop": false}} for one hook. $bad collects names that are not a hook.
+ */
+function hooks_wanted(array $config, string $tool, ?array &$bad = null): array
 {
-    $rel = HOOK_FILES[$tool];
+    $bad ??= [];
+    $names = array_values(HOOK_EVENTS);
+    $set = $config['hooks'] ?? true;
+    if ($set === false) {
+        return [];
+    }
+    $forTool = is_array($set) ? ($set[$tool] ?? true) : true;
+    if ($forTool === false) {
+        return [];
+    }
+    foreach (is_array($forTool) ? $forTool : [] as $name => $on) {
+        if (!in_array($name, $names, true)) {
+            $bad[] = "\"hooks\" > \"$tool\" > \"$name\" in project/muster.json is not a hook of Muster. The hooks: " . implode(', ', $names);
+        } elseif ($on === false) {
+            $names = array_values(array_diff($names, [$name]));
+        }
+    }
+    return $names;
+}
+
+/** $wanted: true for every hook, false for none, or the names (pre, tool, stop) to keep. */
+function sync_hooks(string $ws, string $tool, bool|array $wanted, bool $check): ?string
+{
+    $names = $wanted === true ? array_values(HOOK_EVENTS) : ($wanted === false ? [] : $wanted);
+    $wanted = (bool) $names;    $rel = HOOK_FILES[$tool];
     $path = "$ws/$rel";
     $exists = is_file($path);
     $data = $exists ? json_decode((string) file_get_contents($path)) : new \stdClass();
@@ -689,7 +723,7 @@ function sync_hooks(string $ws, string $tool, bool $wanted, bool $check): ?strin
         }
     }
     if ($wanted) {
-        foreach (HOOK_EVENTS as $event => $name) {
+        foreach (array_filter(HOOK_EVENTS, fn ($name) => in_array($name, $names, true)) as $event => $name) {
             $hooks->$event = array_merge($hooks->$event ?? [], [(object) ['hooks' => [(object) ['type' => 'command', 'command' => "muster hook $name --tool $tool"]]]]);
         }
     }

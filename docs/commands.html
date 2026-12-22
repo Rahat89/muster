@@ -22,6 +22,7 @@
     <ol id="rail">
       <li><a class="toc" href="#init">init</a></li>
       <li><a class="toc" href="#update">update</a></li>
+      <li><a class="toc" href="#keep">keep</a></li>
       <li><a class="toc" href="#scan">scan</a></li>
       <li><a class="toc" href="#tool">tool</a></li>
       <li><a class="toc" href="#status">status</a></li>
@@ -73,7 +74,8 @@
 <h1>Commands</h1>
 <p class="lede">Every command of <code>muster</code>, as <code>muster help</code> prints it. Run them in a workspace folder.</p>
 <div class="command" id="init"><h3>init</h3><p>Create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo &lt;git link&gt; (repeat), --branch &lt;repo&gt;=&lt;branch&gt;, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir</p></div>
-<div class="command" id="update"><h3>update</h3><p>Rewrite what Muster generated in this workspace from the installed core: --check, --force, --dir</p></div>
+<div class="command" id="update"><h3>update</h3><p>Rewrite what Muster generated in this workspace from the installed core: --check (what would change, nothing written), --diff (the same with each file&#039;s difference; for a file edited by hand, how it differs from the core&#039;s copy), --force (also write files edited by hand), update &lt;path or pattern&gt;... (only those files), --dir. A path under &quot;keep&quot; in project/muster.json is never written, forced or not. A hook is switched off under &quot;hooks&quot;: false for every tool, {&quot;claude&quot;: false} for one tool, {&quot;claude&quot;: {&quot;stop&quot;: false}} for one hook (pre, tool, stop); update takes it out and does not write it back</p></div>
+<div class="command" id="keep"><h3>keep</h3><p>The generated files this project made its own, which update never writes: keep lists them, keep &lt;path or pattern&gt; adds one, keep &lt;path&gt; --remove gives it back</p></div>
 <div class="command" id="scan"><h3>scan</h3><p>Collect checkable facts about each cloned repo into project/scan/&lt;repo&gt;.json: --dir</p></div>
 <div class="command" id="tool"><h3>tool</h3><p>The coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add &lt;tool&gt;, tool remove &lt;tool&gt;; a task can move from one tool to another, because its state is in the run folder</p></div>
 <div class="command" id="status"><h3>status</h3><p>Show this workspace&#039;s version, tools and repos: --dir</p></div>
