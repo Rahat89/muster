@@ -67,6 +67,13 @@ differ, the project wins. This skill names a practice key and no value of its ow
 7. A finding counts only with proof: the steps, what you expected from the brief, what happened, and a
    screenshot or the output.
 
+## The bench
+
+When the task has no site of its own and the change does not need one, use the workspace's standing bench
+instead of building a site: `muster bench status`, `muster bench reset` to start from its known state,
+then `muster env login bench`. What `bench status` lists under "cannot" is reported as not tested, by
+name.
+
 ## In a vigilant workspace
 
 The project's own way of testing comes first: its test commands, its fixtures, its test site, as

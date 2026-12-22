@@ -542,7 +542,7 @@ function cmd_task(array $opts): int
         sort($files);
         foreach ($files as $file) {
             $run = read_json($file);
-            if (!empty($run['closed'])) {
+            if (!empty($run['closed']) || !empty($run['standing'])) {
                 continue;
             }
             $shown++;

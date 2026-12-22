@@ -282,8 +282,23 @@ muster check status <repo> --level full
 A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted
 changes, or when the gate list changes.
 
-### A test server of your own for heavy gates
+### Checks that share nothing
 
+Two full checks side by side must not spoil each other, and a site must not share a database with a suite.
+
+- **A database and a port per run.** A gate that uses `{run_db}` or `{run_port}` gets a name and a free port
+  of its own each time it runs (`MUSTER_RUN_DB` and `MUSTER_RUN_PORT` in its environment too). Its
+  `"before"` line makes what it needs and its `"after"` line always takes it away:
+  `{"name": "suite", "run": "DB_NAME={run_db} composer test", "before": "mysql -e 'create database {run_db}'",
+  "after": "mysql -e 'drop database {run_db}'"}`.
+- **Shards.** `"shards": 4` runs four copies of the gate side by side with `{shard}` and `{shards}` filled
+  in, each with its own database name, and gives one line and one record.
+- **A limit.** `"check_limit": 2` in `project/muster.json`: at most two gates at once on this machine, in
+  every session; the rest wait and say so.
+- **A test that fails at random** is fixed when many runs pass under load:
+  `muster check flaky <repo> <gate> --runs 100 --parallel 4`.
+
+### A test server of your own for heavy gates
 One laptop that also runs the test sites, the browser checks and the roles is slow at long suites. When
 you have a server of your own, the heavy gates can run there and everything else stays here.
 
@@ -360,6 +375,14 @@ muster env down --all
 | Node | On the machine, with the installed Node | The task's own Postgres container |
 
 The settings, with examples: [ENV.md](ENV.md).
+
+### The standing bench
+
+`muster bench up --from <snapshot>` starts one test site that belongs to the workspace, not to a task, so a
+builder, a reviewer or a tester who needs a running product does not build one from nothing. `muster bench
+reset` brings it back to the snapshot in seconds, `muster bench status` says what it is and what it cannot
+do (`"env": {"bench": {"cannot": ["send real mail"]}}`), so nobody reports as tested what the bench could
+not show. Every `muster env` command works on it with the slug `bench`.
 
 ## 9. Several tasks at once
 

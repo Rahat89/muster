@@ -173,6 +173,9 @@ muster check status &lt;repo&gt; --level full</code></pre>
 <tr><td><code>HOST</code></td><td>Runs only in the project&#039;s hosted checks. Not covered on this machine</td></tr>
 </tbody></table>
 <p>A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted changes, or when the gate list changes.</p>
+<h3>Checks that share nothing</h3>
+<p>Two full checks side by side must not spoil each other, and a site must not share a database with a suite.</p>
+<ul><li><strong>A database and a port per run.</strong> A gate that uses <code>{run_db}</code> or <code>{run_port}</code> gets a name and a free port of its own each time it runs (<code>MUSTER_RUN_DB</code> and <code>MUSTER_RUN_PORT</code> in its environment too). Its <code>&quot;before&quot;</code> line makes what it needs and its <code>&quot;after&quot;</code> line always takes it away: <code>{&quot;name&quot;: &quot;suite&quot;, &quot;run&quot;: &quot;DB_NAME={run_db} composer test&quot;, &quot;before&quot;: &quot;mysql -e &#039;create database {run_db}&#039;&quot;, &quot;after&quot;: &quot;mysql -e &#039;drop database {run_db}&#039;&quot;}</code>.</li><li><strong>Shards.</strong> <code>&quot;shards&quot;: 4</code> runs four copies of the gate side by side with <code>{shard}</code> and <code>{shards}</code> filled in, each with its own database name, and gives one line and one record.</li><li><strong>A limit.</strong> <code>&quot;check_limit&quot;: 2</code> in <code>project/muster.json</code>: at most two gates at once on this machine, in every session; the rest wait and say so.</li><li><strong>A test that fails at random</strong> is fixed when many runs pass under load: <code>muster check flaky &lt;repo&gt; &lt;gate&gt; --runs 100 --parallel 4</code>.</li></ul>
 <h3>A test server of your own for heavy gates</h3>
 <p>One laptop that also runs the test sites, the browser checks and the roles is slow at long suites. When you have a server of your own, the heavy gates can run there and everything else stays here.</p>
 <pre><code>muster remote init       # writes project/remote-test.example.json, and has your own file ignored by git
@@ -212,6 +215,8 @@ muster env down --all</code></pre>
 <tr><td>Node</td><td>On the machine, with the installed Node</td><td>The task&#039;s own Postgres container</td></tr>
 </tbody></table>
 <p>The settings, with examples: <a href="https://github.com/Rahat89/muster/blob/main/docs/ENV.md">ENV.md</a>.</p>
+<h3>The standing bench</h3>
+<p><code>muster bench up --from &lt;snapshot&gt;</code> starts one test site that belongs to the workspace, not to a task, so a builder, a reviewer or a tester who needs a running product does not build one from nothing. <code>muster bench reset</code> brings it back to the snapshot in seconds, <code>muster bench status</code> says what it is and what it cannot do (<code>&quot;env&quot;: {&quot;bench&quot;: {&quot;cannot&quot;: [&quot;send real mail&quot;]}}</code>), so nobody reports as tested what the bench could not show. Every <code>muster env</code> command works on it with the slug <code>bench</code>.</p>
 <h2 id="9-several-tasks-at-once">9. Several tasks at once</h2>
 <p>Give each task its own checkout, so two tasks never share a working tree:</p>
 <pre><code>muster work &lt;slug&gt; &lt;repo&gt; --branch &lt;name&gt;   # a git worktree inside the run folder

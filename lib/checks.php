@@ -74,7 +74,7 @@ function head_state(string $cwd): array
 function gates_mark(array $config, string $repo): string
 {
     // Only what decides the result counts: a new time limit or precondition does not make an old pass wrong.
-    $what = array_map(fn ($g) => array_diff_key((array) $g, ['timeout' => 1, 'needs' => 1, 'fix' => 1, 'heavy' => 1]), $config['checks'][$repo] ?? []);
+    $what = array_map(fn ($g) => array_diff_key((array) $g, ['timeout' => 1, 'needs' => 1, 'fix' => 1, 'heavy' => 1, 'shards' => 1]), $config['checks'][$repo] ?? []);
     return substr(md5((string) json_encode($what)), 0, 12);
 }
 
@@ -154,6 +154,152 @@ function release_lock($held): void
         ftruncate($held, 0);
         flock($held, LOCK_UN);
         fclose($held);
+    }
+}
+
+/** What gate_exec returns when a gate's "before" line failed: the gate did not run. */
+const GATE_NOT_SET_UP = -2;
+
+/**
+ * A database name and a port that belong to one run of one gate, so two runs never meet: the names for
+ * {run_db} and {run_port}. The port is free now and held by a lock until the gate ends ($locks).
+ */
+function scratch(string $ws, array $config, string $repo, array &$locks): array
+{
+    $db = 'muster_' . trim((string) preg_replace('/[^a-z0-9]+/', '_', strtolower($repo)), '_') . '_' . bin2hex(random_bytes(4));
+    [$lo, $hi] = preg_match('/^(\d+)-(\d+)$/', (string) ($config['check_ports'] ?? '18400-18499'), $m) ? [(int) $m[1], (int) $m[2]] : [18400, 18499];
+    $port = 0;
+    @mkdir("$ws/runs/checks", 0777, true);
+    for ($p = $lo; $p <= $hi && $port === 0; $p++) {
+        $handle = @fopen("$ws/runs/checks/.port-$p", 'c');
+        if ($handle === false) {
+            continue;
+        }
+        if (flock($handle, LOCK_EX | LOCK_NB) && port_is_free($p)) {
+            $locks[] = $handle;
+            $port = $p;
+        } else {
+            fclose($handle);
+        }
+    }
+    return ['{run_db}' => $db, '{run_port}' => (string) $port];
+}
+
+/** Run shell commands side by side, each with its own log (appended to) and environment. Returns their exit codes; 124 for all when the time ran out. */
+function run_parallel(array $jobs, string $cwd, int $timeout): array
+{
+    $procs = [];
+    foreach ($jobs as $key => [$command, $log, $env]) {
+        $procs[$key] = proc_open(['sh', '-c', $command], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['redirect', 1]], $pipes, $cwd, $env);
+    }
+    $codes = [];
+    $start = microtime(true);
+    while (count($codes) < count($jobs)) {
+        foreach ($procs as $key => $p) {
+            if (isset($codes[$key])) {
+                continue;
+            }
+            if (!is_resource($p)) {
+                $codes[$key] = 127;
+                continue;
+            }
+            $status = proc_get_status($p);
+            if (!$status['running']) {
+                $codes[$key] = (int) $status['exitcode'];
+                proc_close($p);
+            } elseif ($timeout > 0 && microtime(true) - $start > $timeout) {
+                run(['pkill', '-TERM', '-P', (string) $status['pid']]);
+                proc_terminate($p, 9);
+                proc_close($p);
+                file_put_contents($jobs[$key][1], "timed out after {$timeout}s and was stopped\n", FILE_APPEND);
+                $codes[$key] = 124;
+            }
+        }
+        usleep(50000);
+    }
+    return $codes;
+}
+
+/**
+ * Run one gate on this machine: as one command, or in "shards" side by side, each with a database name
+ * and a port of its own where the gate asks for them ({run_db}, {run_port}), its "before" line first and
+ * its "after" line last. Returns [exit code, a note for the gate's line, the number of shards].
+ */
+function gate_exec(string $ws, array $config, string $repo, array $gate, string $command, string $cwd, string $log, int $timeout, array $env): array
+{
+    $shards = max(1, (int) ($gate['shards'] ?? 1));
+    $before = (string) ($gate['before'] ?? '');
+    $after = (string) ($gate['after'] ?? '');
+    $all = "$command $before $after";
+    $scratch = str_contains($all, '{run_db}') || str_contains($all, '{run_port}');
+    if ($shards === 1 && !$scratch && $before === '' && $after === '' && !str_contains($all, '{shard')) {
+        return [run_logged($command, $cwd, $log, $timeout, false, $env), '', 1];
+    }
+    $locks = [];
+    $parts = [];
+    for ($i = 1; $i <= $shards; $i++) {
+        $fill = ($scratch ? scratch($ws, $config, $repo, $locks) : []) + ['{shard}' => (string) $i, '{shards}' => (string) $shards];
+        $parts[$i] = ['fill' => $fill, 'log' => $shards === 1 ? $log : "$log.shard$i",
+            'env' => $env + ['MUSTER_RUN_DB' => $fill['{run_db}'] ?? '', 'MUSTER_RUN_PORT' => $fill['{run_port}'] ?? '', 'MUSTER_SHARD' => (string) $i, 'MUSTER_SHARDS' => (string) $shards]];
+        file_put_contents($parts[$i]['log'], '');
+    }
+    $code = 0;
+    $note = '';
+    foreach ($before !== '' ? $parts : [] as $i => $part) {
+        if (run_logged(strtr($before, $part['fill']), $cwd, $part['log'], 300, true, $part['env']) !== 0) {
+            $code = GATE_NOT_SET_UP;
+            $note = 'its "before" line failed' . ($shards > 1 ? " for shard $i" : '');
+            break;
+        }
+    }
+    if ($code === 0) {
+        $codes = run_parallel(array_map(fn ($part) => [strtr($command, $part['fill']), $part['log'], $part['env']], $parts), $cwd, $timeout);
+        $failed = array_keys(array_filter($codes, fn ($c) => $c !== 0));
+        $code = in_array(124, $codes, true) ? 124 : ($failed ? $codes[$failed[0]] : 0);
+        $note = $shards > 1 ? "  ($shards shards" . ($failed ? ', failed: shard ' . implode(', shard ', $failed) : '') . ')' : '';
+    }
+    foreach ($after !== '' ? $parts : [] as $part) {
+        // Always: what "before" made is taken away again, whatever the gate did.
+        run_logged(strtr($after, $part['fill']), $cwd, $part['log'], 300, true, $part['env']);
+    }
+    if ($shards > 1) {
+        $whole = '';
+        foreach ($parts as $i => $part) {
+            $whole .= "== shard $i of $shards ==\n" . (string) file_get_contents($part['log']) . "\n";
+            @unlink($part['log']);
+        }
+        file_put_contents($log, $whole);
+    }
+    foreach ($locks as $handle) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+    }
+    return [$code, $note, $shards];
+}
+
+/** One of the places for a check on this machine ("check_limit" in project/muster.json), waited for when all are taken. */
+function take_slot(string $ws, int $limit)
+{
+    if ($limit < 1) {
+        return null;
+    }
+    @mkdir("$ws/runs/checks", 0777, true);
+    $said = false;
+    while (true) {
+        for ($i = 1; $i <= $limit; $i++) {
+            $handle = @fopen("$ws/runs/checks/.slot-$i", 'c');
+            if ($handle !== false && flock($handle, LOCK_EX | LOCK_NB)) {
+                return $handle;
+            }
+            if ($handle !== false) {
+                fclose($handle);
+            }
+        }
+        if (!$said) {
+            out("      waiting: $limit check" . ($limit === 1 ? ' is' : 's are') . " running on this machine, the limit of $limit (\"check_limit\" in project/muster.json)");
+            $said = true;
+        }
+        usleep(200000);
     }
 }
 
@@ -257,7 +403,8 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             $why = remote_obstacle($remote, $repo, $cwd, head_state($cwd));
             if ($why === null) {
                 $start = microtime(true);
-                $code = remote_gate($remote, $ws, $repo, (string) head_state($cwd)['commit'], array_map('strval', (array) ($config['setup'][$repo] ?? [])), $command, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
+                // On the server the run's slot keeps it apart; the names a gate asks for are still filled in.
+                $code = remote_gate($remote, $ws, $repo, (string) head_state($cwd)['commit'], array_map('strval', (array) ($config['setup'][$repo] ?? [])), strtr($command, ['{run_db}' => 'muster_' . bin2hex(random_bytes(4)), '{run_port}' => '0', '{shard}' => '1', '{shards}' => '1']), $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT));
                 $seconds = microtime(true) - $start;
                 $ranOn = $remote['name'];
                 $why = [REMOTE_BUSY => trim((string) preg_replace('/^muster: /m', '', (string) file_get_contents($log))) ?: "{$remote['name']} is at its limit",
@@ -301,13 +448,24 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
                 @mkdir("$ws/runs/checks", 0777, true);
                 $held = take_lock($ws, (string) $gate['lock'], "$repo/$name", '      ');
             }
+            $slot = take_slot($ws, (int) ($config['check_limit'] ?? 0));
             $start = microtime(true);
-            $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
+            [$code, $shardNote, $shardCount] = gate_exec($ws, $config, $repo, $gate, $command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
             $seconds = microtime(true) - $start;
             release_lock($held);
+            release_lock($slot);
+            if ($code === GATE_NOT_SET_UP) {
+                out($line('SETUP', $label, null, "not run: $shardNote"));
+                out('      ' . implode("\n      ", array_slice(explode("\n", rtrim((string) file_get_contents($log))), -10)));
+                out("      log: $relLog");
+                $counts['setup']++;
+                $gates[] = ['name' => $name, 'outcome' => 'setup'];
+                continue;
+            }
         } else {
             $away++;
             $shown .= "  (on $ranOn)";
+            [$shardNote, $shardCount] = ['', 1];
         }
         $note = '';
         if ($code === 124) {
@@ -335,8 +493,8 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
             continue;
         }
         $counts[$outcome]++;
-        $gates[] = ['name' => $name, 'outcome' => $outcome, 'seconds' => round($seconds, 1), 'on' => $ranOn];
-        out($line(['pass' => 'PASS', 'fail' => 'FAIL', 'timeout' => 'TIME'][$outcome], $label, $seconds, $shown . $note));
+        $gates[] = ['name' => $name, 'outcome' => $outcome, 'seconds' => round($seconds, 1), 'on' => $ranOn] + ($shardCount > 1 ? ['shards' => $shardCount] : []);
+        out($line(['pass' => 'PASS', 'fail' => 'FAIL', 'timeout' => 'TIME'][$outcome], $label, $seconds, $shown . $note . $shardNote));
         if ($outcome !== 'pass') {
             out('      ' . implode("\n      ", array_slice(explode("\n", rtrim((string) file_get_contents($log))), -15)));
             out("      log: $relLog");
@@ -441,6 +599,44 @@ function cmd_check(array $opts): int
         }
         out($problems ? count($problems) . ' gate(s) name a script that is gone. Fix the gate in project/muster.json, or restore the script.' : 'Every configured gate names a script the repo still has.');
         return $problems ? 1 : 0;
+    }
+
+    if (($args[0] ?? null) === 'flaky') {
+        // A test that fails at random is fixed when many runs pass, side by side so the machine is under load.
+        $repo = $known($args[1] ?? null);
+        $gateName = $args[2] ?? stop('which gate? muster check flaky <repo> <gate> [--runs 100] [--parallel 4]', 2);
+        $gate = current(array_filter($config['checks'][$repo] ?? [], fn ($g) => ($g['name'] ?? null) === $gateName)) ?: stop("$repo has no gate called $gateName", 2);
+        $runs = max(1, (int) ($opts['runs'] ?? 100));
+        $parallel = max(1, (int) ($opts['parallel'] ?? 4));
+        $cwd = $opts['dir-repo'] ?? ("$ws/" . repo_entry($config, $repo)['path']);
+        $dir = "$ws/runs/checks/$repo/flaky";
+        @mkdir($dir, 0777, true);
+        array_map('unlink', glob("$dir/$gateName-*.log") ?: []);
+        $env = array_merge(getenv(), workspace_env($ws));
+        $failed = [];
+        $start = microtime(true);
+        for ($from = 1; $from <= $runs; $from += $parallel) {
+            $locks = [];
+            $jobs = [];
+            for ($i = $from; $i < $from + $parallel && $i <= $runs; $i++) {
+                $fill = scratch($ws, $config, $repo, $locks) + ['{shard}' => '1', '{shards}' => '1'];
+                file_put_contents("$dir/$gateName-$i.log", '');
+                $jobs[$i] = [strtr((string) $gate['run'], $fill), "$dir/$gateName-$i.log", $env + ['MUSTER_RUN_DB' => $fill['{run_db}'], 'MUSTER_RUN_PORT' => $fill['{run_port}']]];
+            }
+            foreach (run_parallel($jobs, $cwd, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT)) as $i => $code) {
+                $code === 0 ? @unlink("$dir/$gateName-$i.log") : $failed[] = $i;
+            }
+            foreach ($locks as $handle) {
+                flock($handle, LOCK_UN);
+                fclose($handle);
+            }
+        }
+        out(sprintf('%s/%s: %d of %d runs passed, %d at a time, in %.0fs  at %s', $repo, $gateName, $runs - count($failed), $runs, $parallel, microtime(true) - $start, head_state($cwd)['short']));
+        foreach (array_slice($failed, 0, 5) as $i) {
+            out("  failed: run $i, log " . substr("$dir/$gateName-$i.log", strlen($ws) + 1));
+        }
+        out($failed ? 'It still fails at random: not fixed. Read every timed or ordered line in a failing log before the next change.' : 'No run failed. A gate with "before" and "after" lines is run without them here: this runs its command only.');
+        return $failed ? 1 : 0;
     }
 
     if (($args[0] ?? null) === 'hold') {
