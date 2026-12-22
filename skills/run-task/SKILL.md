@@ -65,8 +65,32 @@ done:
 A change in a risky area (sign-in, permissions, payments, licensing, data changes, privileged actions)
 always gets the separate review, at any size.
 
-## Rules for the loop
+## Size, budget and edge come first
 
+A task that is not weighed gets the process of the largest one. Before anything is dispatched:
+
+- **Size it alone.** `muster run <slug> --size <size>` gives it a budget in minutes for its size, from its
+  start to its report (`--budget <minutes>` when the developer gives another). A wording change, a label,
+  one line: trivial or small, the fast checks, one look by someone else. No full check and no review round
+  for each fix.
+- **Say its edge.** `--edge "<what is inside this task>"`, one line. Every dispatch carries it. What a
+  reviewer or tester sees outside the edge is real and is not this task: it goes to
+  `muster outside <slug> "<what>" --where <file>:<line>`, or into their report as a finding with
+  `"outside": true`. It is listed on the report page for the developer and changes no decision.
+- **Count the rounds.** `muster round <slug> review` when a review comes back, `muster round <slug> fix`
+  when a fix pass starts. Two or three rounds are normal; the minutes are what is measured.
+- **After the first review**, sort what came back before anything is fixed: a bug inside the edge, an older
+  fault already on the base branch, a possibility nobody has reproduced, a product choice for the
+  developer, something outside the edge. Only the first kind goes to the builder. One fix pass takes all of
+  them together, with a design step first when a fix adds behaviour that the brief did not have.
+- **From the second round** only blockers and majors go back to the builder. `muster round` refuses a fix
+  pass past the project's limit until the developer said to go on.
+- **The full check runs once, at the final commit.** A full check started while a fix is still expected
+  is machine time that proves nothing.
+- **Past the budget**, say so to the developer in one line, with what is still open and what each part
+  would cost. Do not go on in silence. The panel and `muster report` show the time against the budget.
+
+## Rules for the loop
 - **Never two builders in one repo for the same task.** One role per repo, each on the task's branch.
 - **Give every dispatch a brief path and a time.** Say how long it should take. When that time has passed,
   look at the disk (new commits, changed files, a growing log), not at the role's own status. No change

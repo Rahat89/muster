@@ -116,6 +116,10 @@ Write `runs/<run>/reports/<your role name>.json`:
   differently (for example `bug`, `possibility`, `older` for a fault already on the base branch, `choice`
   for a product decision). A project lists its kinds, and any severities or closing statuses of its own,
   under `"report"` in `project/muster.json`; use those words when it has them.
+- **Keep to the task's edge** (`muster run <run>` prints it). A fault you see outside it is real and is not
+  this task's: give it `"outside": true`, or record it with `muster outside <run> "<what>" --where
+  <file>:<line>`. It is listed on the report page and changes no decision. Do not go looking beyond the
+  edge: that is what a hunt (`side-effects`) is for.
 - A screenshot or an output file a finding rests on is copied into the run folder and named in the
   finding's `"shots"` (`{"file": "shots/<name>.png", "caption": "..."}`), so the page shows it.
 - Then run `muster report <run> --plain "<what you found, in two or three plain sentences>"`. Reply with

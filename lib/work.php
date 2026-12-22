@@ -53,7 +53,7 @@ function report_words(array $config, ?array &$bad = null): array
 /** True when a finding still stands in the way or needs work: open, or closed by a project status that blocks. */
 function finding_open(array $finding, array $words): bool
 {
-    return ($finding['verified']['verdict'] ?? null) !== 'refuted' && ($words['statuses'][$finding['status'] ?? 'open'] ?? false);
+    return empty($finding['outside']) && ($finding['verified']['verdict'] ?? null) !== 'refuted' && ($words['statuses'][$finding['status'] ?? 'open'] ?? false);
 }
 
 function save_config(string $ws, array $config): void
@@ -487,6 +487,15 @@ function cmd_run(array $opts): int
     if (!empty($opts['risky'])) {
         $facts['risky'] = true;
     }
+    if (isset($opts['budget'])) {
+        if (!ctype_digit((string) $opts['budget']) || (int) $opts['budget'] < 1) {
+            stop('--budget is a number of minutes, for example --budget 45', 2);
+        }
+        $facts['budget'] = (int) $opts['budget'];
+    }
+    if (isset($opts['edge']) && trim((string) $opts['edge']) !== '') {
+        $facts['edge'] = trim((string) $opts['edge']);
+    }
     if (isset($opts['type'])) {
         if (!in_array($opts['type'], TASK_TYPES, true)) {
             stop('a task\'s type is one of: ' . implode(', ', TASK_TYPES), 2);
@@ -530,6 +539,12 @@ function cmd_run(array $opts): int
         }
         out('exists   ' . substr($existing, strlen($ws) + 1));
         out("Build:   $build");
+        if (isset($merged['budget'])) {
+            out('Budget:  ' . budget_words($merged));
+        }
+        if (isset($merged['edge'])) {
+            out("Edge:    {$merged['edge']}");
+        }
         $roleLines($merged);
         return 0;
     }
@@ -540,9 +555,13 @@ function cmd_run(array $opts): int
     mkdir("$dir/reports", 0777, true);
     $brief = (string) file_get_contents(core_dir() . '/templates/run/brief.md');
     write_file("$dir/brief.md", strtr($brief, ['{{slug}}' => $slug, '{{date}}' => $date]));
-    write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'decision' => null] + $facts);
+    // The clock starts here. The budget is the size's unless the developer gave one.
+    $facts += ['budget' => task_budget($config, $facts['size'] ?? null)];
+    write_json("$dir/run.json", ['slug' => $slug, 'created' => $date, 'started' => date('c'), 'decision' => null] + $facts);
     out('created  ' . substr($dir, strlen($ws) + 1));
     out("Build:   $build");
+    out("Budget:  {$facts['budget']} min for a " . ($facts['size'] ?? 'standard') . ' task, from now to its report. Change it with --budget <minutes>; the panel and the report hold the task against it.');
+    out('Edge:    ' . ($facts['edge'] ?? 'not said yet. Say what is inside this task (--edge "<one line>"): what a reviewer or tester sees outside it goes to `muster outside`, not into the findings.'));
     $roleLines(['slug' => $slug] + $facts);
     out('Next: fill in brief.md (the plan-task skill does this with you).');
     return 0;
@@ -684,6 +703,10 @@ function decision(array $reports, array $config = []): string
     foreach ($reports as $report) {
         $hasSerious = false;
         foreach ($report['findings'] as $finding) {
+            if (!empty($finding['outside'])) {
+                // Seen outside the task's edge: on the record, and no part of this task's decision.
+                continue;
+            }
             $status = $finding['status'] ?? 'open';
             $serious = $words['severities'][$finding['severity']] ?? false;
             $hasSerious = $hasSerious || $serious;
@@ -847,7 +870,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     $accepted = '';
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (!finding_open($f, $words) && ($f['status'] ?? 'open') !== 'fixed' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
+            if (!finding_open($f, $words) && empty($f['outside']) && ($f['status'] ?? 'open') !== 'fixed' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
                 $accepted .= finding_row($f, $report['role'], $dir);
             }
         }
@@ -855,6 +878,20 @@ function report_html(string $slug, string $decision, array $reports, array $note
     if ($accepted !== '') {
         // A project with closing statuses of its own has more ways than "accepted" to decide and not fix.
         $html .= '<h2>' . (count($words['statuses']) > count(STATUSES) ? 'Decided, not fixed' : 'Accepted, not fixed') . "</h2><table>$head$accepted</table>";
+    }
+    $outside = '';
+    foreach ($reports as $report) {
+        foreach ($report['findings'] as $f) {
+            if (!empty($f['outside'])) {
+                $outside .= finding_row($f, $report['role'], $dir);
+            }
+        }
+    }
+    $seen = $dir !== '' ? outside_lines($dir) : [];
+    if ($outside !== '' || $seen) {
+        $html .= '<h2>Outside this task</h2><p class="dim">Seen while working on it, and not part of it. Nothing here changes the decision above; it is for the developer to file or drop.</p>'
+            . ($outside !== '' ? "<table>$head$outside</table>" : '')
+            . ($seen ? '<ul>' . implode('', array_map(fn ($line) => '<li>' . e($line) . '</li>', $seen)) . '</ul>' : '');
     }
     $refuted = '';
     foreach ($reports as $report) {
@@ -968,6 +1005,12 @@ function cmd_report(array $opts): int
     write_json("$dir/run.json", $run);
 
     out("Decision: $decision");
+    if (!empty($run['rounds'])) {
+        out('Rounds:   ' . rounds_words(run_rounds($run)));
+    }
+    if (($time = budget_words($run)) !== null) {
+        out("Time:     $time");
+    }
     if ($byKind) {
         out('Open by kind: ' . implode(', ', array_map(fn ($kind, $n) => "$n $kind", array_keys($byKind), $byKind)));
     }

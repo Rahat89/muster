@@ -212,6 +212,13 @@ The commands the tool runs:
 | 8. Gate | Whether the task may go to the shared branch | `muster gate --task <slug>` |
 | 9. Close | Stop the site, close the run | `muster env down <slug>`, `muster task close <slug>` |
 
+**A task has a budget and an edge.** `muster run` gives it a budget in minutes from its size (20, 45, 150,
+240; `"budgets"` in `project/muster.json`, or `--budget`) and takes `--edge "<what is inside it>"`. The panel
+and `muster report` show the minutes against the budget and the count of review rounds and fix passes
+(`muster round <slug> review|fix`). A fix pass past the limit (`"fix_passes"`, 2) is refused until you said
+so. What a reviewer or tester sees outside the edge goes to `muster outside <slug> "<what>"`, or is marked
+`"outside": true` in their report: it is listed on the page and does not change the decision.
+
 **For a bug fix**, two more lines before the code: `muster verify <slug> add "<the report>" confirmed
 --evidence "<proof>"` records that the report was checked against the code, and `muster verify <slug>
 failing "<line>"` records the test seen failing first.

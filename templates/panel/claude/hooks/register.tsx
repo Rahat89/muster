@@ -358,6 +358,11 @@ export const register: Register = on => {
                 {`  ${item.state === 'done' ? '✔' : item.state === 'now' ? '▶' : '·'} ${cut(item.label, width - 4)}`}
               </Text>
             ))}
+            {cur.budget !== null && cur.budget !== undefined && cur.minutes !== null && cur.minutes !== undefined ? (
+              <Text color={cur.over_budget ? RED : undefined} dimColor={!cur.over_budget} bold={Boolean(cur.over_budget)} wrap="truncate-end">
+                {`  ${cur.over_budget ? 'PAST BUDGET · ' : ''}${cur.minutes} of ${cur.budget} min${cur.rounds && cur.rounds.review + cur.rounds.fix > 0 ? ` · ${cur.rounds.review} rev, ${cur.rounds.fix} fix` : ''}`}
+              </Text>
+            ) : null}
             {cur.decision !== null ? (
               <Text color={/fix/i.test(cur.decision) ? RED : /notes/i.test(cur.decision) ? AMBER : GREEN} bold wrap="truncate-end">
                 {`  report: ${cur.decision}`}
