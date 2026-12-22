@@ -62,6 +62,15 @@ This folder is a Muster workspace: the top level of one project. The project's r
   "<what was corrected>" --kind correction`. The second time, it becomes a check and not another rule: a
   test or a gate that fails when it happens again, seen failing, recorded with `muster pattern check`. The
   gate is closed until then.
+- A correction from the developer about how this project works is recorded in the workspace, where every
+  tool and role reads it: `muster rule add "<the rule>" --for all|role:<name>|skill:<name>|repo:<name> --source
+  "developer, <date>"`. It is not kept in a coding tool's own memory, which no other tool or role sees; a
+  tool's memory is for what is personal to the developer (how to address people, a time format).
+- When the developer asks you to explain something (how a part works, why a bug happens, what a change
+  does), explain it with a scenario where one fits, told as a short story: one named user or one request,
+  what they do, what the code does at each step, where it goes wrong or right. Use the project's real
+  screens, values and file names. Give the plain answer in one sentence first, then the story. A question
+  with a one-line answer gets the line, not a story.
 - Some actions cannot be taken back: merging, a force push, publishing, dropping a database, and the
   project's own (`muster doors`). You are stopped before one. Never reach it another way: say the exact
   command and let the developer decide.
@@ -70,7 +79,8 @@ This folder is a Muster workspace: the top level of one project. The project's r
 - Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
   doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
   in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a
-  question), `--answered "<line or its number>"` closes the one they answered (`--no-waiting` clears all of them, so only when all are answered), `--done` ends it. Run it when the step changes, not after every
+  question), `--answered "<line or its number>"` closes the one they answered (`--no-waiting` clears all of
+  them, so only when all are answered), `--done` ends it. Run it when the step changes, not after every
   command. `muster panel` shows the result.
 - Any coding tool can do the work. Claude Code, Codex, Gemini and Cursor read this file and the same skills,
   and each role is an agent file in each tool's own form (`muster tool list`). A task's state is its run

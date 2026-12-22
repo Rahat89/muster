@@ -154,6 +154,11 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
     if ($bench) {
         $body = rtrim($body) . "\n\n## The bench on this machine\n\nTried at setup (`muster setup bench`).\n\n" . implode("\n", $bench) . "\n";
     }
+    $own = rules_for((array) ($config['__rules'] ?? []), "role:$name", $config);
+    if ($own) {
+        // The rules recorded for this role, its kind or its repo, and for no other reader.
+        $body = rtrim($body) . "\n\n## This project's rules for you\n\nRecorded with `muster rule add`. They win over a default in a skill.\n\n" . rule_lines($own) . "\n";
+    }
     if (trim($notes) !== '') {
         // What this role must know about this project, written at setup and kept by the developer.
         $body = rtrim($body) . "\n\n## In this project\n\n" . trim($notes) . "\n";
@@ -215,6 +220,7 @@ function render_role(string $name, array $role, array $config, string $tool = 'c
 function role_files(string $ws, string $tool = 'claude'): array
 {
     $config = read_json("$ws/project/muster.json");
+    $config['__rules'] = all_rules($ws);
     [$folder, $extension] = AGENT_FILES[$tool] ?? [null, null];
     $files = [];
     foreach ($folder === null ? [] : ($config['roles'] ?? []) as $name => $role) {

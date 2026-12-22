@@ -26,6 +26,7 @@ const AGENT_FILES = ['claude' => ['.claude/agents', 'md'], 'codex' => ['.codex/a
 const COMMANDS = [
     'init' => 'create a workspace in this folder. With no flags it asks for the repo links, clones them, writes the skills, and opens Claude Code or Codex, where the setup-project skill sets the project up with you (--wizard does the same anywhere). With flags it asks nothing and opens nothing: --repo <git link> (repeat), --branch <repo>=<branch>, --name, --website, --blog, --docs, --tool claude|codex|gemini|cursor (repeat; all four when not given), --mode, --no-clone, --dir',
     'update' => 'rewrite what Muster generated in this workspace from the installed core: --check (what would change, nothing written), --diff (the same with each file\'s difference; for a file edited by hand, how it differs from the core\'s copy), --force (also write files edited by hand), update <path or pattern>... (only those files), --dir. A path under "keep" in project/muster.json is never written, forced or not. A hook is switched off under "hooks": false for every tool, {"claude": false} for one tool, {"claude": {"stop": false}} for one hook (pre, tool, stop); update takes it out and does not write it back',
+    'rule' => 'the project\'s rules, one home for a correction: rule add "<the rule, one sentence>" --for all|role:<name>|skill:<name>|repo:<name> (repeat --for) --source "<developer, date | a lesson file | file:line>" records it in project/rules.json and writes it only into what that reader loads (the Muster block of AGENTS.md for all, the role\'s file, the skill, the files of a repo\'s roles); rule list [--for <reader>] [--retired]; rule retire <id> --reason "<why>" takes it out and keeps the reason; rule check names a reader whose rules pass the limit ("rules": {"max_words": <n>} in project/muster.json, 400 by default), two rules that say nearly the same, a path that is gone, and a rule that is also written out by hand in project/rules.md or AGENTS.md',
     'keep' => 'the generated files this project made its own, which update never writes: keep lists them, keep <path or pattern> adds one, keep <path> --remove gives it back',
     'scan' => 'collect checkable facts about each cloned repo into project/scan/<repo>.json: --dir',
     'tool' => 'the coding tools this workspace is written for (claude, codex, gemini, cursor): tool list, tool add <tool>, tool remove <tool>; a task can move from one tool to another, because its state is in the run folder',
@@ -93,6 +94,7 @@ require_once __DIR__ . '/kit.php';
 require_once __DIR__ . '/snapshot.php';
 require_once __DIR__ . '/seams.php';
 require_once __DIR__ . '/remote.php';
+require_once __DIR__ . '/rules.php';
 
 class Stop extends \Exception
 {
@@ -160,8 +162,8 @@ function version(): array
 
 function parse_args(array $args): array
 {
-    $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'answered', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
-    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff'];
+    $multi = ['repo', 'tool', 'tools', 'model', 'effort', 'item', 'waiting', 'answered', 'for', 'built-by', 'branch', 'effort-for', 'model-for', 'for-size', 'allow', 'width'];
+    $flags = ['no-clone', 'force', 'check', 'help', 'quick', 'dry-run', 'all-php', 'all', 'risky', 'yes', 'write', 'remove', 'json', 'once', 'done', 'no-waiting', 'no-freeze-cut', 'remove-work', 'wizard', 'from-log', 'ask-first', 'signed-out', 'merged', 'fresh', 'diff', 'retired'];
     $opts = [];
     for ($i = 0; $i < count($args); $i++) {
         $a = $args[$i];
@@ -299,11 +301,18 @@ function desired_files(string $ws, array $tools): array
     $desired = [];
     foreach ($tools as $tool) {
         $addenda = skill_addenda($ws);
+        $rules = all_rules($ws);
         foreach (skill_sources($ws) as $name => $dir) {
             foreach (files_in($dir) as $rel => $abs) {
                 $content = (string) file_get_contents($abs);
-                // What the project adds to this skill goes after the skill's own text, for every tool.
-                $desired[TOOLS[$tool] . "/$name/$rel"] = $rel === 'SKILL.md' && isset($addenda[$name]) ? with_addendum($content, $name, $addenda[$name]) : $content;
+                if ($rel === 'SKILL.md') {
+                    // What the project adds to this skill goes after the skill's own text, for every tool:
+                    // its addendum, then the rules recorded for this skill and no other.
+                    $content = isset($addenda[$name]) ? with_addendum($content, $name, $addenda[$name]) : $content;
+                    $own = rules_for($rules, "skill:$name");
+                    $content = $own ? rtrim($content) . "\n\n## This project's rules for this skill\n\nRecorded with `muster rule add`. They win over the text above.\n\n" . rule_lines($own) . "\n" : $content;
+                }
+                $desired[TOOLS[$tool] . "/$name/$rel"] = $content;
             }
         }
         $desired += role_files($ws, $tool);
@@ -321,16 +330,20 @@ function desired_files(string $ws, array $tools): array
     return $desired;
 }
 
-function agents_block(string $mode = 'setup'): string
+/** $rules: the project's rules for every session, which every tool loads with the block. */
+function agents_block(string $mode = 'setup', array $rules = []): string
 {
     $body = trim((string) file_get_contents(core_dir() . '/templates/workspace/' . ($mode === 'vigilant' ? 'AGENTS.vigilant.md' : 'AGENTS.block.md')));
+    if ($rules) {
+        $body .= "\n\n## This project's rules for every session\n\nRecorded with `muster rule add` (`muster rule list` shows who each rule is for). A rule for one role or one\nskill is in that role's file or that skill, not here.\n\n" . rule_lines($rules);
+    }
     return BLOCK_BEGIN . "\n" . $body . "\n" . BLOCK_END;
 }
 
 /** AGENTS.md with the Muster block in place; everything outside the block is the developer's. */
-function agents_with_block(?string $current, string $mode = 'setup'): string
+function agents_with_block(?string $current, string $mode = 'setup', array $rules = []): string
 {
-    $block = agents_block($mode);
+    $block = agents_block($mode, $rules);
     if ($current === null) {
         return $block . "\n\n" . (string) file_get_contents(core_dir() . '/templates/workspace/AGENTS.project.md');
     }
@@ -449,7 +462,7 @@ function sync_generated(string $ws, array $tools, bool $check, bool $force, arra
 
     $agentsPath = "$ws/AGENTS.md";
     $current = is_file($agentsPath) ? (string) file_get_contents($agentsPath) : null;
-    $next = agents_with_block($current, mode_of($config));
+    $next = agents_with_block($current, mode_of($config), rules_for(all_rules($ws), 'all'));
     if ($next !== $current && $chosen('AGENTS.md')) {
         if (is_kept($config, 'AGENTS.md')) {
             $report[] = 'kept     AGENTS.md (the Muster block is not updated: the file is the project\'s own, "keep" in project/muster.json)';
@@ -861,7 +874,7 @@ function main(array $argv): int
             out("muster $helpFor: " . COMMANDS[$helpFor]);
             return 0;
         }
-        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep'], true)) {
+        if (!empty($opts['_']) && !in_array($command, ['role', 'check', 'run', 'report', 'secrets', 'audit', 'prepare', 'finding', 'env', 'pattern', 'skill', 'template', 'decision', 'page', 'link', 'serve', 'task', 'mode', 'verify', 'propose', 'work', 'tool', 'step', 'hook', 'panel', 'consumers', 'doors', 'video', 'read', 'setup', 'practice', 'kit', 'shot', 'walk', 'seams', 'hunt', 'remote', 'update', 'keep', 'rule'], true)) {
             stop("unexpected argument: {$opts['_'][0]}", 2);
         }
         $watch = in_array($command, ['init', 'mode', 'help', 'version', 'step', 'hook', 'panel', 'read', 'setup'], true) ? null : watch_start($opts);
@@ -884,6 +897,8 @@ function main(array $argv): int
                 return cmd_remote($opts);
             case 'keep':
                 return cmd_keep($opts);
+            case 'rule':
+                return cmd_rule($opts);
             case 'doors':
                 return cmd_doors($opts);
             case 'hook':

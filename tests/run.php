@@ -3950,6 +3950,7 @@ check('a retired rule leaves the role file and stays on record with the reason',
 [$code2, $out2] = $lm('rule', 'list', '--retired');
 check('rule list leaves retired rules out, and --retired shows them', !preg_match('/^R1\s/m', $out) && (bool) preg_match('/^R1\s.*retired/m', $out2), $out . $out2);
 
+put("$lws/project/contract.md", "# Contract\n");
 [$code, $out] = $lm('rule', 'check');
 check('rule check passes a small, clean rule set', $code === 0 && (bool) preg_match('/3 rules/', $out), $out);
 $lm('rule', 'add', 'A service of the workspace never takes a default port of the machine.', '--for', 'role:review', '--source', 'developer, 2026-12-20');
@@ -3965,6 +3966,7 @@ file_put_contents("$lws/project/muster.json", json_encode($lset, JSON_PRETTY_PRI
 [$code, $out] = $lm('rule', 'check');
 check('and a reader whose rules pass the limit, with the count', (bool) preg_match('/every session reads \d+ words of rules, past the limit of 12/', $out), $out);
 check('the instructions say a correction is recorded in the workspace, not in a tool\'s memory', (bool) preg_match('/muster rule add/', $lfile('AGENTS.md')) && (bool) preg_match('/memory/', $lfile('AGENTS.md')), '');
+check('the instructions say to explain with a scenario, told as a story, when the developer asks for an explanation', (bool) preg_match('/asks you to explain.*scenario.*story/s', $lfile('AGENTS.md')) && (bool) preg_match('/asks you to explain.*scenario.*story/s', (string) file_get_contents("$lcore/templates/workspace/AGENTS.vigilant.md")), '');
 [$code, $out] = $lm('update', '--check');
 check('after all of it, an update has nothing left to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
 
