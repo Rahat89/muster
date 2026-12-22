@@ -3908,6 +3908,66 @@ muster($core, $bws, 'step', 'two-rounds', '--waiting', 'A second question');
 check('--no-waiting says how many lines it cleared, and which', $code === 0 && ($brun()['waiting'] ?? null) === [] && (bool) preg_match('/cleared 2 waiting/i', $out) && str_contains($out, 'A second question'), $out);
 check('the instructions tell a tool to close the line that was answered', str_contains((string) file_get_contents("$bws/AGENTS.md"), '--answered'), '');
 
+echo "issue 104: a correction has one home, and reaches the role or skill it is for\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$lcore = fresh_core('core-rules');
+$lws = "$tmp/ws-rules";
+mkdir($lws);
+muster($lcore, $lws, 'init', '--name', 'rules', '--repo', $repoA, '--tool', 'claude', '--tool', 'codex');
+$lm = fn (string ...$a) => muster($lcore, $lws, ...$a);
+$lm('role', 'add', 'review');
+$lm('role', 'add', 'build', '--repo', 'acme-booking');
+$lm('role', 'add', 'qa', '--repo', 'acme-booking');
+$lfile = fn (string $rel): string => (string) @file_get_contents("$lws/$rel");
+$lrules = fn () => json_decode((string) @file_get_contents("$lws/project/rules.json"), true)['rules'] ?? [];
+
+[$code, $out] = $lm('rule', 'add', 'A verdict is given only after every must-check of the test plan has a result.', '--for', 'role:review', '--source', 'developer, 2026-12-14');
+check('rule add records a dated, sourced rule with an id', $code === 0 && ($lrules()[0]['id'] ?? null) === 'R1' && ($lrules()[0]['for'] ?? null) === ['role:review'] && ($lrules()[0]['source'] ?? null) === 'developer, 2026-12-14' && ($lrules()[0]['date'] ?? null) === date('Y-m-d') && str_contains($out, 'R1'), $out);
+check('a rule for the review role is in the review role\'s file', str_contains($lfile('.claude/agents/review.md'), 'A verdict is given only after every must-check') && str_contains($lfile('.codex/agents/review.toml'), 'A verdict is given only after every must-check'), $lfile('.claude/agents/review.md'));
+check('and in no other role file, no skill and not in the instruction file', !str_contains($lfile('.claude/agents/build-acme-booking.md'), 'must-check') && !str_contains($lfile('.claude/agents/qa-acme-booking.md'), 'must-check') && !str_contains($lfile('AGENTS.md'), 'must-check') && !str_contains($lfile('.claude/skills/shared/SKILL.md'), 'must-check'), '');
+[$code, $out] = $lm('rule', 'add', 'A service of the workspace never takes a default port.', '--for', 'all', '--source', 'developer, 2026-12-09');
+check('a rule for all is in the instruction file, inside the Muster block, with its id', $code === 0 && (bool) preg_match('/muster:begin.*R2.*never takes a default port.*muster:end/s', $lfile('AGENTS.md')), $lfile('AGENTS.md'));
+[$code, $out] = $lm('rule', 'add', 'Read `project/contract.md` before step 1.', '--for', 'skill:shared', '--source', 'lessons/2026-12-18.md');
+check('a rule for a skill is in that skill, for every tool, and in no other', $code === 0 && str_contains($lfile('.claude/skills/shared/SKILL.md'), 'Read `project/contract.md` before step 1.') && str_contains($lfile('.agents/skills/shared/SKILL.md'), 'Read `project/contract.md`') && !str_contains($lfile('.claude/skills/core-only/SKILL.md'), 'contract.md'), $lfile('.claude/skills/shared/SKILL.md'));
+[$code, $out] = $lm('rule', 'add', 'One commit holds the code and its tests.', '--for', 'repo:acme-booking', '--source', 'repos/acme-booking/CLAUDE.md:1');
+check('a rule for a repo is in the files of that repo\'s roles', $code === 0 && str_contains($lfile('.claude/agents/build-acme-booking.md'), 'One commit holds the code and its tests.') && str_contains($lfile('.claude/agents/qa-acme-booking.md'), 'One commit holds') && !str_contains($lfile('.claude/agents/review.md'), 'One commit holds'), $out);
+[$code, $out] = $lm('rule', 'add', 'x', '--for', 'role:nobody', '--source', 'developer');
+check('a rule for a role, skill or repo that does not exist is refused, with what exists', $code === 2 && str_contains($out, 'review') && count($lrules()) === 4, $out);
+[$code, $out] = $lm('rule', 'add', 'No source here.', '--for', 'all');
+check('a rule with no source is refused', $code === 2 && str_contains($out, '--source'), $out);
+[$code, $out] = $lm('rule', 'list');
+check('rule list shows each rule with its id, who it is for and its source', $code === 0 && (bool) preg_match('/^R1\s+role:review\s/m', $out) && (bool) preg_match('/^R2\s+all\s/m', $out) && str_contains($out, 'developer, 2026-12-14'), $out);
+[$code, $out] = $lm('rule', 'list', '--for', 'role:review');
+check('rule list --for names what one role reads: its own rules and the ones for all', (bool) preg_match('/^R1\s/m', $out) && (bool) preg_match('/^R2\s/m', $out) && !preg_match('/^R3\s/m', $out) && !preg_match('/^R4\s/m', $out), $out);
+
+[$code, $out] = $lm('rule', 'retire', 'R1');
+check('retiring a rule needs the reason', $code === 2 && str_contains($out, '--reason'), $out);
+[$code, $out] = $lm('rule', 'retire', 'R1', '--reason', 'the gate now refuses a verdict with a must-check open');
+check('a retired rule leaves the role file and stays on record with the reason', $code === 0 && !str_contains($lfile('.claude/agents/review.md'), 'must-check') && ($lrules()[0]['retired']['reason'] ?? null) === 'the gate now refuses a verdict with a must-check open', $out);
+[$code, $out] = $lm('rule', 'list');
+[$code2, $out2] = $lm('rule', 'list', '--retired');
+check('rule list leaves retired rules out, and --retired shows them', !preg_match('/^R1\s/m', $out) && (bool) preg_match('/^R1\s.*retired/m', $out2), $out . $out2);
+
+[$code, $out] = $lm('rule', 'check');
+check('rule check passes a small, clean rule set', $code === 0 && (bool) preg_match('/3 rules/', $out), $out);
+$lm('rule', 'add', 'A service of the workspace never takes a default port of the machine.', '--for', 'role:review', '--source', 'developer, 2026-12-20');
+$lm('rule', 'add', 'Read `project/gone/missing.md` first.', '--for', 'all', '--source', 'developer');
+put("$lws/project/rules.md", "# Project rules\n\n- A service of the workspace never takes a default port.\n");
+[$code, $out] = $lm('rule', 'check');
+check('rule check names two rules that say nearly the same', $code === 1 && (bool) preg_match('/R2 and R5 say nearly the same/', $out), $out);
+check('a path in a rule that is gone', (bool) preg_match('~R6.*project/gone/missing\.md.*not there~', $out), $out);
+check('and a rule that is also written in the rules file or the instruction file', (bool) preg_match('~R2.*also in project/rules\.md~', $out), $out);
+$lset = json_decode((string) file_get_contents("$lws/project/muster.json"), true);
+$lset['rules'] = ['max_words' => 12];
+file_put_contents("$lws/project/muster.json", json_encode($lset, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+[$code, $out] = $lm('rule', 'check');
+check('and a reader whose rules pass the limit, with the count', (bool) preg_match('/every session reads \d+ words of rules, past the limit of 12/', $out), $out);
+check('the instructions say a correction is recorded in the workspace, not in a tool\'s memory', (bool) preg_match('/muster rule add/', $lfile('AGENTS.md')) && (bool) preg_match('/memory/', $lfile('AGENTS.md')), '');
+[$code, $out] = $lm('update', '--check');
+check('after all of it, an update has nothing left to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
