@@ -356,11 +356,20 @@ What you look at instead of asking "where are we": `muster panel`.
 | Waiting on you | What a tool recorded as needing your word, and every open decision |
 | Checks | Per repo of the task: the commit, the best pass there, and whether the gate is open |
 | Test sites | Each recorded site with its address |
-| Other tasks | One line each |
+| Other tasks | One line each, with the tool that recorded its last step. Tasks marked `--done` and not closed yet are counted in one line, not listed |
 | Repos | Branch, uncommitted files, ahead or behind the base branch as last fetched, open pull requests (asked every 10 minutes at most) |
 
 - **Claude Code:** the panel is docked beside the chat as soon as you open the workspace. `/muster-panel`
-  opens it again after you close it.
+  opens it again after you close it. It shows the task of its own session: a session that has not started
+  or touched a task says "no task in this session yet" and lists the others, so two sessions in one
+  workspace never show each other's task as their own. It loads every 30 seconds and at once after a
+  `muster` command in the session, never two loads at a time; when a load fails it keeps the last answer
+  and says since when it was not refreshed.
+- **Several sessions at once:** a polled load (`--session`, or the live terminal view) reuses the repo
+  lines another load read in the last 10 seconds (`"panel": {"share_seconds": <n>}` in
+  `project/muster.json`; 0 turns it off), so open sessions share one piece of work. `--fresh` reads
+  everything again. `panel --json` says which other tasks are merged only with `--merged`; the terminal
+  view always does.
 - **Codex:** keep `muster panel` running in a split next to it. `--task <slug>` pins it to one task;
   otherwise it follows the task whose step was written last.
 - **Kept current by the tool:** `muster step <slug> "<what is happening now>"`, with `--item` for the

@@ -27,6 +27,9 @@ const ONE_WAY_DOORS = [
     'drop or reset a database' => '\bwp\s+db\s+(reset|drop)\b|\bmigrate:(fresh|reset)\b|\bdrop\s+(database|table)\b|\btruncate\s+table\b',
 ];
 const PR_REFRESH_SECONDS = 600;
+/** How long a polled panel reuses what another load just read: the repos, and which tasks are merged. */
+const PANEL_SHARE_SECONDS = 10;
+const PANEL_MERGED_SECONDS = 60;
 
 // ---------------------------------------------------------------- the step record
 
@@ -125,6 +128,12 @@ function cmd_step(array $opts): int
     if ($text !== null || array_diff(array_keys($opts), ['_', 'built-by', 'dir'])) {
         $run['step'] = ['text' => $text ?? ($run['step']['text'] ?? ''), 'at' => date('c'), 'tool' => $tool];
     }
+    // A task marked --done is finished until a later step says otherwise: the panel folds finished tasks away.
+    if (!empty($opts['done'])) {
+        $run['finished'] = date('c');
+    } elseif ($text !== null || isset($opts['at']) || isset($opts['item'])) {
+        unset($run['finished']);
+    }
     $run['checklist'] = $list;
     $run['waiting'] = $waiting;
     write_json("$dir/run.json", $run);
@@ -195,9 +204,56 @@ function panel_repo(string $ws, array $repo): array
     return $row;
 }
 
-/** Everything the panel shows, as one array. */
+/**
+ * A part of the panel that is the same for every session, kept under runs/panel/ for a few seconds so that
+ * several sessions polling at once share one piece of work. With $reuse false it is built and stored anew.
+ * One load builds at a time: the others wait for it and read its answer.
+ */
+function panel_shared(string $ws, string $key, int $seconds, bool $reuse, string $mark, callable $build): array
+{
+    @mkdir("$ws/runs/panel", 0777, true);
+    $file = "$ws/runs/panel/shared.json";
+    $lock = @fopen("$ws/runs/panel/shared.lock", 'c');
+    if ($lock !== false) {
+        flock($lock, LOCK_EX);
+    }
+    try {
+        $all = read_json($file);
+        $entry = $all[$key] ?? null;
+        if ($reuse && is_array($entry) && ($entry['mark'] ?? null) === $mark && abs(time() - (int) ($entry['at'] ?? 0)) < $seconds) {
+            return (array) $entry['value'];
+        }
+        $value = $build();
+        $all = read_json($file);
+        $all[$key] = ['at' => time(), 'mark' => $mark, 'value' => $value];
+        write_json($file, $all);
+        return $value;
+    } finally {
+        if ($lock !== false) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+}
+
+/** A task the developer marked done (`muster step --done`) and has not closed yet. */
+function run_finished(array $run): bool
+{
+    return !empty($run['finished']);
+}
+
+/**
+ * Everything the panel shows, as one array.
+ *
+ * A polled load (one with --session, or the live terminal view: $opts['__live']) reuses the repos another
+ * load read in the last seconds; --fresh, and any other call, reads them again. "merged" is worked out for
+ * the other tasks only when a view asks (--merged, or the terminal view): it costs several git commands
+ * per checkout, and the docked panel does not draw it.
+ */
 function panel_data(string $ws, array $config, array $opts): array
 {
+    $polled = (isset($opts['session']) || !empty($opts['__live'])) && empty($opts['fresh']);
+    $share = max(0, (int) ($config['panel']['share_seconds'] ?? PANEL_SHARE_SECONDS));
     $runs = open_runs($ws);
     $order = array_keys($runs);
     // Newest step first; a task with no step yet is ordered by when its run.json was last written.
@@ -208,8 +264,11 @@ function panel_data(string $ws, array $config, array $opts): array
     if (isset($opts['task'])) {
         $currentDir = find_run($ws, (string) $opts['task']) ?? stop("no run called {$opts['task']} under runs/", 2);
         $runs[$currentDir] ??= read_json("$currentDir/run.json");
-    } elseif (isset($opts['session']) && ($file = session_file($ws, (string) $opts['session'])) !== null) {
-        $session = read_json($file);
+    } elseif (isset($opts['session'])) {
+        // A session shows its own task or none: the workspace's newest task belongs to another session.
+        $currentDir = null;
+        $file = session_file($ws, (string) $opts['session']);
+        $session = $file === null ? [] : read_json($file);
         $sessionTool = $session['tool'] ?? null;
         if (isset($session['task']) && isset($runs["$ws/runs/{$session['task']}"])) {
             $currentDir = "$ws/runs/{$session['task']}";
@@ -255,14 +314,28 @@ function panel_data(string $ws, array $config, array $opts): array
     $waiting = [];
     $tasks = [];
     $sites = [];
+    $finished = 0;
+    $others = array_filter($order, fn ($dir) => $dir !== $currentDir && !run_finished($runs[$dir]));
+    $merged = null;
+    if (!empty($opts['merged'])) {
+        $withWork = array_filter($others, fn ($dir) => !empty($runs[$dir]['worktrees']));
+        $build = fn () => array_combine(array_map('basename', $withWork), array_map(fn ($dir) => task_merged($ws, $config, $runs[$dir]), $withWork));
+        $merged = panel_shared($ws, 'merged', PANEL_MERGED_SECONDS, $polled && $share > 0, md5(implode(',', $withWork)), $build);
+    }
     foreach ($order as $dir) {
         $run = $runs[$dir];
         foreach ((array) ($run['waiting'] ?? []) as $line) {
             $waiting[] = ['task' => basename($dir), 'text' => (string) $line];
         }
-        if ($dir !== $currentDir) {
-            $tasks[] = ['run' => basename($dir), 'slug' => $run['slug'] ?? basename($dir), 'decision' => $run['decision'] ?? null, 'step' => $run['step']['text'] ?? null, 'step_at' => $run['step']['at'] ?? null, 'merged' => task_merged($ws, $config, $run)];
+        if ($dir === $currentDir) {
+            continue;
         }
+        if (run_finished($run)) {
+            $finished++;
+            continue;
+        }
+        $tasks[] = ['run' => basename($dir), 'slug' => $run['slug'] ?? basename($dir), 'decision' => $run['decision'] ?? null, 'step' => $run['step']['text'] ?? null, 'step_at' => $run['step']['at'] ?? null,
+            'tool' => $run['step']['tool'] ?? null, 'merged' => $merged === null ? null : ($merged[basename($dir)] ?? false)];
     }
     $reading = job_state($ws);
     foreach ($reading['state'] === 'done' ? to_confirm($ws) : [] as $line) {
@@ -289,8 +362,10 @@ function panel_data(string $ws, array $config, array $opts): array
         'project' => $config['name'] ?? null, 'mode' => mode_of($config), 'generated' => date('c'),
         'setup_project' => $config['setup_project']['state'] ?? null,
         'reading' => ['state' => $reading['state'], 'started' => $reading['started'] ?? null, 'reason' => $reading['reason'] ?? null, 'required' => !empty($config['read']['required'])],
-        'current' => $current, 'waiting' => $waiting, 'checks' => $checks, 'sites' => $sites, 'tasks' => $tasks,
-        'repos' => array_map(fn ($repo) => panel_repo($ws, $repo), array_values($config['repos'] ?? [])),
+        'session' => isset($opts['session']) ? ['task' => $currentDir === null ? null : basename($currentDir)] : null,
+        'current' => $current, 'waiting' => $waiting, 'checks' => $checks, 'sites' => $sites, 'tasks' => $tasks, 'finished' => $finished,
+        'repos' => panel_shared($ws, 'repos', $share, $polled && $share > 0, md5((string) json_encode($config['repos'] ?? [])),
+            fn () => array_map(fn ($repo) => panel_repo($ws, $repo), array_values($config['repos'] ?? []))),
     ];
 }
 
@@ -327,7 +402,9 @@ function panel_text(array $p, bool $color): string
     $lines[] = $head('CURRENT TASK');
     $cur = $p['current'];
     if ($cur === null) {
-        $lines[] = $dim('  No open task. Start one with: muster run <slug>');
+        $lines[] = $dim(($p['session'] ?? null) !== null
+            ? '  No task in this session yet. Start one with: muster run <slug>, or record a step of an open one: muster step <slug> "<what is happening now>"'
+            : '  No open task. Start one with: muster run <slug>');
     } else {
         $facts = implode(', ', array_filter([$cur['type'], $cur['size'], $cur['risky'] ? 'risky' : null, $cur['tool'] ? "by {$cur['tool']}" : null]));
         $lines[] = '  ' . $c('1', $cur['slug']) . ($facts !== '' ? $dim("  $facts") : '');
@@ -386,10 +463,13 @@ function panel_text(array $p, bool $color): string
     $lines[] = '';
     $lines[] = $head('OTHER TASKS') . ($p['tasks'] ? $dim(' (' . count($p['tasks']) . ')') : '');
     foreach ($p['tasks'] as $task) {
-        $lines[] = '  ' . $task['slug'] . $dim('  ' . ($task['step'] ?? ($task['decision'] ?? 'no step yet'))) . ($task['merged'] ? '  ' . $c('32', 'merged, close it') : '');
+        $lines[] = '  ' . $task['slug'] . $dim('  ' . ($task['step'] ?? ($task['decision'] ?? 'no step yet')) . (!empty($task['tool']) ? "  (by {$task['tool']})" : '')) . (!empty($task['merged']) ? '  ' . $c('32', 'merged, close it') : '');
     }
-    if (!$p['tasks']) {
+    if (!$p['tasks'] && empty($p['finished'])) {
         $lines[] = $dim('  None.');
+    }
+    if (!empty($p['finished'])) {
+        $lines[] = $dim("  {$p['finished']} finished, not closed yet: muster task list, then muster task close <slug>");
     }
 
     $lines[] = '';
@@ -422,13 +502,13 @@ function cmd_panel(array $opts): int
     }
     $live = empty($opts['once']) && function_exists('stream_isatty') && @stream_isatty(STDOUT);
     if (!$live) {
-        echo panel_text(panel_data($ws, $config, $opts), false);
+        echo panel_text(panel_data($ws, $config, $opts + ['merged' => true]), false);
         return 0;
     }
     $every = max(1, (int) ($opts['every'] ?? 3));
     while (true) {
         // Each line is cleared to its end and the rest of the screen after the last one, so nothing flickers.
-        $text = panel_text(panel_data($ws, read_json("$ws/project/muster.json"), $opts), getenv('NO_COLOR') === false);
+        $text = panel_text(panel_data($ws, read_json("$ws/project/muster.json"), $opts + ['merged' => true, '__live' => true]), getenv('NO_COLOR') === false);
         echo "\033[H" . str_replace("\n", "\033[K\n", $text) . "\033[2m  every {$every}s, Ctrl-C to close\033[0m\033[K\033[J";
         sleep($every);
     }
