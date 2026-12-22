@@ -52,7 +52,14 @@ differ, the project wins. This skill names a practice key and no value of its ow
 11. Anything security-relevant goes into a private record, not into the findings text in full:
     `muster audit record <run> "<title>"`, filled in. Your finding names the record file and nothing an
     attacker could use.
-12. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
+12. A failure is the change's only when the base does not have it. A suite run in a mode the hosted checks
+    do not use (another database, a network, an extra flag) is run on the base branch first; what fails
+    there too is an older fault, reported apart. A suite you run by hand takes the lock of the gates that
+    share its database, `muster check hold <lock> -- <command>`, so two runs never spoil each other.
+13. Say which call a test makes before its pass is used as proof: a test that calls the changed unit
+    directly says nothing about how the product reaches it (how it is hooked, by whom, with which
+    arguments). A remark about cost or speed is "read, not measured" until it has a number.
+14. A finding counts only with proof: the file and line, and how to see the problem (a command, a request,
    a failing test). No proof means it goes under "not checked", not under findings.
 
 ## Who may review

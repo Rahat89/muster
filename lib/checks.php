@@ -125,6 +125,38 @@ function pass_at_head(string $ws, array $config, string $repo, string $cwd, ?str
     return $best;
 }
 
+/**
+ * Take a named lock, waiting when another run holds it. The holder writes what it is into the lock file,
+ * so the one that waits can say whom it waits for. Returns the handle to release, or null.
+ */
+function take_lock(string $ws, string $lock, string $what, string $pad = '')
+{
+    @mkdir("$ws/runs/checks", 0777, true);
+    $held = fopen("$ws/runs/checks/.lock-$lock", 'c+');
+    if ($held === false) {
+        return null;
+    }
+    if (!flock($held, LOCK_EX | LOCK_NB)) {
+        $holder = trim((string) stream_get_contents($held));
+        out("{$pad}waiting: the lock \"$lock\" is in use" . ($holder !== '' ? " by $holder" : ' by another check'));
+        flock($held, LOCK_EX);
+    }
+    ftruncate($held, 0);
+    rewind($held);
+    fwrite($held, $what . ', since ' . date('H:i:s'));
+    fflush($held);
+    return $held;
+}
+
+function release_lock($held): void
+{
+    if (is_resource($held)) {
+        ftruncate($held, 0);
+        flock($held, LOCK_UN);
+        fclose($held);
+    }
+}
+
 /** Run one repo's gates at a level. Prints the lines and returns the record. */
 function run_gates(string $ws, array $config, string $repo, string $level, array $opts, ?string $runDir, bool $labelWithRepo): array
 {
@@ -226,19 +258,12 @@ function run_gates(string $ws, array $config, string $repo, string $level, array
         $held = null;
         if (!empty($gate['lock']) && preg_match('/^[A-Za-z0-9._-]+$/', (string) $gate['lock'])) {
             @mkdir("$ws/runs/checks", 0777, true);
-            $held = fopen("$ws/runs/checks/.lock-{$gate['lock']}", 'c');
-            if ($held !== false && !flock($held, LOCK_EX | LOCK_NB)) {
-                out("      waiting: another check holds the lock \"{$gate['lock']}\"");
-                flock($held, LOCK_EX);
-            }
+            $held = take_lock($ws, (string) $gate['lock'], "$repo/$name", '      ');
         }
         $start = microtime(true);
         $code = run_logged($command, $cwd, $log, (int) ($gate['timeout'] ?? DEFAULT_GATE_LIMIT), false, array_merge(getenv(), workspace_env($ws), $opts['__env'] ?? []));
         $seconds = microtime(true) - $start;
-        if (is_resource($held)) {
-            flock($held, LOCK_UN);
-            fclose($held);
-        }
+        release_lock($held);
         $note = '';
         if ($code === 124) {
             $outcome = 'timeout';
@@ -371,6 +396,24 @@ function cmd_check(array $opts): int
         }
         out($problems ? count($problems) . ' gate(s) name a script that is gone. Fix the gate in project/muster.json, or restore the script.' : 'Every configured gate names a script the repo still has.');
         return $problems ? 1 : 0;
+    }
+
+    if (($args[0] ?? null) === 'hold') {
+        // A suite run by hand, outside the gates: it takes the gates' lock, so it never shares what they share.
+        $usage = 'usage: muster check hold <lock> -- <command>  (the lock is the "lock" name of the gates that share the same database or port)';
+        $lock = (string) ($args[1] ?? stop($usage, 2));
+        $command = array_map('strval', (array) ($opts['--'] ?? []));
+        if (!preg_match('/^[A-Za-z0-9._-]+$/', $lock)) {
+            stop("\"$lock\" is not a lock name (letters, digits, dot, dash, underscore). $usage", 2);
+        }
+        if (!$command) {
+            stop($usage, 2);
+        }
+        $held = take_lock($ws, $lock, 'a command run by hand (' . implode(' ', $command) . ')');
+        $process = proc_open($command, [STDIN, STDOUT, STDERR], $pipes, null, array_merge(getenv(), workspace_env($ws)));
+        $code = is_resource($process) ? proc_close($process) : 127;
+        release_lock($held);
+        return $code;
     }
 
     if (($args[0] ?? null) === 'status') {

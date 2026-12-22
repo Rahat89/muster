@@ -5,7 +5,8 @@ from this table; `muster seams` says whether it is filled in and whether the fil
 
 - Every row has the exact search that finds its users, and that search was run once before the row was kept.
 - Every row has its source: a file and line in backticks, from the repo's root.
-- Kinds to look for: classes or functions called across repos, hooks, stored values (tables, options),
+- Kinds to look for: classes or functions called across repos, hooks and how a callback is hooked
+  (its accepted arguments and priority), stored values (tables, options),
   source files one bundle imports from another repo, routes and their clients, payloads and their readers,
   values whose meaning can change while their shape stays, fixed lists one repo keeps of another's things.
 
