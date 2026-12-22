@@ -261,6 +261,36 @@ muster check status <repo> --level full
 A pass is recorded per commit. It stops counting when the commit changes, when the tree has uncommitted
 changes, or when the gate list changes.
 
+### A test server of your own for heavy gates
+
+One laptop that also runs the test sites, the browser checks and the roles is slow at long suites. When
+you have a server of your own, the heavy gates can run there and everything else stays here.
+
+```
+muster remote init       # writes project/remote-test.example.json, and has your own file ignored by git
+muster remote status     # what the server is, what it has, how many runs it holds now
+muster remote setup      # prints the packages and the exact install command; installs only with --yes
+```
+
+- **Your own, never committed.** Copy the example to `project/remote-test.local.json`, fill in `"host"`
+  (`<user>@<server>`, or a host name of your SSH config), set `"enabled": true`. The connection is your
+  machine's SSH key. A teammate in the same workspace configures their own or leaves it out.
+- **Which gates go.** A gate with `"heavy": true` in `project/muster.json`, and any gate you list as
+  `"<repo>/<gate>"` under `"gates"` in your file. The rest stay on this machine.
+- **Two-way by default.** `muster check` asks the server first, for at most `"timeout"` seconds. It
+  answers: the gate runs there. It does not answer, the checkout has uncommitted changes, or the server is
+  at its limit: the gate runs here, and the line says why. No file, or `"enabled": false`, is local as
+  before. `--on remote` sends every gate and fails when the server cannot take it; `--on local` keeps
+  everything here.
+- **What is sent.** One commit, pushed with git, so only what git tracks at that commit: no `.env`, no
+  certificate folder, no snapshot. The variables of the workspace's `.env` stay here too. What a suite
+  needs on the server (a database name, a port) goes in `"environment"` in your file, with `{slot}` for the
+  number of the run's slot, so two runs side by side share nothing. Use throwaway credentials there.
+- **On the server.** The run is made as a plain user (root is refused), in a slot folder of its own. The
+  repo's setup lines run first, then the gate. The limit is one run per core unless you set
+  `"max_parallel_suites"`, and nothing more is started past it. The log comes back to the gate's usual log
+  file, the `RESULT` line names the commit and the machine, and the record keeps, per gate, how long it
+  took and where it ran.
 ## 7. The merge gate
 
 `muster gate` prints the project's gate. `muster gate --task <slug>` also says whether each repo has the
@@ -436,6 +466,9 @@ What you look at instead of asking "where are we": `muster panel`.
 ## 14. Limits today
 
 - Tried on macOS only.
+- The remote test server is covered by tests against a stand-in for `ssh` that runs the command on this
+  machine. It has not carried a real suite on a real server yet. It does not combine with `--php`, a gate's
+  `"needs"` is not asked on the server, and it does not clear old commits from the server's copy of a repo.
 - `muster init` checks out the default branch, not the working branch.
 - `muster mode` judges a project by file names only. Read its recommendation, then decide.
 - `muster self-update` has not been exercised. Update with `git pull` in the Muster folder.

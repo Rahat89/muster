@@ -314,6 +314,7 @@ Built after these milestones, outside their numbering (the guide, `docs/GUIDE.md
 | Packages cloned into a task's checkout; cleanup once merged | Measured on a real Node project's packages: 33 MB and 4.3 s against 257 MB and 16.3 s for a plain copy |
 | The documentation site in `docs/`, served by GitHub Pages | The three pages answer on the public address |
 | `muster read`: a coding tool reads the project in the background | A real reading by Claude Code in a scratch workspace: 49 seconds, two cards, 11 open points, the repo untouched |
+| A test server per developer for heavy gates (`muster remote`, `muster check --on`) | Tests only, against a stand-in for `ssh` that runs the command on the same machine. No real server yet: the timings in the issue that asked for it are still estimates |
 | Setup inside the coding tool (`setup-project`), with `muster init` cut down to cloning | The terminal wizard that came first saved checks nobody had judged, on a real project. A real unattended run of the skill in Claude Code on a scratch Node project then chose the branch from the readme, started the Postgres the tests need, ran each check before saving it, and the full check passed |
 
 Of the open decisions above: 3 is settled (all four tools by default) and 4 is done (the repo is public).
