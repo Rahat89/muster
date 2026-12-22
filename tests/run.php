@@ -4451,6 +4451,36 @@ file_put_contents("$ews2/project/muster.json", json_encode($ecfg, JSON_PRETTY_PR
 [$code, $out] = $em('env', 'up', 'site-task', '--dry-run');
 check('a host name that is not one is refused', $code === 2, $out);
 
+
+// ---------------------------------------------------------------------------------------------------
+echo "\ninit says what it is cloning before the clone starts\n";
+$cpCore = fresh_core('core-cloneprog');
+$cpA = fixture_repo('prog-one');
+$cpB = fixture_repo('prog-two');
+$cpWs = "$tmp/ws-cloneprog";
+mkdir($cpWs);
+$cpOut = "$tmp/cloneprog-out.txt";
+$cpSeen = "$tmp/cloneprog-seen.txt";
+// A stand-in for git on the PATH: at each clone it notes what muster had printed so far, then runs the real git.
+$cpGit = trim((string) shell_exec('command -v git'));
+$cpBin = "$tmp/cloneprog-bin";
+put("$cpBin/git", "#!/bin/sh\nif [ \"\$1\" = clone ]; then { echo '== clone'; cat " . escapeshellarg($cpOut) . "; } >> " . escapeshellarg($cpSeen) . "; fi\nexec " . escapeshellarg($cpGit) . " \"\$@\"\n");
+chmod("$cpBin/git", 0755);
+$cpPath = (string) getenv('PATH');
+putenv("PATH=$cpBin:$cpPath");
+[$code] = run_in(['sh', '-c', 'php ' . escapeshellarg("$cpCore/bin/muster") . ' init --wizard > ' . escapeshellarg($cpOut) . ' 2>&1'], $cpWs, "$cpA\n$cpB\n\nno\n");
+putenv("PATH=$cpPath");
+$out = (string) @file_get_contents($cpOut);
+$seen = array_slice(explode('== clone', (string) @file_get_contents($cpSeen)), 1);
+check('both repos are cloned', $code === 0 && is_dir("$cpWs/repos/prog-one/.git") && is_dir("$cpWs/repos/prog-two/.git"), $out);
+check('before the first clone starts the developer has read which repo is being cloned, from where, and that it is 1 of 2', count($seen) === 2 && (bool) preg_match('~^cloning\s+repos/prog-one \(1 of 2\) from ' . preg_quote($cpA, '~') . '~m', $seen[0]) && !str_contains($seen[0], 'prog-two'), $seen[0] ?? $out);
+check('the first clone is reported as done before the second starts', count($seen) === 2 && (bool) preg_match('~^cloned\s+repos/prog-one\b~m', $seen[1]) && (bool) preg_match('~^cloning\s+repos/prog-two \(2 of 2\)~m', $seen[1]), $seen[1] ?? $out);
+check('each finished clone says how long it took', (bool) preg_match('~^cloned\s+repos/prog-two in \d+s$~m', $out), $out);
+check('init says that cloning can take a while before it starts', (bool) preg_match('/Cloning 2 repos.*(while|minutes)/i', $out) && strpos($out, 'Cloning 2 repos') < strpos($out, 'cloning  repos/prog-one'), $out);
+$cpWs2 = "$tmp/ws-cloneprog2";
+mkdir($cpWs2);
+[$code, $out] = muster($cpCore, $cpWs2, 'init', '--name', 'p', '--repo', $cpA, '--repo', "$tmp/remotes/not-there");
+check('init with flags names each clone the same way, and a clone that fails says so and why', (bool) preg_match('~^cloning\s+repos/prog-one \(1 of 2\)~m', $out) && (bool) preg_match('~^FAILED\s+clone of .*not-there~m', $out) && (bool) preg_match('/not-there.*(does not exist|not appear|No such)/is', $out), $out);
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

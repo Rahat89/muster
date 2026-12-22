@@ -564,14 +564,46 @@ function create_workspace(string $ws, string $name, array $entries, array $links
     if (!is_dir("$ws/.git")) {
         run(['git', 'init', '-q'], $ws);
     }
-    foreach ($clone ? $entries : [] as $repo) {
-        if (is_dir("$ws/{$repo['path']}")) {
-            out("exists   {$repo['path']}");
+    if ($clone) {
+        clone_repos($ws, $entries);
+    }
+}
+
+/**
+ * Clone the repos of a new workspace, one line before each clone and one after it, so a long clone never
+ * looks like a command that hangs. In a terminal git's own progress is shown as well.
+ */
+function clone_repos(string $ws, array $entries): void
+{
+    $todo = array_filter($entries, fn ($repo) => !is_dir("$ws/{$repo['path']}"));
+    foreach (array_diff_key($entries, $todo) as $repo) {
+        out("exists   {$repo['path']}");
+    }
+    if (!$todo) {
+        return;
+    }
+    $count = count($todo);
+    out('Cloning ' . $count . ($count === 1 ? ' repo' : ' repos') . '. A large repo can take a few minutes.');
+    $live = function_exists('stream_isatty') && @stream_isatty(STDERR);
+    $n = 0;
+    foreach ($todo as $repo) {
+        $n++;
+        out("cloning  {$repo['path']} ($n of $count) from {$repo['url']}");
+        @mkdir("$ws/repos", 0777, true);
+        $started = time();
+        $p = proc_open(
+            ['git', 'clone', $live ? '--progress' : '-q', $repo['url'], "$ws/{$repo['path']}"],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => $live ? STDERR : ['redirect', 1]],
+            $pipes
+        );
+        if (!is_resource($p)) {
+            out("FAILED   clone of {$repo['url']}: git could not be started");
             continue;
         }
-        @mkdir("$ws/repos", 0777, true);
-        [$code, $output] = run(['git', 'clone', '-q', $repo['url'], "$ws/{$repo['path']}"]);
-        out($code === 0 ? "cloned   {$repo['path']}" : "FAILED   clone of {$repo['url']}: $output");
+        $output = trim((string) stream_get_contents($pipes[1]));
+        $code = proc_close($p);
+        $why = $output !== '' ? $output : ($live ? "git's message is above" : "git exited with $code");
+        out($code === 0 ? "cloned   {$repo['path']} in " . (time() - $started) . 's' : "FAILED   clone of {$repo['url']}: $why");
     }
 }
 
