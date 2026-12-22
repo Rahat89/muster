@@ -70,7 +70,7 @@ This folder is a Muster workspace: the top level of one project. The project's r
 - Keep the developer's panel current. `muster step <slug> "<what is happening now>"` records what a task is
   doing: `--item "<label>"` (repeated) sets its checklist from the brief's tasks, `--at <n>` marks the item
   in work, `--waiting "<what needs the developer's word>"` adds a line for them (an open pull request, a
-  question), `--no-waiting` clears those, `--done` ends it. Run it when the step changes, not after every
+  question), `--answered "<line or its number>"` closes the one they answered (`--no-waiting` clears all of them, so only when all are answered), `--done` ends it. Run it when the step changes, not after every
   command. `muster panel` shows the result.
 - Any coding tool can do the work. Claude Code, Codex, Gemini and Cursor read this file and the same skills,
   and each role is an agent file in each tool's own form (`muster tool list`). A task's state is its run
