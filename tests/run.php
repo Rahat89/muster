@@ -4009,6 +4009,65 @@ foreach (['build-acme-booking', 'review', 'qa-acme-booking'] as $n) {
 [$code, $out] = $zm('role', 'check');
 check('role check names a heading that several role notes repeat, and where one rule for all of them goes', (bool) preg_match('/"A pass is checked before it is believed" is in 3 role notes/', $out) && str_contains($out, 'muster rule add'), $out);
 
+echo "issue 98: a task has a budget and an edge, its rounds are counted, and what is outside it does not reopen it\n";
+foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
+    putenv($name);
+}
+$gws = "$tmp/ws-budget";
+mkdir($gws);
+muster($core, $gws, 'init', '--name', 'budget', '--repo', $repoA);
+$gm = fn (string ...$a) => muster($core, $gws, ...$a);
+[$code, $out] = $gm('run', 'small-fix', '--repo', 'acme-booking', '--size', 'small', '--edge', 'the wording of the notice on the settings screen');
+$gdir = glob("$gws/runs/*-small-fix")[0];
+$grun = fn () => json_decode((string) file_get_contents("$gdir/run.json"), true);
+check('a run records when it started, its edge, and the budget of its size', $code === 0 && strtotime((string) ($grun()['started'] ?? '')) > time() - 60 && ($grun()['edge'] ?? null) === 'the wording of the notice on the settings screen' && ($grun()['budget'] ?? null) === 45, $out . json_encode($grun()));
+check('and says both, so the session that plans it has them in front of it', (bool) preg_match('/Budget:\s+45 min/', $out) && str_contains($out, 'Edge:'), $out);
+[$code, $out] = $gm('run', 'small-fix', '--budget', '30');
+check('--budget sets the minutes for this task', $code === 0 && ($grun()['budget'] ?? null) === 30, $out);
+[$code, $out] = $gm('run', 'small-fix', '--budget', 'soon');
+check('a budget that is not a number of minutes is refused', $code === 2, $out);
+
+[$code, $out] = $gm('round', 'small-fix', 'review');
+check('round records a review round', $code === 0 && count($grun()['rounds'] ?? []) === 1 && (bool) preg_match('/1 review/', $out), $out);
+[$code, $out] = $gm('round', 'small-fix', 'fix');
+check('after the first fix pass it says what goes back to the builder from here on', $code === 0 && (bool) preg_match('/1 fix pass/', $out) && (bool) preg_match('/only blockers and majors/i', $out), $out);
+$gm('round', 'small-fix', 'review');
+$gm('round', 'small-fix', 'fix');
+[$code, $out] = $gm('round', 'small-fix', 'fix');
+check('a fix pass past the limit is refused until the developer says to go on', $code === 1 && (bool) preg_match('/limit of 2 fix passes/i', $out) && count(array_filter($grun()['rounds'], fn ($r) => $r['kind'] === 'fix')) === 2, $out);
+[$code, $out] = $gm('round', 'small-fix', 'fix', '--allowed', 'the developer asked for one more');
+check('with the developer\'s word it is recorded, word included', $code === 0 && (end($grun()['rounds'])['allowed'] ?? null) === 'the developer asked for one more', $out);
+[$code, $out] = $gm('round', 'small-fix', 'polish');
+check('a round is a review or a fix', $code === 2, $out);
+
+[$code, $out] = $gm('outside', 'small-fix', 'The export screen shows the old label too', '--where', 'src/export.php:12');
+check('outside records a sighting that is not part of the task, in the run folder', $code === 0 && str_contains((string) @file_get_contents("$gdir/outside.md"), 'The export screen shows the old label too') && str_contains((string) file_get_contents("$gdir/outside.md"), 'src/export.php:12'), $out);
+put("$gdir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [
+    ['severity' => 'major', 'title' => 'The import screen crashes on an empty file', 'outside' => true, 'file' => 'src/import.php', 'line' => 3]]]));
+[$code, $out] = $gm('report', 'small-fix');
+check('a finding marked outside the task does not change the decision', $code === 0 && str_contains($out, 'Decision: Ship') && !str_contains($out, 'Fix first') && !str_contains($out, 'with notes'), $out);
+$gpage = (string) file_get_contents("$gdir/report.html");
+check('the page lists it under its own heading, with the sightings of the run', (bool) preg_match('~Outside this task.*The import screen crashes.*The export screen shows the old label~s', $gpage), $gpage);
+check('report says the rounds and the time against the budget', (bool) preg_match('/Rounds:\s+2 reviews, 3 fix passes/', $out) && (bool) preg_match('/Time:\s+\d+ min of a 30 min budget/', $out), $out);
+
+// Past its budget.
+$r = $grun();
+$r['started'] = date('c', time() - 50 * 60);
+file_put_contents("$gdir/run.json", json_encode($r));
+muster($core, $gws, 'step', 'small-fix', 'Still going');
+[$code, $out] = $gm('panel', '--json', '--task', 'small-fix');
+$gp = json_decode($out, true)['current'] ?? [];
+check('the panel carries the budget, the minutes used and that the task is past it', ($gp['budget'] ?? null) === 30 && ($gp['minutes'] ?? 0) >= 50 && ($gp['over_budget'] ?? null) === true && ($gp['rounds'] ?? null) === ['review' => 2, 'fix' => 3], $out);
+[$code, $out] = $gm('panel', '--once', '--task', 'small-fix');
+check('and the terminal view says so in words', (bool) preg_match('/past its budget/i', $out) && (bool) preg_match('/2 reviews, 3 fix passes/', $out), $out);
+[$code, $out] = $gm('report', 'small-fix');
+check('report says by how much a task is past its budget', (bool) preg_match('/Time:\s+5\d min of a 30 min budget, past it by 2\d min/', $out), $out);
+muster($core, $gws, 'run', 'big-one', '--repo', 'acme-booking', '--size', 'large');
+check('a large task gets the large budget', (json_decode((string) file_get_contents(glob("$gws/runs/*-big-one/run.json")[0]), true)['budget'] ?? null) === 240);
+$rt = (string) file_get_contents("$core/skills/run-task/SKILL.md");
+check('run-task: size, budget and edge first; one bounded fix pass; a full check once at the final commit; outside sightings', (bool) preg_match('/edge/i', $rt) && str_contains($rt, 'muster round') && str_contains($rt, 'muster outside') && (bool) preg_match('/final commit/i', $rt), '');
+check('review-task and qa-task keep to the edge', str_contains((string) file_get_contents("$core/skills/review-task/SKILL.md"), '"outside": true') && (bool) preg_match('/muster outside|"outside": true/', (string) file_get_contents("$core/skills/qa-task/SKILL.md")), '');
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
