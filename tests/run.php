@@ -3970,6 +3970,45 @@ check('the instructions say to explain with a scenario, told as a story, when th
 [$code, $out] = $lm('update', '--check');
 check('after all of it, an update has nothing left to write', $code === 0 && !preg_match('/^(updated|added|removed)\s/m', $out), $out);
 
+echo "issue 101: role files carry no unconfirmed default, and a long note is not copied into every start\n";
+$zcore = fresh_core('core-slim');
+$zws = "$tmp/ws-slim";
+mkdir($zws);
+muster($zcore, $zws, 'init', '--name', 'slim', '--repo', $repoA, '--tool', 'claude');
+$zm = fn (string ...$a) => muster($zcore, $zws, ...$a);
+$zm('role', 'add', 'build', '--repo', 'acme-booking');
+$zm('role', 'add', 'review');
+$zm('role', 'add', 'qa', '--repo', 'acme-booking');
+$zrole = fn (string $name = 'build-acme-booking'): string => (string) @file_get_contents("$zws/.claude/agents/$name.md");
+check('a role file has no line that states an unconfirmed default as if it were the project\'s rule', !preg_match('/not confirmed/i', $zrole()) && !preg_match('/^- Tests are committed/mi', $zrole()), $zrole());
+check('it names the keys that are not settled and says to ask, not assume', (bool) preg_match('/Not settled for this project: .*commit_tests.*push/s', $zrole()) && (bool) preg_match('/do not assume/i', $zrole()), $zrole());
+$zm('practice', 'set', 'commit_tests', 'together', '--source', 'developer');
+check('a settled key is a line with its source, and leaves the unsettled list', (bool) preg_match('/^- .*one commit.*\(developer\)/mi', $zrole()) && !preg_match('/Not settled for this project: [^\n]*commit_tests/', $zrole()), $zrole());
+$zm('practice', 'keep');
+check('with everything settled or kept there is no unsettled line at all', !str_contains($zrole(), 'Not settled for this project'), $zrole());
+
+put("$zws/project/roles/build-acme-booking.md", "# Build notes\n\n## Where things are\n\nShort and to the point (`acme-booking.php:1`).\n");
+$zm('update');
+check('a short role note is carried whole in the role file', str_contains($zrole(), 'Short and to the point'), $zrole());
+$long = "# Build notes\n\n## First things\n\nRead this first (`acme-booking.php:1`).\n\n## The commit flow\n\n" . str_repeat("A long line about how this repo commits its work and why it matters here.\n", 60) . "\n## Tests here\n\n" . str_repeat("Another long line about how a test is written in this repo.\n", 40);
+put("$zws/project/roles/build-acme-booking.md", $long);
+$zm('update');
+check('a long note is not copied into the role file: its sections are listed with where to read them', !str_contains($zrole(), 'A long line about how this repo commits') && str_contains($zrole(), 'project/roles/build-acme-booking.md') && (bool) preg_match('/The commit flow.*Tests here/s', $zrole()), substr($zrole(), -900));
+check('the first section, what the role must read before anything, is still carried', str_contains($zrole(), 'Read this first'), substr($zrole(), -900));
+[$code, $out] = $zm('role', 'size');
+check('role size gives the words each role reads at its start, and what they are made of', $code === 0 && (bool) preg_match('/^build-acme-booking\s+\d+ words\b.*note \d+/m', $out) && (bool) preg_match('/AGENTS\.md\s+\d+ words/', $out), $out);
+$zc = json_decode((string) file_get_contents("$zws/project/muster.json"), true);
+$zc['role_notes'] = ['max_words' => 5000];
+file_put_contents("$zws/project/muster.json", json_encode($zc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$zm('update');
+[$code, $out] = $zm('role', 'size');
+check('a project can raise the limit, and role size then says which role file is past the size to aim for', str_contains($zrole(), 'A long line about how this repo commits') && $code === 1 && (bool) preg_match('/^build-acme-booking\s.*OVER/m', $out), $out);
+foreach (['build-acme-booking', 'review', 'qa-acme-booking'] as $n) {
+    put("$zws/project/roles/$n.md", "# Notes\n\n## A pass is checked before it is believed\n\nThe same rule, in this role's words (`acme-booking.php:1`).\n\n## Own part of $n\n\nSomething (`acme-booking.php:1`).\n");
+}
+[$code, $out] = $zm('role', 'check');
+check('role check names a heading that several role notes repeat, and where one rule for all of them goes', (bool) preg_match('/"A pass is checked before it is believed" is in 3 role notes/', $out) && str_contains($out, 'muster rule add'), $out);
+
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);
