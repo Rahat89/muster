@@ -59,6 +59,39 @@ function installed_version(array $command): ?string
  * scripts call, and an env file it expects. Each with where the repo says so and how the machine stands.
  * Facts only: whether to install or start something is decided with the developer.
  */
+/** Ports a developer's other projects expect to be free: a workspace's own service never takes one. */
+const DEFAULT_PORTS = [80 => 'HTTP', 443 => 'HTTPS', 1433 => 'SQL Server', 3000 => 'a dev server', 3306 => 'MySQL and MariaDB', 5000 => 'a dev server', 5432 => 'Postgres',
+    5672 => 'RabbitMQ', 6379 => 'Redis', 8000 => 'a dev server', 8080 => 'a dev server', 9200 => 'Elasticsearch', 11211 => 'Memcached', 27017 => 'MongoDB'];
+
+/**
+ * Containers named for this project (<project>-<service>, as the setup-project skill names them) that
+ * publish a well-known default port on this machine: [['container', 'port', 'service']]. Empty when Docker
+ * does not answer.
+ */
+function default_port_bindings(array $config): array
+{
+    $prefix = strtolower((string) preg_replace('/[^A-Za-z0-9_.-]+/', '-', (string) ($config['name'] ?? ''))) . '-';
+    if ($prefix === '-') {
+        return [];
+    }
+    [$code, $rows] = run(['docker', 'ps', '--format', "{{.Names}}\t{{.Ports}}"], null, 10);
+    $found = [];
+    foreach ($code === 0 ? explode("\n", $rows) : [] as $row) {
+        [$name, $ports] = explode("\t", $row, 2) + [1 => ''];
+        if (!str_starts_with(strtolower($name), $prefix)) {
+            continue;
+        }
+        // A published port reads "<address>:<host port>-><container port>/tcp"; one that is not published has no arrow.
+        preg_match_all('/:(\d+)->\d+/', $ports, $m);
+        foreach (array_unique(array_map('intval', $m[1])) as $port) {
+            if (isset(DEFAULT_PORTS[$port])) {
+                $found[] = ['container' => $name, 'port' => $port, 'service' => DEFAULT_PORTS[$port]];
+            }
+        }
+    }
+    return $found;
+}
+
 function project_needs(string $dir): array
 {
     $needs = [];
@@ -375,8 +408,9 @@ function cmd_setup(array $opts): int
                 $all[$entry['name']] = project_needs("$ws/{$entry['path']}");
             }
         }
+        $onDefault = default_port_bindings($config);
         if (!empty($opts['json'])) {
-            $json($all);
+            $json($all + ($onDefault ? ['_default_ports' => $onDefault] : []));
             return 0;
         }
         foreach ($all as $repo => $needs) {
@@ -391,6 +425,10 @@ function cmd_setup(array $opts): int
                 out("  {$n['need']}: the container {$n['have']} runs this image but is not this project's (another name, another port). It does not meet the need.");
             }
             out($needs ? '' : "  nothing was found in its own files\n");
+        }
+        foreach ($onDefault as $one) {
+            out("WARN     {$one['container']} publishes port {$one['port']} on this machine, the default port of {$one['service']}. That port belongs to the developer's other projects."
+                . ' Start the service again on a high port of this workspace\'s own that is free, and put its address in the workspace\'s .env (or adapt the test fixture\'s config from the workspace side, not in the repo).');
         }
         out('Read from the repos\' own files. A need Muster did not find can still exist: read the repo\'s readme and CI.');
         return 0;
