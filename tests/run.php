@@ -4481,6 +4481,68 @@ $cpWs2 = "$tmp/ws-cloneprog2";
 mkdir($cpWs2);
 [$code, $out] = muster($cpCore, $cpWs2, 'init', '--name', 'p', '--repo', $cpA, '--repo', "$tmp/remotes/not-there");
 check('init with flags names each clone the same way, and a clone that fails says so and why', (bool) preg_match('~^cloning\s+repos/prog-one \(1 of 2\)~m', $out) && (bool) preg_match('~^FAILED\s+clone of .*not-there~m', $out) && (bool) preg_match('/not-there.*(does not exist|not appear|No such)/is', $out), $out);
+
+// ---------------------------------------------------------------------------------------------------
+echo "\nreport: a finding repeated in a later round's file is one finding\n";
+$rpCore = fresh_core('core-repeat');
+$rpWs = "$tmp/ws-repeat";
+mkdir($rpWs);
+muster($rpCore, $rpWs, 'init', '--name', 'acme', '--repo', fixture_repo('repeat-repo'), '--tool', 'claude');
+$rp = fn (string ...$a) => muster($rpCore, $rpWs, ...$a);
+$rp('run', 'rounds', '--repo', 'repeat-repo');
+$rpDir = glob("$rpWs/runs/*-rounds")[0];
+$rpTen = [];
+for ($i = 1; $i <= 10; $i++) {
+    $rpTen[] = ['severity' => $i === 1 ? 'major' : 'minor', 'title' => "Finding number $i", 'file' => "src/f$i.php", 'line' => $i];
+}
+$rpRun = fn (): array => (array) json_decode((string) file_get_contents("$rpDir/run.json"), true);
+$rpOpenOnPage = function () use ($rpDir): int {
+    // The rows of the first table of the page, which is the open findings.
+    $html = (string) file_get_contents("$rpDir/report.html");
+    return preg_match('~<h2>Open findings[^<]*</h2><table>(.*?)</table>~s', $html, $m) ? substr_count($m[1], '<tr><td') : -1;
+};
+// Five rounds, written one after the other, each file repeating the ten findings (the line moves as the code does).
+foreach (['review', 'review-round2', 'review-round3', 'review-round4', 'review-round5'] as $n => $name) {
+    put("$rpDir/reports/$name.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'findings' => array_map(fn ($f) => ['line' => $f['line'] + $n] + $f, $rpTen)]));
+    touch("$rpDir/reports/$name.json", time() - 500 + $n * 60);
+}
+[$code, $out] = $rp('report', 'rounds');
+check('ten findings repeated in five round files are ten open findings, not fifty', $code === 0 && ($rpRun()['open_findings'] ?? null) === 10 && $rpOpenOnPage() === 10, json_encode([$rpRun()['open_findings'] ?? null, $rpOpenOnPage()]) . $out);
+check('the page still shows each round as it was written, and says which findings a later round repeats', substr_count((string) file_get_contents("$rpDir/report.html"), 'repeated in a later report') === 40);
+
+// The last round records nine as fixed: the round written last speaks for a finding.
+$last = ['role' => 'review', 'verdict' => 'notes', 'summary' => 's', 'findings' => array_map(fn ($f) => $f['title'] === 'Finding number 2' ? $f : ['status' => 'fixed'] + $f, $rpTen)];
+put("$rpDir/reports/review-round5.json", json_encode($last));
+[$code, $out] = $rp('report', 'rounds');
+check('a finding the last round records as fixed is no longer open, though the earlier files still call it open', ($rpRun()['open_findings'] ?? null) === 1 && $rpOpenOnPage() === 1 && str_contains($out, 'Ship with notes'), json_encode($rpRun()['open_findings'] ?? null) . $out);
+
+// Changing an older file later does not make it the last word.
+touch("$rpDir/reports/review.json", time() + 60);
+[$code, $out] = $rp('report', 'rounds');
+check('an older round file that is touched later does not speak over the newer round', ($rpRun()['open_findings'] ?? null) === 1, json_encode($rpRun()['open_findings'] ?? null));
+[$code, $out] = $rp('finding', 'rounds', 'review-round2', '2', 'accepted', '--reason', 'the developer said it can stay');
+check('closing a copy that a later round repeats says which file speaks for it, and the finding stays open', $code === 0 && (bool) preg_match('/review-round5\.json speaks for it/', $out) && ($rpRun()['open_findings'] ?? null) === 1, $out);
+[$code, $out] = $rp('finding', 'rounds', 'review-round5', '2', 'accepted', '--reason', 'the developer said it can stay');
+check('closing the copy in the last round closes the finding', $code === 0 && ($rpRun()['open_findings'] ?? null) === 0 && !str_contains($out, 'speaks for it'), $out);
+
+// A later round that finds it again reopens it; another role that carries it is named beside it.
+put("$rpDir/reports/qa-round6.json", json_encode(['role' => 'qa', 'verdict' => 'fail', 'summary' => 's', 'findings' => [['severity' => 'major', 'title' => '  finding   NUMBER 1 ', 'file' => 'src/f1.php', 'line' => 40], ['severity' => 'minor', 'title' => 'Finding number 1', 'file' => 'src/other.php']]]));
+[$code, $out] = $rp('report', 'rounds');
+$html = (string) file_get_contents("$rpDir/report.html");
+check('a finding a later round reports open again is open again, and one with the same title in another file is its own', ($rpRun()['open_findings'] ?? null) === 2 && str_contains($out, 'Fix first'), json_encode($rpRun()['open_findings'] ?? null) . $out);
+check('the open finding names every role that carried it', (bool) preg_match('~<td>review, qa</td>|<td>qa, review</td>~', $html), '');
+$rp('step', 'rounds', 'closing');
+[$code, $out] = $rp('session', 'close', 'rounds');
+$row = (string) @file_get_contents("$rpWs/lessons/numbers.md");
+check('the session row counts each bug once, not once per round', (bool) preg_match('~\|\s*0/1/10/0\s*\|~', $row), $row);
+
+// Two reports that never repeat each other are counted as before.
+$rp('run', 'plain', '--repo', 'repeat-repo');
+$plDir = glob("$rpWs/runs/*-plain")[0];
+put("$plDir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'notes', 'summary' => 's', 'findings' => [['severity' => 'minor', 'title' => 'One thing'], ['severity' => 'minor', 'title' => 'One thing']]]));
+put("$plDir/reports/qa.json", json_encode(['role' => 'qa', 'verdict' => 'notes', 'summary' => 's', 'findings' => [['severity' => 'minor', 'title' => 'Another thing']]]));
+$rp('report', 'plain');
+check('findings that no other file repeats are all counted, two with one title in one file included', (json_decode((string) file_get_contents("$plDir/run.json"), true)['open_findings'] ?? null) === 3);
 rm_dir($tmp);
 echo "\n{$results['pass']} passed, {$results['fail']} failed\n";
 exit($results['fail'] === 0 ? 0 : 1);

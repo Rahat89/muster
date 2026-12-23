@@ -234,7 +234,10 @@ failing "<line>"` records the test seen failing first.
 **The words of a report.** A finding has a severity: `blocker` and `major` block while open; `minor`, `low`
 (a small defect, still to be fixed) and `note` (for the record) do not. It may have a `"kind"`, one short
 word such as `bug` or `choice`, which the page shows and `muster report` counts among the open ones. A
-finding is closed as `fixed`, `accepted` or `wontfix` with `muster finding`. A project that classifies
+finding is closed as `fixed`, `accepted` or `wontfix` with `muster finding`. When a later round writes a
+new report file that repeats an earlier finding (the same title and the same file), it is one finding: the
+copy in the file written last speaks for it, the earlier copies stay on the page as written and are not
+counted. A project that classifies
 differently adds its own words in `project/muster.json`, and says for each whether it blocks:
 
 ```json
