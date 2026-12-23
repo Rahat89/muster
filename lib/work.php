@@ -50,10 +50,68 @@ function report_words(array $config, ?array &$bad = null): array
     return $words;
 }
 
+/** What makes two findings the same one: the title, whatever its case and spacing, and the file it is about. The line moves with the code. */
+function finding_key(array $finding): string
+{
+    return strtolower(trim((string) preg_replace('/\s+/', ' ', (string) ($finding['title'] ?? '')))) . "\n" . (is_string($finding['file'] ?? null) ? $finding['file'] : '');
+}
+
+/**
+ * A run's report files in the order they first appeared, so the file of a later round comes last. The
+ * order is kept in run.json ("report_files"): a file that is changed later keeps its place.
+ */
+function report_files(string $dir, array $run): array
+{
+    $files = [];
+    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
+        $files[basename($file)] = $file;
+    }
+    $ordered = [];
+    foreach ((array) ($run['report_files'] ?? []) as $name) {
+        if (is_string($name) && isset($files[$name])) {
+            $ordered[] = $files[$name];
+            unset($files[$name]);
+        }
+    }
+    $new = array_values($files);
+    usort($new, fn ($a, $b) => [(int) @filemtime($a), $a] <=> [(int) @filemtime($b), $b]);
+    return array_merge($ordered, $new);
+}
+
+/**
+ * Each round of a review often writes a new file that repeats the earlier findings. Given the reports in
+ * the order they were written, the copy in the last file speaks for a finding: it carries every role that
+ * reported it ("__from"), and each earlier copy is marked ("__repeated", the file that speaks), stays in
+ * its report as written, and is not counted. $names are the files' names, in the same order.
+ */
+function mark_repeats(array $reports, array $names = []): array
+{
+    $last = [];
+    $roles = [];
+    foreach ($reports as $i => $report) {
+        foreach ($report['findings'] as $finding) {
+            $key = finding_key($finding);
+            $last[$key] = $i;
+            $roles[$key][(string) $report['role']] = true;
+        }
+    }
+    foreach ($reports as $i => $report) {
+        foreach ($report['findings'] as $n => $finding) {
+            $key = finding_key($finding);
+            if ($last[$key] !== $i) {
+                $reports[$i]['findings'][$n]['__repeated'] = (string) ($names[$last[$key]] ?? $reports[$last[$key]]['role']);
+            } elseif (count($roles[$key]) > 1) {
+                $reports[$i]['findings'][$n]['__from'] = implode(', ', array_keys($roles[$key]));
+            }
+        }
+    }
+    return $reports;
+}
+
 /** True when a finding still stands in the way or needs work: open, or closed by a project status that blocks. */
 function finding_open(array $finding, array $words): bool
 {
-    return empty($finding['outside']) && ($finding['verified']['verdict'] ?? null) !== 'refuted' && ($words['statuses'][$finding['status'] ?? 'open'] ?? false);
+    return empty($finding['__repeated']) && empty($finding['outside']) && ($finding['verified']['verdict'] ?? null) !== 'refuted' && ($words['statuses'][$finding['status'] ?? 'open'] ?? false);
 }
 
 function save_config(string $ws, array $config): void
@@ -423,7 +481,7 @@ function review_state(string $dir, array $run, array $config = []): array
 {
     $reports = [];
     $unasked = [];
-    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
+    foreach (report_files($dir, $run) as $file) {
         $report = json_decode((string) file_get_contents($file), true);
         if (report_problems($report, $config)) {
             continue;
@@ -438,7 +496,7 @@ function review_state(string $dir, array $run, array $config = []): array
         $slug = $run['slug'] ?? basename($dir);
         return [false, 'the report by ' . implode(', ', $unasked) . " is not counted: that role runs only on the developer's word for the task, and none is recorded. On their yes: muster run $slug --allow " . $unasked[0]];
     }
-    $decision = decision($reports, $config);
+    $decision = decision(mark_repeats($reports), $config);
     if ($decision === 'Fix first') {
         return [false, 'the report says Fix first. Fix what is open, or the developer accepts it with a reason (muster finding); nothing lands over a failed review'];
     }
@@ -740,6 +798,10 @@ function decision(array $reports, array $config = []): string
             $status = $finding['status'] ?? 'open';
             $serious = $words['severities'][$finding['severity']] ?? false;
             $hasSerious = $hasSerious || $serious;
+            if (!empty($finding['__repeated'])) {
+                // A later report repeats it, and that copy speaks for it.
+                continue;
+            }
             if (($finding['verified']['verdict'] ?? null) === 'refuted') {
                 // Disproved by someone who did not write it: it no longer blocks, and it stays on the record.
                 $notes = true;
@@ -831,7 +893,8 @@ function finding_row(array $f, string $role, string $dir = ''): string
         . (isset($f['kind']) ? ' <span class="kind">' . e($f['kind']) . '</span>' : '')
         . (isset($f['evidence']) ? '<br><span class="dim">' . e(is_string($f['evidence']) ? $f['evidence'] : json_encode($f['evidence'])) . '</span>' : '')
         . figures(finding_shots($f, $dir))
-        . '</td><td><code>' . e($where) . '</code></td><td>' . e($role) . '</td><td>' . e($f['status'] ?? 'open')
+        . '</td><td><code>' . e($where) . '</code></td><td>' . e($f['__from'] ?? $role) . '</td><td>' . e($f['status'] ?? 'open')
+        . (isset($f['__repeated']) ? '<br><span class="dim">' . e('repeated in a later report (' . $f['__repeated'] . '), which speaks for it') . '</span>' : '')
         . (isset($f['verified']) ? '<br><span class="dim">' . e('verified: ' . $f['verified']['verdict'] . ' by ' . ($f['verified']['by'] ?? '') . ', ' . ($f['verified']['date'] ?? '') . ': ' . ($f['verified']['reason'] ?? '')) . '</span>' : '')
         . (isset($f['resolution']) ? '<br><span class="dim">' . e(($f['resolution']['by'] ?? '') . ', ' . ($f['resolution']['date'] ?? '') . ': ' . ($f['resolution']['reason'] ?? '')) . '</span>' : '')
         . '</td></tr>';
@@ -900,7 +963,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     $accepted = '';
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (!finding_open($f, $words) && empty($f['outside']) && ($f['status'] ?? 'open') !== 'fixed' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
+            if (!finding_open($f, $words) && empty($f['__repeated']) && empty($f['outside']) && ($f['status'] ?? 'open') !== 'fixed' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
                 $accepted .= finding_row($f, $report['role'], $dir);
             }
         }
@@ -912,7 +975,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     $outside = '';
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (!empty($f['outside'])) {
+            if (!empty($f['outside']) && empty($f['__repeated'])) {
                 $outside .= finding_row($f, $report['role'], $dir);
             }
         }
@@ -926,7 +989,7 @@ function report_html(string $slug, string $decision, array $reports, array $note
     $refuted = '';
     foreach ($reports as $report) {
         foreach ($report['findings'] as $f) {
-            if (($f['verified']['verdict'] ?? null) === 'refuted') {
+            if (($f['verified']['verdict'] ?? null) === 'refuted' && empty($f['__repeated'])) {
                 $refuted .= finding_row($f, $report['role'], $dir);
             }
         }
@@ -983,8 +1046,9 @@ function cmd_report(array $opts): int
 
     $reports = [];
     $bad = 0;
-    $files = glob("$dir/reports/*.json") ?: [];
-    sort($files);
+    $run = read_json("$dir/run.json");
+    $files = report_files($dir, $run);
+    $names = [];
     foreach ($files as $file) {
         $report = json_decode((string) file_get_contents($file), true);
         $problems = report_problems($report, $config);
@@ -996,8 +1060,10 @@ function cmd_report(array $opts): int
             $bad++;
         } else {
             $reports[] = $report;
+            $names[] = basename($file);
         }
     }
+    $reports = mark_repeats($reports, $names);
     if ($bad > 0) {
         fwrite(STDERR, "muster: no report page was written. Fix the report file" . ($bad === 1 ? '' : 's') . " above and run it again.\n");
         return 1;
@@ -1008,7 +1074,7 @@ function cmd_report(array $opts): int
         $notes[basename($file)] = (string) file_get_contents($file);
     }
     $decision = decision($reports, $config);
-    $run = read_json("$dir/run.json");
+    $run['report_files'] = array_map('basename', $files);
     $film = is_file("$dir/video/film.mp4") ? ['poster' => is_file("$dir/video/poster.jpg"), 'result' => $run['video']['result'] ?? null] : null;
     // What was found, in words a person who did not do the work can read. Kept until it is said again.
     $plain = $opts['plain'] ?? null;
@@ -1115,6 +1181,16 @@ function cmd_finding(array $opts): int
         $report['findings'][$index]['resolution'] = ['by' => (string) ($opts['by'] ?? 'developer'), 'reason' => (string) ($opts['reason'] ?? ''), 'date' => date('Y-m-d')];
         write_json($file, $report);
         out("finding  $role #$number is now $status: " . $report['findings'][$index]['title']);
+        $ordered = report_files($dir, read_json("$dir/run.json"));
+        foreach (array_slice($ordered, (int) array_search($file, $ordered, true) + 1) as $later) {
+            $copies = array_map('Muster\finding_key', (array) (json_decode((string) file_get_contents($later), true)['findings'] ?? []));
+            if (($at = array_search(finding_key($report['findings'][$index]), $copies, true)) !== false) {
+                $speaks = [basename($later), $at + 1];
+            }
+        }
+        if (isset($speaks)) {
+            out("          A later report repeats this finding, and {$speaks[0]} speaks for it: this copy no longer counts. Change it there: muster finding $slug " . basename($speaks[0], '.json') . " {$speaks[1]} $status --reason \"<why>\"");
+        }
         return cmd_report(['_' => [$slug], 'dir' => $ws]);
     }
     stop("no report file or role called \"$role\" in " . substr($dir, strlen($ws) + 1) . '/reports/', 2);
