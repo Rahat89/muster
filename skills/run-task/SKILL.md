@@ -108,6 +108,8 @@ reviewer sends the build back without a review round.
 - `muster started list` shows what its runs still have on this machine. Anything you started by hand for a
   run (a container, a database, a process) is recorded when you start it: `muster started add <slug> <kind>
   "<name>"`, and taken off when it is gone. Leave nothing running that nobody asked to keep.
+  The `cleanup` skill has the whole procedure for the end of a session: what is this session's to remove,
+  what is kept and named, and what is never touched.
 - What the task saw outside its edge goes to the backlog: `muster backlog import <slug>`.
 - `muster task close <slug>` when the developer says the task is done. `muster cleanup` says which old run
   folders can go; it removes nothing without their yes and keeps any work that is on no remote.

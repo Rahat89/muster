@@ -44,6 +44,9 @@ This folder is a Muster workspace: the top level of one project. The project's r
   `project/muster.json` names a stack, or the project's own commands. `muster env wp <slug> -- ...` runs
   WP-CLI in it, `muster env login <slug> --role <role>` makes a test user, `muster env down <slug>` removes it. A check that
   could not run is reported as not tested, never skipped silently.
+- A session ends clean. The `cleanup` skill (say "clean up") removes what this session started (test sites,
+  checkouts of merged tasks, what `muster started list` shows) and nothing of another session, keeps and
+  names whatever would lose work, and says the state.
 - A finding is closed by a fix, or by the developer accepting it with a reason (`muster finding`). Nobody
   edits a report by hand to change a decision.
 - `muster practice [<repo>]` prints how this project does the steps a skill leaves open (check level before a
