@@ -4352,6 +4352,23 @@ foreach (['side-effects', 'review-task', 'judge-pr', 'qa-task'] as $skill) {
 }
 check('the skills that file findings check what is known first', !in_array(false, $has, true), json_encode($has));
 
+echo "the cleanup skill: a session removes what it started and nothing of another session\n";
+$cl = (string) @file_get_contents("$root/skills/cleanup/SKILL.md");
+check('there is a cleanup skill with a name, a description that says when to use it, and a body', (bool) preg_match('/^---\nname: cleanup\ndescription: .{60,}\n---\n/', $cl) && strlen($cl) > 1500, substr($cl, 0, 120));
+check('the cleanup is this session\'s own: another session\'s things are a separate request', (bool) preg_match('/another session/i', $cl) && (bool) preg_match('/separate request/i', $cl) && (bool) preg_match('/only when the developer names it/i', $cl), '');
+check('it lists what the session started before it removes anything', str_contains($cl, 'muster started list') && str_contains($cl, 'muster env list') && (bool) preg_match('/before (removing|it removes) anything/i', $cl), '');
+check('it removes each thing through the command that started it', str_contains($cl, 'muster env down <slug>') && str_contains($cl, 'muster task close <slug>') && str_contains($cl, 'muster started remove') && (bool) preg_match('/never[^.]*`docker rm`/i', $cl), '');
+check('it never runs a machine-wide prune, and never takes down every site of the workspace', (bool) preg_match('/never[^.]*prune/i', $cl) && str_contains($cl, 'muster env down --all') && str_contains($cl, 'muster bench'), '');
+check('it asks only where work would be lost, and a task is closed on the developer\'s yes', (bool) preg_match('/uncommitted/i', $cl) && (bool) preg_match('/on no remote/i', $cl) && str_contains($cl, '"cleanup": "auto"'), '');
+check('what must last leaves the run folder before the session ends', str_contains($cl, 'muster backlog') && str_contains($cl, '`handoff`') && str_contains($cl, 'muster cleanup'), '');
+check('it ends by saying the state: removed, kept and why, still running', (bool) preg_match('/what was removed/i', $cl) && (bool) preg_match('/what was kept/i', $cl) && (bool) preg_match('/still running/i', $cl), '');
+check('the cleanup skill names no coding tool and no single project\'s tools', $cl !== '' && !preg_match('/CLAUDE_|claude code|codex|sandbox|qa-runs|bin\/workspace|—/i', $cl), '');
+foreach (['AGENTS.block.md', 'AGENTS.vigilant.md'] as $block) {
+    check("$block names the cleanup skill", (bool) preg_match('/`cleanup` skill/', (string) file_get_contents("$root/templates/workspace/$block")), '');
+}
+check('run-task sends the end of a session to the cleanup skill', (bool) preg_match('/`cleanup` skill/', (string) file_get_contents("$root/skills/run-task/SKILL.md")), '');
+check('a workspace gets the cleanup skill for every tool', is_file("$ows/.claude/skills/cleanup/SKILL.md") && is_file("$ows/.agents/skills/cleanup/SKILL.md"), '');
+
 echo "issues 105, 106 and the rest of 103 and 104: a lessons loop, a memory review, rules merged and confirmed, hosts a test site may not reach\n";
 foreach (['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CURSOR_AGENT'] as $name) {
     putenv($name);
