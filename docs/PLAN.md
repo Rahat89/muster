@@ -312,6 +312,7 @@ Built after these milestones, outside their numbering (the guide, `docs/GUIDE.md
 | Connected repos, corrections that become checks, one-way doors, the feature map | Tests; the door hook stopped a stand-in command in a real Claude Code session |
 | Journey films (`muster video`, the `record-journey` skill) | A real headless recording of a demo page was cut into a film and its frames looked at |
 | Packages cloned into a task's checkout; cleanup once merged | Measured on a real Node project's packages: 33 MB and 4.3 s against 257 MB and 16.3 s for a plain copy |
+| The `cleanup` skill: a session removes what it started and nothing of another session | Tests only, on the skill's text and its place in a workspace. No real session has followed it yet |
 | The documentation site in `docs/`, served by GitHub Pages | The three pages answer on the public address |
 | `muster read`: a coding tool reads the project in the background | A real reading by Claude Code in a scratch workspace: 49 seconds, two cards, 11 open points, the repo untouched |
 | A test server per developer for heavy gates (`muster remote`, `muster check --on`) | Tests only, against a stand-in for `ssh` that runs the command on the same machine. No real server yet: the timings in the issue that asked for it are still estimates |
