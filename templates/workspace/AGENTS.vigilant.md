@@ -102,6 +102,9 @@ workflow, rules and process.
 - Tasks run side by side: `muster work <slug> <repo> --branch <the project's branch name for it>` gives a
   task its own checkout, and `muster env up <slug>` its own running site. A checkout is a git worktree in
   the run folder: nothing tracked changes in the repo.
+- A session ends clean. The `cleanup` skill (say "clean up") removes what this session started (test sites,
+  checkouts of merged tasks, what `muster started list` shows) and nothing of another session, keeps and
+  names whatever would lose work, and says the state.
 - `muster check <repo>` runs the project's own check commands from outside, output in log files.
   `muster gate` says what the gate is here. Only the developer merges or releases, on their word.
 - Security checks run from the workspace: `muster secrets scan`, `muster audit`, the `security-audit`
