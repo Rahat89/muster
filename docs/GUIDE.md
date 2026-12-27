@@ -516,6 +516,7 @@ What you look at instead of asking "where are we": `muster panel`.
 | An action that must never run without you | Add it under `"one_way"` in `project/muster.json`; `muster doors` lists them |
 | A feature that is a journey needs showing | "record the journey" (the `record-journey` skill), then `muster video <slug>`; the film is `runs/<run>/video/film.mp4` and on the report page |
 | What is still open | `muster task list`, `muster env list`, `muster started list` (what runs still have on this machine) |
+| A session is ending | Say "clean up" (the `cleanup` skill): the tool removes what that session started (test sites, checkouts of merged tasks, what `muster started list` shows) and nothing of another session, keeps and names whatever would lose work, and says the state. "Clean old leftovers" is the request for the whole workspace, and it asks you once with one list |
 | Run folders pile up | `muster cleanup` says what it would remove (closed, older than 7 days) and what it keeps (work on no remote, something still running); `--yes` does it |
 | A task saw something it did not do | `muster outside <slug> "<what>"` during the task, `muster backlog import <slug>` after; `muster backlog list` |
 | A reviewer reported something everyone knew | `muster known add "<what>" --kind decided\|settled\|not-a-bug --source "<where>"`. The skills run `muster known check` before a candidate becomes a finding |
