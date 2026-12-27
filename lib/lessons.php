@@ -18,12 +18,19 @@ const READ_HEAD = "# Lessons: read up to here\n\nWhich lessons were read with th
 function run_numbers(string $ws, string $dir, array $run): array
 {
     $bugs = ['blocker' => 0, 'major' => 0, 'minor' => 0, 'low' => 0];
-    foreach (glob("$dir/reports/*.json") ?: [] as $file) {
-        foreach ((array) (json_decode((string) file_get_contents($file), true)['findings'] ?? []) as $finding) {
-            $severity = $finding['severity'] ?? '';
-            if (isset($bugs[$severity]) && empty($finding['outside']) && ($finding['verified']['verdict'] ?? null) !== 'refuted') {
-                $bugs[$severity]++;
+    // A finding that a later round's file repeats is one bug: its last copy is the one counted.
+    $found = [];
+    foreach (report_files($dir, $run) as $file) {
+        foreach ((array) (json_decode((string) file_get_contents($file), true)['findings'] ?? []) as $n => $finding) {
+            if (is_array($finding)) {
+                $found[isset($finding['title']) ? finding_key($finding) : "$file#$n"] = $finding;
             }
+        }
+    }
+    foreach ($found as $finding) {
+        $severity = $finding['severity'] ?? '';
+        if (isset($bugs[$severity]) && empty($finding['outside']) && ($finding['verified']['verdict'] ?? null) !== 'refuted') {
+            $bugs[$severity]++;
         }
     }
     $start = strtotime((string) ($run['started'] ?? '')) ?: 0;
