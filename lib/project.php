@@ -409,39 +409,6 @@ function page_address(string $ws, string $rel): string
         : 'http://127.0.0.1:' . serve_port(read_json("$ws/project/muster.json")) . "/$rel" . (getenv('MUSTER_NO_AUTOSERVE') ? '' : "\n(the page server could not be started: run `muster serve` in another terminal)");
 }
 
-/** runs/index.html: every run that has a report page, newest first, with its decision and open findings. */
-function write_runs_index(string $ws): int
-{
-    $rows = '';
-    $count = 0;
-    $dirs = glob("$ws/runs/*", GLOB_ONLYDIR) ?: [];
-    rsort($dirs);
-    foreach ($dirs as $dir) {
-        if (!is_file("$dir/report.html")) {
-            continue;
-        }
-        $run = read_json("$dir/run.json");
-        $name = basename($dir);
-        $decision = (string) ($run['decision'] ?? 'No verdict yet');
-        $rows .= '<tr><td class="dim">' . e(substr($name, 0, 10)) . '</td><td><a href="' . e($name) . '/report.html">' . e(substr($name, 11) ?: $name) . '</a>'
-            . (!empty($run['plain']) ? '<br><span class="dim">' . e($run['plain']) . '</span>' : '') . '</td><td>' . e(implode(', ', (array) ($run['repos'] ?? []))) . '</td>'
-            . '<td class="' . e(strtolower(str_replace(' ', '-', $decision))) . '"><strong>' . e($decision) . '</strong></td><td>' . e((string) ($run['open_findings'] ?? '')) . '</td>'
-            . '<td>' . (is_file("$dir/video/film.mp4") ? 'film' : '') . '</td></tr>';
-        $count++;
-    }
-    $html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Runs</title><style>'
-        . ':root{--bg:#fff;--fg:#1a1a1a;--dim:#666;--line:#ddd;--ship:#1a7f37;--notes:#9a6700;--fix:#cf222e;--none:#57606a}'
-        . '@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--line:#30363d;--ship:#3fb950;--notes:#d29922;--fix:#f85149;--none:#8b949e}}'
-        . 'body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 16px}a{color:inherit}'
-        . 'table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}.dim{color:var(--dim)}'
-        . '.ship{color:var(--ship)}.ship-with-notes{color:var(--notes)}.fix-first{color:var(--fix)}.no-verdict-yet{color:var(--none)}'
-        . '</style></head><body><h1>Runs</h1>'
-        . ($rows === '' ? '<p class="dim">No run has a report page yet.</p>' : '<table><tr><th>Date</th><th>Task</th><th>Repos</th><th>Decision</th><th>Open findings</th><th></th></tr>' . $rows . '</table>')
-        . '<p class="dim">Made by muster report on ' . e(date('Y-m-d H:i T')) . '.</p></body></html>' . "\n";
-    write_file("$ws/runs/index.html", $html);
-    return $count;
-}
-
 /** The address of a page, an image or a Markdown file of the workspace. */
 function cmd_link(array $opts): int
 {

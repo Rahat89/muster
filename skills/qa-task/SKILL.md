@@ -103,6 +103,6 @@ a finding's own in its `"shots"`, and the ones a pass rests on in the report's t
 `{"file": "shots/<name>.png", "caption": "<width, kind of user, what it shows>", "when": "before" | "after"}`.
 A path written in a sentence is shown to nobody; a screenshot that does not exist is refused.
 
-Then run `muster report <run> --plain "<what you found, in two or three sentences a person who did not do
+Then run `muster report <run> --title "<the task in one line, as a person would say it>" --plain "<what you found, in two or three sentences a person who did not do
 the work can read>"`. It prints the decision and the page's address: hand the developer that address on
 its own line, and at most 10 lines of your own. Do not merge anything.
