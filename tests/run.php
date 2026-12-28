@@ -1279,6 +1279,30 @@ if ($dockerOk !== 0) {
     check('env login does not print the password', $pass !== '' && !str_contains($out, $pass), $out);
     [$code, $out] = muster($core, $ews, 'env', 'wp', 'env-task', '--', 'user', 'get', $access['users']['editor']['user'] ?? 'x', '--field=roles');
     check('the user has the role asked for', $code === 0 && trim($out) === 'editor', $out);
+    check('env login writes the role beside the user', ($access['users']['editor']['role'] ?? null) === 'editor', json_encode(array_diff_key($access['users']['editor'] ?? [], ['password' => 1])));
+    $access['users']['editor']['totp_secret'] = 'ADDED-BY-A-SETUP';
+    file_put_contents("$envRun/env/access.json", json_encode($access));
+    [$code, $out] = muster($core, $ews, 'env', 'login', 'env-task', '--role', 'editor');
+    $again = json_decode((string) @file_get_contents("$envRun/env/access.json"), true);
+    check('a second env login for the same role renews its own entry in place, and says which key it wrote', $code === 0 && str_contains($out, 'users.editor') && array_keys($again['users']) === ['editor'] && ($again['users']['editor']['user'] ?? null) === 'muster_editor' && ($again['users']['editor']['password'] ?? $pass) !== $pass, $out);
+    check('and keeps what a setup added to that entry', ($again['users']['editor']['totp_secret'] ?? null) === 'ADDED-BY-A-SETUP', json_encode(array_keys($again['users']['editor'] ?? [])));
+    unset($again['users']['editor']['totp_secret']);
+    // A prepared site's access file can hold another user under the role's key, with what a setup added
+    // (a second sign-in factor, say). env login never writes over it: its own user goes under its own name.
+    $prepared = ['user' => 'prepared_admin', 'password' => 'KEEP-this-one', 'role' => 'administrator', 'totp_secret' => 'TESTSECRET'];
+    $again['users']['administrator'] = $prepared;
+    $again['from_snapshot'] = 'ready';
+    file_put_contents("$envRun/env/access.json", json_encode($again));
+    [$code, $out] = muster($core, $ews, 'env', 'login', 'env-task');
+    $after = json_decode((string) @file_get_contents("$envRun/env/access.json"), true);
+    check('env login leaves another user under the role\'s key as it is', $code === 0 && ($after['users']['administrator'] ?? null) === $prepared, json_encode(array_diff_key($after['users']['administrator'] ?? [], ['password' => 1])));
+    check('and writes its own user under its login name, with the role', ($after['users']['muster_administrator']['user'] ?? null) === 'muster_administrator' && ($after['users']['muster_administrator']['role'] ?? null) === 'administrator' && strlen((string) ($after['users']['muster_administrator']['password'] ?? '')) >= 16, json_encode(array_keys($after['users'] ?? [])));
+    check('and says which key it wrote and whose entry it left', str_contains($out, 'users.muster_administrator') && str_contains($out, 'prepared_admin') && !str_contains($out, 'KEEP-this-one'), $out);
+    [$code, $out] = muster($core, $ews, 'env', 'login', 'env-task');
+    $after2 = json_decode((string) @file_get_contents("$envRun/env/access.json"), true);
+    check('a second one renews that entry and still leaves the other', $code === 0 && ($after2['users']['administrator'] ?? null) === $prepared && count($after2['users']) === 3 && ($after2['users']['muster_administrator']['password'] ?? '') !== ($after['users']['muster_administrator']['password'] ?? ''), json_encode(array_keys($after2['users'] ?? [])));
+    unset($after2['users']['administrator'], $after2['users']['muster_administrator'], $after2['from_snapshot']);
+    file_put_contents("$envRun/env/access.json", json_encode($after2));
     [$code, $out] = muster($core, $ews, 'env', 'list');
     check('env list shows the site with its run and address', $code === 0 && str_contains($out, 'env-task') && str_contains($out, $addr), $out);
     muster($core, $ews, 'env', 'wp', 'env-task', '--', 'option', 'update', 'muster_probe', '1');
