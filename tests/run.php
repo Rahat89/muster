@@ -525,6 +525,7 @@ put("$gws/runs/$west-far-west/reports/review.json", json_encode(['role' => 'revi
 [$code, $out] = muster($core, $gws, 'report', 'far-west');
 $html = (string) @file_get_contents("$gws/runs/$west-far-west/report.html");
 check('a definition-of-done line that is not met blocks: "Fix first"', $code === 0 && str_contains($out, 'Fix first') && str_contains($html, 'A state change has its undo'), $out);
+check('and the page says that is why', (bool) preg_match('~class="why">[^<]*1 line of the definition of done is not met~', $html), '');
 put("$gws/runs/$west-far-west/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'pass', 'summary' => 's', 'findings' => [], 'done' => [['line' => 'x', 'met' => 'perhaps']]]));
 [$code, $out] = muster($core, $gws, 'report', 'far-west');
 check('a done line must be met yes, no or n/a', $code === 1 && str_contains($out, 'met'), $out);
@@ -2591,6 +2592,40 @@ check('the plain words stay when the page is made again', str_contains((string) 
 check('report prints the page\'s full address on its own line', (bool) preg_match('~^http://127\.0\.0\.1:\d+/' . preg_quote($prel, '~') . '/report\.html$~m', $out), $out);
 $index = (string) @file_get_contents("$pws/runs/index.html");
 check('every report rebuilds the index of runs: the run, its decision, its open findings, a link to its page', str_contains($index, 'shot-task') && (bool) preg_match('/Fix first|Ship|No verdict/', $index) && (bool) preg_match('/Open findings/i', $index) && str_contains($index, basename($pdir) . '/report.html'), substr($index, -600));
+
+// The page is made to be read: the answer first, then what to open.
+$page = (string) file_get_contents("$pdir/report.html");
+check('the decision says why in one line', (bool) preg_match('~class="why">[^<]*1 finding is open[^<]*<~', $page), '');
+check('the counts are said once at the top: raised, fixed, open', (bool) preg_match('~<b>1</b> raised~', $page) && (bool) preg_match('~<b>0</b> fixed~', $page) && (bool) preg_match('~<b>1</b> open~', $page), '');
+check('with no title the task\'s name heads the page, and its repos and size are named', str_contains($page, '<h1>shot-task</h1>') && (bool) preg_match('~class="chip">acme-booking<~', $page) && (bool) preg_match('~class="chip">small<~', $page), '');
+check('a screenshot opens in a viewer on the page, with a way to close it and to step to the next', (bool) preg_match('~<a class="shot" href="shots/form\.png"~', $page) && (bool) preg_match('~<dialog id="viewer"~', $page) && str_contains($page, 'data-act="close"') && str_contains($page, 'data-act="prev"') && str_contains($page, 'data-act="next"') && str_contains($page, 'showModal'), '');
+check('the page carries its own style and script, and loads nothing from elsewhere', str_contains($page, '<style>') && str_contains($page, '<script>') && !preg_match('~<link\b|@import|src="(https?:)?//|<script[^>]+src=~i', $page), '');
+check('a note of the run is shown as a page, not as raw text', (bool) preg_match('~<h[3-6][^>]*>The brief</h~', $page) && str_contains($page, 'Book a slot.') && !str_contains($page, '# The brief'), '');
+check('the reports are listed in one table: who wrote each, its verdict, what it raised and what is open', (bool) preg_match('~<section id="reports">.*?<th>Raised</th>.*?<td[^>]*>qa-head</td>.*?</section>~s', $page), '');
+[$code, $titled] = $pm('report', 'shot-task', '--title', 'Book a slot from the phone <form>');
+$pm('report', 'shot-task');
+$page = (string) file_get_contents("$pdir/report.html");
+check('a title given with --title heads the page and the index, escaped, and stays when the page is made again', $code === 0 && str_contains($page, '<h1>Book a slot from the phone &lt;form&gt;</h1>') && str_contains((string) file_get_contents("$pws/runs/index.html"), 'Book a slot from the phone &lt;form&gt;'), $titled);
+$pm('step', 'shot-task', 'testing the form', '--waiting', 'Say whether the cut label may stay');
+$pm('report', 'shot-task');
+$page = (string) file_get_contents("$pdir/report.html");
+check('what waits on the developer is on the page, above the findings', (bool) preg_match('~<section id="waiting">.*?Say whether the cut label may stay.*?</section>~s', $page) && strpos($page, '<section id="waiting">') < strpos($page, '<section id="open">'), '');
+$pm('run', 'order-task', '--repo', 'acme-booking', '--size', 'small');
+$ordDir = glob("$pws/runs/*-order-task")[0];
+put("$ordDir/shots/x.png", $png);
+put("$ordDir/reports/review.json", json_encode(['role' => 'review', 'verdict' => 'fail', 'summary' => 's', 'shots' => [['file' => 'shots/x.png', 'caption' => 'a "quoted" <b>caption</b>']], 'findings' => [
+    ['severity' => 'minor', 'title' => 'A lesser thing', 'evidence' => 'the value is `small`'],
+    ['severity' => 'blocker', 'title' => 'The form loses the booking', 'evidence' => 'steps'],
+    ['severity' => 'low', 'title' => 'Fixed already', 'status' => 'fixed'],
+]]));
+$pm('report', 'order-task');
+$ordPage = (string) file_get_contents("$ordDir/report.html");
+$ordOpen = preg_match('~<section id="open">(.*?)</section>~s', $ordPage, $m) ? $m[1] : '';
+check('open findings are a list to scan, the worst first: one that blocks starts open, a lesser one closed', str_contains($ordOpen, 'A lesser thing') && strpos($ordOpen, 'The form loses the booking') < strpos($ordOpen, 'A lesser thing') && (bool) preg_match('~<details class="finding sev-blocker" open>~', $ordOpen) && (bool) preg_match('~<details class="finding sev-minor">~', $ordOpen) && !str_contains($ordOpen, 'Fixed already'), substr($ordOpen, 0, 400));
+check('the decision names what stands in the way', (bool) preg_match('~class="why">[^<]*1 blocker~', $ordPage), '');
+check('a caption cannot break out of the page or of the viewer', str_contains($ordPage, '&lt;b&gt;caption') && !str_contains($ordPage, '<b>caption</b>') && !preg_match('~="[^"<>]*"quoted"~', $ordPage), '');
+check('code named in a finding\'s evidence is set as code', str_contains($ordPage, '<code>small</code>'), '');
+
 [$code, $out] = $pm('report');
 check('report with no run rebuilds the index and prints its address', $code === 0 && (bool) preg_match('~^http://127\.0\.0\.1:\d+/runs/index\.html$~m', $out), $out);
 $bad = $review;
@@ -3556,7 +3591,7 @@ $vset = function (array $report) use ($vws) {
 $vpage = fn (): string => (string) @file_get_contents("$vdir/report.html");
 $vreport([['severity' => 'low', 'title' => 'A label is cut off', 'kind' => 'bug'], ['severity' => 'note', 'title' => 'For the record']]);
 [$code, $out] = muster($core, $vws, 'report', 'sev-task');
-check('a finding with the severity "low" is accepted: a defect below minor, to be fixed', $code === 0 && str_contains($out, 'Decision: Ship with notes') && (bool) preg_match('~<td class="sev low">low</td>~', $vpage()), $out);
+check('a finding with the severity "low" is accepted: a defect below minor, to be fixed', $code === 0 && str_contains($out, 'Decision: Ship with notes') && (bool) preg_match('~<span class="sev low">low</span>~', $vpage()), $out);
 check('a finding\'s kind is carried to the page', (bool) preg_match('~A label is cut off.*?<span class="kind">bug</span>~s', $vpage()), $vpage());
 check('and the open findings are counted by kind in the run', (json_decode((string) file_get_contents("$vdir/run.json"), true)['open_by_kind'] ?? null) === ['bug' => 1] && (bool) preg_match('/^Open by kind: 1 bug\b/m', $out), $out);
 $vreport([['severity' => 'grave', 'title' => 'x']]);
@@ -4514,9 +4549,9 @@ for ($i = 1; $i <= 10; $i++) {
 }
 $rpRun = fn (): array => (array) json_decode((string) file_get_contents("$rpDir/run.json"), true);
 $rpOpenOnPage = function () use ($rpDir): int {
-    // The rows of the first table of the page, which is the open findings.
+    // The findings listed in the open part of the page.
     $html = (string) file_get_contents("$rpDir/report.html");
-    return preg_match('~<h2>Open findings[^<]*</h2><table>(.*?)</table>~s', $html, $m) ? substr_count($m[1], '<tr><td') : -1;
+    return preg_match('~<section id="open">(.*?)</section>~s', $html, $m) ? substr_count($m[1], '<details class="finding ') : -1;
 };
 // Five rounds, written one after the other, each file repeating the ten findings (the line moves as the code does).
 foreach (['review', 'review-round2', 'review-round3', 'review-round4', 'review-round5'] as $n => $name) {
@@ -4547,7 +4582,7 @@ put("$rpDir/reports/qa-round6.json", json_encode(['role' => 'qa', 'verdict' => '
 [$code, $out] = $rp('report', 'rounds');
 $html = (string) file_get_contents("$rpDir/report.html");
 check('a finding a later round reports open again is open again, and one with the same title in another file is its own', ($rpRun()['open_findings'] ?? null) === 2 && str_contains($out, 'Fix first'), json_encode($rpRun()['open_findings'] ?? null) . $out);
-check('the open finding names every role that carried it', (bool) preg_match('~<td>review, qa</td>|<td>qa, review</td>~', $html), '');
+check('the open finding names every role that carried it', (bool) preg_match('~<span class="from">(review, qa|qa, review)</span>~', $html), '');
 $rp('step', 'rounds', 'closing');
 [$code, $out] = $rp('session', 'close', 'rounds');
 $row = (string) @file_get_contents("$rpWs/lessons/numbers.md");
