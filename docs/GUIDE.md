@@ -231,6 +231,17 @@ so. What a reviewer or tester sees outside the edge goes to `muster outside <slu
 --evidence "<proof>"` records that the report was checked against the code, and `muster verify <slug>
 failing "<line>"` records the test seen failing first.
 
+**The report page.** `muster report <slug>` writes one page, `runs/<run>/report.html`, made to be read top
+down by someone who did not do the work: the task's title (`--title "<the task in one line>"`, kept once
+given), its repos, size and date, the decision with the reason for it in one line, what was found in plain
+words (`--plain`), and how many findings were raised, fixed and are open. Below that: what waits on you, the
+open findings with the worst first (a line each; one that blocks is open, the others open when pressed), the
+lines of the definition of done that are not met, the proof screenshots, what was decided and not fixed, what
+was seen outside the task, then every report in full and the run's notes, folded. A screenshot that is
+pressed opens large on the page: the arrow keys step to the next and the last, and Esc, the Close button or a
+press beside the picture closes it. The page follows the system's light or dark setting and has a switch.
+It is one file with its own style and script, so it opens from disk as well as from `muster serve`.
+
 **The words of a report.** A finding has a severity: `blocker` and `major` block while open; `minor`, `low`
 (a small defect, still to be fixed) and `note` (for the record) do not. It may have a `"kind"`, one short
 word such as `bug` or `choice`, which the page shows and `muster report` counts among the open ones. A
