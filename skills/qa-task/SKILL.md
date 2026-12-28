@@ -34,7 +34,8 @@ differ, the project wins. This skill names a practice key and no value of its ow
    (`product_start`). Where that is Muster's own test site: `muster env up <run>`. It prints the
    site's address. `muster env login <run> --role <role>` makes a test user and writes its sign-in details
    to `runs/<run>/env/access.json`: read them from that file in your browser script, and never copy the
-   password into a report. Say in the report which PHP version each result came from (`--php <version>`
+   password into a report. It writes under the role's key, and says so; where that key already holds another
+   user (a prepared site's own), it leaves that entry alone and writes under the new user's login name. Say in the report which PHP version each result came from (`--php <version>`
    starts another one beside the first). If it says no environment is configured, do not improvise one on the developer's own
    sites: report every check that needed it as not tested, by name. Stop it with `muster env down <run>`
    when you are done.
@@ -103,6 +104,6 @@ a finding's own in its `"shots"`, and the ones a pass rests on in the report's t
 `{"file": "shots/<name>.png", "caption": "<width, kind of user, what it shows>", "when": "before" | "after"}`.
 A path written in a sentence is shown to nobody; a screenshot that does not exist is refused.
 
-Then run `muster report <run> --plain "<what you found, in two or three sentences a person who did not do
+Then run `muster report <run> --title "<the task in one line, as a person would say it>" --plain "<what you found, in two or three sentences a person who did not do
 the work can read>"`. It prints the decision and the page's address: hand the developer that address on
 its own line, and at most 10 lines of your own. Do not merge anything.

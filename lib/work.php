@@ -858,16 +858,6 @@ function shot_problems(array $report, string $dir): array
     return $problems;
 }
 
-function figures(array $shots): string
-{
-    $html = '';
-    foreach ($shots as $shot) {
-        $html .= '<figure><a href="' . e($shot['file']) . '"><img loading="lazy" src="' . e($shot['file']) . '" alt="' . e($shot['caption']) . '"></a><figcaption>'
-            . ($shot['when'] !== '' ? '<span class="when">' . e($shot['when']) . '</span> ' : '') . e($shot['caption'] !== '' ? $shot['caption'] : $shot['file']) . '</figcaption></figure>';
-    }
-    return $html === '' ? '' : '<div class="shots">' . $html . '</div>';
-}
-
 /** A finding's screenshots: the ones it lists, and any image of the run folder its evidence names. */
 function finding_shots(array $f, string $dir): array
 {
@@ -884,146 +874,6 @@ function finding_shots(array $f, string $dir): array
         }
     }
     return $shots;
-}
-
-function finding_row(array $f, string $role, string $dir = ''): string
-{
-    $where = isset($f['file']) ? $f['file'] . (isset($f['line']) ? ':' . $f['line'] : '') : '';
-    return '<tr><td class="sev ' . e($f['severity']) . '">' . e($f['severity']) . '</td><td><strong>' . e($f['title']) . '</strong>'
-        . (isset($f['kind']) ? ' <span class="kind">' . e($f['kind']) . '</span>' : '')
-        . (isset($f['evidence']) ? '<br><span class="dim">' . e(is_string($f['evidence']) ? $f['evidence'] : json_encode($f['evidence'])) . '</span>' : '')
-        . figures(finding_shots($f, $dir))
-        . '</td><td><code>' . e($where) . '</code></td><td>' . e($f['__from'] ?? $role) . '</td><td>' . e($f['status'] ?? 'open')
-        . (isset($f['__repeated']) ? '<br><span class="dim">' . e('repeated in a later report (' . $f['__repeated'] . '), which speaks for it') . '</span>' : '')
-        . (isset($f['verified']) ? '<br><span class="dim">' . e('verified: ' . $f['verified']['verdict'] . ' by ' . ($f['verified']['by'] ?? '') . ', ' . ($f['verified']['date'] ?? '') . ': ' . ($f['verified']['reason'] ?? '')) . '</span>' : '')
-        . (isset($f['resolution']) ? '<br><span class="dim">' . e(($f['resolution']['by'] ?? '') . ', ' . ($f['resolution']['date'] ?? '') . ': ' . ($f['resolution']['reason'] ?? '')) . '</span>' : '')
-        . '</td></tr>';
-}
-
-function report_html(string $slug, string $decision, array $reports, array $notes, ?array $film = null, string $dir = '', string $plain = '', array $config = []): string
-{
-    $words = report_words($config);
-    $open = '';
-    $openCount = 0;
-    foreach ($reports as $report) {
-        foreach ($report['findings'] as $f) {
-            if (finding_open($f, $words)) {
-                $open .= finding_row($f, $report['role'], $dir);
-                $openCount++;
-            }
-        }
-    }
-    $head = '<tr><th>Severity</th><th>Finding</th><th>Where</th><th>From</th><th>Status</th></tr>';
-    $class = strtolower(str_replace(' ', '-', $decision));
-    $html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        . '<title>' . e($slug) . ': ' . e($decision) . '</title><style>'
-        . ':root{--bg:#fff;--fg:#1a1a1a;--dim:#666;--line:#ddd;--ship:#1a7f37;--notes:#9a6700;--fix:#cf222e;--none:#57606a}'
-        . '@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--line:#30363d;--ship:#3fb950;--notes:#d29922;--fix:#f85149;--none:#8b949e}}'
-        . 'body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 16px}'
-        . 'h1{font-size:20px;margin:0 0 4px}.decision{font-size:28px;font-weight:700;margin:8px 0 20px}'
-        . '.ship{color:var(--ship)}.ship-with-notes{color:var(--notes)}.fix-first{color:var(--fix)}.no-verdict-yet{color:var(--none)}'
-        . 'table{border-collapse:collapse;width:100%;margin:8px 0 20px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}'
-        . '.dim{color:var(--dim)}.sev{font-weight:600;white-space:nowrap}.blocker,.major{color:var(--fix)}.minor,.low,.note{color:var(--notes)}.kind{font-size:.8em;border:1px solid currentColor;border-radius:3px;padding:0 .35em;opacity:.75;white-space:nowrap}'
-        . implode('', array_map(fn ($name, $blocks) => isset(SEVERITIES[$name]) ? '' : ".sev.$name{color:var(--" . ($blocks ? 'fix' : 'notes') . ')}', array_keys($words['severities']), $words['severities']))
-        . 'details{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}'
-        . 'pre{white-space:pre-wrap;overflow-wrap:anywhere}code{font-size:13px}ul{margin:4px 0 12px}'
-        . '.shots{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}figure{margin:0;max-width:300px}figure img{max-width:100%;border:1px solid var(--line);border-radius:6px;display:block}'
-        . 'figcaption{font-size:13px;color:var(--dim);margin-top:4px}.when{text-transform:uppercase;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 4px}'
-        . '.plain{border-left:4px solid var(--line);padding:4px 12px;margin:0 0 20px;font-size:16px}.top{font-size:13px}'
-        . '</style></head><body>'
-        . '<p class="top"><a href="../index.html">All runs</a></p><h1>' . e($slug) . '</h1><div class="decision ' . e($class) . '">' . e($decision) . '</div>'
-        . ($plain !== '' ? '<div class="plain"><strong>In plain words</strong><br>' . nl2br(e($plain)) . '</div>' : '');
-
-    if ($film !== null) {
-        // The journey, as a person can watch it, comes before anything to read.
-        $html .= '<video controls preload="metadata" src="video/film.mp4"' . (!empty($film['poster']) ? ' poster="video/poster.jpg"' : '') . ' style="width:100%;border-radius:6px;background:#000"></video>'
-            . '<p class="dim">The recorded journey' . (isset($film['result']) ? ', ' . e($film['result']) : '') . '. Waits are cut and marked where they were; the uncut take is in the run\'s video folder.</p>';
-    }
-    $html .= '<h2>Open findings (' . $openCount . ')</h2>' . ($openCount ? "<table>$head$open</table>" : '<p class="dim">None.</p>');
-    $proof = [];
-    foreach ($reports as $report) {
-        foreach (shots_of($report) as $shot) {
-            $proof[] = $shot;
-        }
-    }
-    if ($proof) {
-        $html .= '<h2>Proof screenshots (' . count($proof) . ')</h2>' . figures($proof);
-    }
-    $notDone = '';
-    foreach ($reports as $report) {
-        foreach ((array) ($report['done'] ?? []) as $d) {
-            if ($d['met'] === 'no') {
-                $notDone .= '<tr><td>' . e($d['line']) . '</td><td>' . e($d['evidence'] ?? '') . '</td><td>' . e($report['role']) . '</td></tr>';
-            }
-        }
-    }
-    if ($notDone !== '') {
-        $html .= "<h2>Definition of done: not met</h2><table><tr><th>Line</th><th>Evidence</th><th>From</th></tr>$notDone</table>";
-    }
-    $accepted = '';
-    foreach ($reports as $report) {
-        foreach ($report['findings'] as $f) {
-            if (!finding_open($f, $words) && empty($f['__repeated']) && empty($f['outside']) && ($f['status'] ?? 'open') !== 'fixed' && ($f['verified']['verdict'] ?? null) !== 'refuted') {
-                $accepted .= finding_row($f, $report['role'], $dir);
-            }
-        }
-    }
-    if ($accepted !== '') {
-        // A project with closing statuses of its own has more ways than "accepted" to decide and not fix.
-        $html .= '<h2>' . (count($words['statuses']) > count(STATUSES) ? 'Decided, not fixed' : 'Accepted, not fixed') . "</h2><table>$head$accepted</table>";
-    }
-    $outside = '';
-    foreach ($reports as $report) {
-        foreach ($report['findings'] as $f) {
-            if (!empty($f['outside']) && empty($f['__repeated'])) {
-                $outside .= finding_row($f, $report['role'], $dir);
-            }
-        }
-    }
-    $seen = $dir !== '' ? outside_lines($dir) : [];
-    if ($outside !== '' || $seen) {
-        $html .= '<h2>Outside this task</h2><p class="dim">Seen while working on it, and not part of it. Nothing here changes the decision above; it is for the developer to file or drop.</p>'
-            . ($outside !== '' ? "<table>$head$outside</table>" : '')
-            . ($seen ? '<ul>' . implode('', array_map(fn ($line) => '<li>' . e($line) . '</li>', $seen)) . '</ul>' : '');
-    }
-    $refuted = '';
-    foreach ($reports as $report) {
-        foreach ($report['findings'] as $f) {
-            if (($f['verified']['verdict'] ?? null) === 'refuted' && empty($f['__repeated'])) {
-                $refuted .= finding_row($f, $report['role'], $dir);
-            }
-        }
-    }
-    if ($refuted !== '') {
-        $html .= "<h2>Refuted on verification</h2><p class=\"dim\">Kept so that nobody reports them again.</p><table>$head$refuted</table>";
-    }
-
-    foreach ($reports as $report) {
-        $by = implode(', ', array_filter([$report['tool'] ?? null, $report['model'] ?? null]));
-        $html .= '<details><summary>' . e($report['role']) . ': ' . e($report['verdict']) . ($by !== '' ? ' <span class="dim">(' . e($by) . ')</span>' : '') . '</summary>';
-        if (!empty($report['summary'])) {
-            $html .= '<p>' . e($report['summary']) . '</p>';
-        }
-        foreach (['checked' => 'Checked', 'not_checked' => 'Not checked'] as $key => $title) {
-            if (!empty($report[$key]) && is_array($report[$key])) {
-                $html .= "<strong>$title</strong><ul>" . implode('', array_map(fn ($x) => '<li>' . e(is_string($x) ? $x : json_encode($x)) . '</li>', $report[$key])) . '</ul>';
-            }
-        }
-        if (!empty($report['done'])) {
-            $html .= '<strong>Definition of done</strong><table><tr><th>Line</th><th>Met</th><th>Evidence</th></tr>' . implode('', array_map(
-                fn ($d) => '<tr><td>' . e($d['line']) . '</td><td class="sev ' . ($d['met'] === 'no' ? 'blocker' : '') . '">' . e($d['met']) . '</td><td>' . e($d['evidence'] ?? '') . '</td></tr>',
-                $report['done']
-            )) . '</table>';
-        }
-        if ($report['findings']) {
-            $html .= "<table>$head" . implode('', array_map(fn ($f) => finding_row($f, $report['role'], $dir), $report['findings'])) . '</table>';
-        }
-        $html .= '</details>';
-    }
-    foreach ($notes as $name => $text) {
-        $html .= '<details><summary>' . e($name) . '</summary><pre>' . e($text) . '</pre></details>';
-    }
-    return $html . '<p class="dim">Made by muster report on ' . e(date('Y-m-d H:i T')) . '.</p></body></html>' . "\n";
 }
 
 function cmd_report(array $opts): int
@@ -1081,7 +931,12 @@ function cmd_report(array $opts): int
     if (is_string($plain) && trim($plain) !== '') {
         $run['plain'] = trim($plain);
     }
-    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? ''), $config));
+    // What the task is, in one line a person would say. It heads the page and the index.
+    $title = $opts['title'] ?? null;
+    if (is_string($title) && trim($title) !== '') {
+        $run['title'] = trim($title);
+    }
+    write_file("$dir/report.html", report_html(basename($dir), $decision, $reports, $notes, $film, $dir, (string) ($run['plain'] ?? ''), $config, $run));
     foreach (report_conflicts($reports) as $line) {
         out(str_replace('<slug>', (string) $slug, $line));
     }

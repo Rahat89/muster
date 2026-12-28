@@ -822,14 +822,22 @@ function cmd_env_builtin(string $ws, array $config, string $action, array $opts)
         if ($site['php'] === $settings['php'][0]) {
             $files[] = "$runDir/env/access.json";
         }
+        // The user goes under the role's key, where the kit looks. A key that holds another user (a prepared
+        // site's own, with what its setup added) is never written over: this one then goes under its login name.
+        $key = $role;
+        $kept = null;
         foreach ($files as $file) {
             $access = read_json($file);
+            $held = $access['users'][$role]['user'] ?? null;
+            $key = $held === null || $held === $user ? $role : $user;
+            $kept = $key === $role ? null : (string) $held;
             $access['address'] = $site['address'];
             $access['php'] = $site['php'];
-            $access['users'][$role] = ['user' => $user, 'password' => $password];
+            $access['users'][$key] = ['user' => $user, 'password' => $password, 'role' => $role] + (array) ($access['users'][$key] ?? []);
             write_json($file, $access);
         }
-        out("User $user ($role) is ready on {$site['address']}. Its sign-in details are in " . $rel($files[count($files) - 1]) . ', which is not committed.');
+        out("User $user ($role) is ready on {$site['address']}. Its sign-in details are in " . $rel($files[count($files) - 1]) . " under users.$key, which is not committed."
+            . ($kept !== null ? "\nusers.$role holds another user ($kept) and was left as it is. To sign in as $user, name its key: --role $key" : ''));
         return 0;
     }
     stop("unknown action: env $action. Use up, down, wp, exec, login, mail, reset, snapshot, restore, snapshots, prepare, logs, list or doctor.", 2);

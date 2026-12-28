@@ -139,7 +139,7 @@ Write `runs/<run>/reports/<your role name>.json`:
   edge: that is what a hunt (`side-effects`) is for.
 - A screenshot or an output file a finding rests on is copied into the run folder and named in the
   finding's `"shots"` (`{"file": "shots/<name>.png", "caption": "..."}`), so the page shows it.
-- Then run `muster report <run> --plain "<what you found, in two or three plain sentences>"`. Reply with
+- Then run `muster report <run> --title "<the task in one line>" --plain "<what you found, in two or three plain sentences>"`. The title heads the page and the index; it is kept, so give it once. Reply with
   the decision line and the page's address it prints, the address on its own line, and at most 10 lines
   of your own.
 - You report findings as `open`. You do not mark one `accepted`: that is the developer's decision, recorded
