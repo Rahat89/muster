@@ -2649,10 +2649,17 @@ putenv('MUSTER_NO_AUTOSERVE');
 $fetch = function (string $path) use ($port): array {
     $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]);
     $body = @file_get_contents("http://127.0.0.1:$port/$path", false, $ctx);
-    return [(int) (preg_match('~ (\d{3}) ~', $http_response_header[0] ?? '', $m) ? $m[1] : 0), (string) $body];
+    return [(int) (preg_match('~ (\d{3}) ~', $http_response_header[0] ?? '', $m) ? $m[1] : 0), (string) $body, implode("\n", $http_response_header ?? [])];
 };
-[$status, $body] = $fetch("$prel/report.html");
+[$status, $body, $headers] = $fetch("$prel/report.html");
 check('report starts the page server when it is not running, so the address it prints opens', $code === 0 && str_contains($out, "http://127.0.0.1:$port/$prel/report.html") && $status === 200 && str_contains($body, 'shot-task'), "$status\n$out");
+// A browser runs a script on a served page only when the server's rule names it. The page's own two are
+// named by their hash, so the theme switch and the viewer work from the address, and nothing else runs.
+$rule = preg_match('/^Content-Security-Policy:.*?script-src ([^;\n]*)/mi', $headers, $m) ? $m[1] : '';
+preg_match_all('~<script>(.*?)</script>~s', $body, $scripts);
+$named = array_filter($scripts[1], fn ($script) => str_contains($rule, "'sha256-" . base64_encode(hash('sha256', $script, true)) . "'"));
+check('the page server lets the page\'s own scripts run, so the theme switch and the viewer work from the address', count($scripts[1]) === 2 && count($named) === 2, "rule: $rule");
+check('and no other script: the rule names those two by their hash and allows nothing wider', $rule !== '' && !preg_match("/unsafe|\\*|https?:|'self'/", $rule) && preg_match("/default-src 'none'/", $headers), "rule: $rule");
 [$status, $body] = $fetch("$prel/shots/form.png");
 check('the server serves the run\'s screenshots', $status === 200 && $body === $png);
 [$status, $body] = $fetch("$prel/brief.md");
