@@ -28,7 +28,9 @@ if (!$inside || $private || !is_file($real) || !isset($types[$extension])) {
     return true;
 }
 header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
+// No script runs on a served page but the two a page of Muster's carries, named by their hash.
+require_once __DIR__ . '/reportpage.php';
+header("Content-Security-Policy: default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; script-src " . \Muster\page_script_rule());
 if ($extension === 'md') {
     if (array_key_exists('raw', $_GET)) {
         header('Content-Type: text/plain; charset=utf-8');

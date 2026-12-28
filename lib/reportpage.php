@@ -139,6 +139,16 @@ dlg.addEventListener("close",function(){img.removeAttribute("src");if(from)from.
 })();
 JS;
 
+/**
+ * The scripts a page of Muster's carries, as the page server's rule names them: each by the hash of its
+ * text. A browser then runs those and no other script on a served page, so text that reached a report
+ * from a page under test can never run as one.
+ */
+function page_script_rule(): string
+{
+    return implode(' ', array_map(fn (string $script) => "'sha256-" . base64_encode(hash('sha256', $script, true)) . "'", [PAGE_THEME_SCRIPT, PAGE_SCRIPT]));
+}
+
 /** The page around a body: the bar on top with the way back, the style, the script, the screenshot viewer. */
 function page_shell(string $title, string $crumb, string $body, ?string $up, array $words = []): string
 {

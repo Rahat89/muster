@@ -241,6 +241,7 @@ was seen outside the task, then every report in full and the run's notes, folded
 pressed opens large on the page: the arrow keys step to the next and the last, and Esc, the Close button or a
 press beside the picture closes it. The page follows the system's light or dark setting and has a switch.
 It is one file with its own style and script, so it opens from disk as well as from `muster serve`.
+The page server lets that script run and no other, so text that reached a report can never run as one.
 
 **The words of a report.** A finding has a severity: `blocker` and `major` block while open; `minor`, `low`
 (a small defect, still to be fixed) and `note` (for the record) do not. It may have a `"kind"`, one short
